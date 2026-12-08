@@ -656,7 +656,7 @@ Gate: all approved metrics return real data, or the missing metrics are document
 
 ### Milestone 1 — OAuth broker spike
 
-Status: sign-in works on iPhone. The connector `google-health` is live; the broker's redirect URI moved to `https://appstore-api.rebble.com/api/oauth/broker/callback` with the RePebble migration, and that URI is registered on the Google OAuth client. Refresh and revoke behavior still need a check.
+Status: complete on iPhone. The connector `google-health` is live; the broker's redirect URI moved to `https://appstore-api.rebble.com/api/oauth/broker/callback` with the RePebble migration, and that URI is registered on the Google OAuth client. Live tests confirmed manual refresh, automatic refresh on reopen, Disconnect, and reconnect. Android still untested.
 
 Goal: prove that the Pebble app-store broker can complete Google sign-in and refresh a token.
 
