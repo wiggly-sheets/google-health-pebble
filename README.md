@@ -59,6 +59,11 @@ pebble install --emulator emery
 - On failure the watch keeps the last good summary and shows `Offline`, `Reconnect in settings`, or `Error`.
 - Missing heart-rate readings show `No recent reading`, never `0`.
 
+## Live API check
+
+After obtaining an access token, `GOOGLE_HEALTH_TOKEN=... node tools/spike.mjs` calls the five
+endpoints and prints only field paths and status codes, so its output is safe to share.
+
 ## Tests
 
 ```sh

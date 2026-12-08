@@ -183,11 +183,14 @@ static void draw_progress(GContext *ctx, GRect bar, int percent) {
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_rect(ctx, bar);
   if (bar.size.h < 4 || bar.size.w < 4 || percent <= 0) return;
-  int filled = (bar.size.w - 4) * percent / 100;
+  // The tight 4 px bar cannot spare a 2 px inset on every side, or the fill disappears.
+  int inset = bar.size.h >= 6 ? 2 : 1;
+  int filled = (bar.size.w - inset * 2) * percent / 100;
   if (filled <= 0) return;
   graphics_context_set_fill_color(ctx, ACCENT);
-  graphics_fill_rect(ctx, GRect(bar.origin.x + 2, bar.origin.y + 2, filled, bar.size.h - 4), 0,
-                     GCornerNone);
+  graphics_fill_rect(
+      ctx, GRect(bar.origin.x + inset, bar.origin.y + inset, filled, bar.size.h - inset * 2), 0,
+      GCornerNone);
 }
 
 // ---------------------------------------------------------------- pages

@@ -151,7 +151,7 @@ const char *health_status_text(void) {
   if (health_is_updating()) return "Updating";
   switch (health_status()) {
     case HEALTH_OK:
-      return "Updated";
+      return "Up to date";
     case HEALTH_STALE:
       return health_has_data() ? "Stale" : "No data";
     case HEALTH_AUTH:
