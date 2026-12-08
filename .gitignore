@@ -1,0 +1,6 @@
+build/
+node_modules/
+*.pbw
+.DS_Store
+.memory/
+.lock-waf*

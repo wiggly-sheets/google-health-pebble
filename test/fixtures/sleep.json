@@ -1,0 +1,86 @@
+{
+  "dataPoints": [
+    {
+      "sleep": {
+        "type": "SLEEP",
+        "interval": {
+          "startTime": "2026-12-07T23:12:00Z",
+          "endTime": "2026-12-08T06:04:00Z",
+          "civilStartTime": "2026-12-07T23:12:00",
+          "civilEndTime": "2026-12-08T06:04:00",
+          "startUtcOffset": "3600s",
+          "endUtcOffset": "3600s"
+        },
+        "summary": {
+          "minutesInSleepPeriod": "452",
+          "minutesAsleep": "412",
+          "minutesAwake": "40",
+          "minutesToFallAsleep": "9",
+          "minutesAfterWakeUp": "6",
+          "stagesSummary": [
+            {
+              "type": "LIGHT",
+              "minutes": "196",
+              "count": 14
+            },
+            {
+              "type": "DEEP",
+              "minutes": "88",
+              "count": 6
+            },
+            {
+              "type": "REM",
+              "minutes": "104",
+              "count": 5
+            },
+            {
+              "type": "AWAKE",
+              "minutes": "40",
+              "count": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sleep": {
+        "type": "SLEEP",
+        "interval": {
+          "startTime": "2026-12-06T22:58:00Z",
+          "endTime": "2026-12-07T06:20:00Z",
+          "civilStartTime": "2026-12-06T22:58:00",
+          "civilEndTime": "2026-12-07T06:20:00",
+          "startUtcOffset": "3600s",
+          "endUtcOffset": "3600s"
+        },
+        "summary": {
+          "minutesInSleepPeriod": "466",
+          "minutesAsleep": "401",
+          "minutesAwake": "65",
+          "stagesSummary": [
+            {
+              "type": "LIGHT",
+              "minutes": "190",
+              "count": 15
+            },
+            {
+              "type": "DEEP",
+              "minutes": "80",
+              "count": 7
+            },
+            {
+              "type": "REM",
+              "minutes": "99",
+              "count": 4
+            },
+            {
+              "type": "AWAKE",
+              "minutes": "65",
+              "count": 12
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

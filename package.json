@@ -1,0 +1,137 @@
+{
+  "name": "google-health-pebble",
+  "author": "Zeb",
+  "version": "0.1.0",
+  "private": true,
+  "keywords": [
+    "pebble-app"
+  ],
+  "scripts": {
+    "test": "node --test test/plugin/*.test.cjs"
+  },
+  "pebble": {
+    "displayName": "Google Health",
+    "uuid": "35824d8f-34cc-4aec-baba-dbda9c043abc",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "aplite",
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "capabilities": [
+      "configurable"
+    ],
+    "messageKeys": [
+      "Request",
+      "Refresh",
+      "Steps",
+      "StepGoal",
+      "ActiveZoneMinutes",
+      "SleepMinutes",
+      "SleepEfficiency",
+      "LatestHeartRate",
+      "RestingHeartRate",
+      "UpdatedAt",
+      "Status",
+      "StatusDetail"
+    ],
+    "resources": {
+      "media": []
+    },
+    "configPage": "src/config/index.html",
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "health.googleapis.com"
+          ]
+        },
+        "reason": "To read your health summary from Google Health.",
+        "required": true
+      }
+    ],
+    "plugin": {
+      "uuid": "35824d8f-34cc-4aec-baba-dbda9c043abc",
+      "name": "Google Health",
+      "description": "Steps, sleep and heart rate from Google Health for a Fitbit Air.",
+      "script": "src/plugin/index.js",
+      "sources": [
+        {
+          "category": "googlehealth",
+          "items": [
+            "summary"
+          ],
+          "properties": {
+            "steps": [
+              "numericValue",
+              "shortText"
+            ],
+            "step_goal": [
+              "numericValue",
+              "shortText"
+            ],
+            "active_zone_minutes": [
+              "numericValue",
+              "shortText"
+            ],
+            "sleep_minutes": [
+              "numericValue",
+              "shortText"
+            ],
+            "sleep_efficiency": [
+              "numericValue",
+              "shortText"
+            ],
+            "latest_heart_rate": [
+              "numericValue",
+              "shortText"
+            ],
+            "resting_heart_rate": [
+              "numericValue",
+              "shortText"
+            ],
+            "updated_at": [
+              "timestamp",
+              "shortText"
+            ],
+            "status": [
+              "shortText"
+            ]
+          },
+          "supportsMultiple": false,
+          "callerPermissions": [],
+          "suggestedRefreshIntervalSec": 300
+        }
+      ],
+      "actions": [
+        {
+          "name": "refresh",
+          "description": "Fetch a fresh health summary from Google Health now.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "targets": [
+            "googlehealth/summary"
+          ],
+          "destructive": false,
+          "requiresConfirmation": false,
+          "callerPermissions": []
+        }
+      ],
+      "oauth": {
+        "google-health": {}
+      }
+    }
+  }
+}

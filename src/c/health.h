@@ -1,0 +1,30 @@
+#pragma once
+
+#include <pebble.h>
+
+#include "storage.h"
+
+typedef enum {
+  HEALTH_OK,
+  HEALTH_STALE,
+  HEALTH_AUTH,
+  HEALTH_OFFLINE,
+  HEALTH_ERROR,
+} HealthStatus;
+
+// Loads the stored summary, opens AppMessage, and registers the inbox handler.
+void health_init(void);
+void health_deinit(void);
+
+// {Request:1} asks the phone for its last known summary; {Refresh:1} forces a fetch.
+void health_request(void);
+void health_refresh(void);
+
+const Summary *health_summary(void);
+// Derived at call time from UpdatedAt, with an AppMessage status override.
+HealthStatus health_status(void);
+// One short line for the status row.
+const char *health_status_text(void);
+bool health_has_data(void);
+// True while a refresh is in flight; expires on its own if the phone never answers.
+bool health_is_updating(void);

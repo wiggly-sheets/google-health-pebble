@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Google Health settings</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #111418; --bg: #ffffff; --muted: #5f6672; --line: #e2e5ea;
+    --surface: #f6f7f9; --accent: #0b57d0; --accent-fg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e7e9ee; --bg: #121316; --muted: #a3a9b4; --line: #31343a;
+      --surface: #1b1d21; --accent: #8ab4f8; --accent-fg: #0b1a30;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px 16px 32px; background: var(--bg); color: var(--fg);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 2px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  .ver { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+  .card {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 12px; padding: 14px; margin: 0 0 14px;
+  }
+  .state { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
+  .detail, .hint { font-size: 14px; color: var(--muted); margin: 0 0 10px; }
+  ul { margin: 0 0 10px; padding-left: 20px; font-size: 15px; }
+  li { margin: 0 0 4px; }
+  button {
+    font: inherit; font-weight: 600; min-height: 44px; padding: 10px 16px;
+    border-radius: 10px; border: 1px solid transparent; cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: var(--accent-fg); width: 100%; margin: 0 0 8px; }
+  button.secondary { background: transparent; color: var(--fg); border-color: var(--line); width: 100%; }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  label { display: block; font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+  .field { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+  input[type=number] {
+    font: inherit; flex: 1; min-width: 0; min-height: 44px; padding: 10px 12px;
+    border-radius: 10px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--fg);
+  }
+  .tag { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .msg { font-size: 14px; color: var(--muted); margin: 8px 0 0; min-height: 18px; }
+  .notice {
+    margin: 0 0 14px; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--surface); font-size: 14px;
+  }
+  a { color: var(--accent); display: inline-block; padding: 12px 0; }
+  .diag { font-size: 12px; color: var(--muted); margin: 18px 0 0; word-break: break-word; }
+  @media (prefers-reduced-motion: no-preference) {
+    button { transition: background-color .12s ease, border-color .12s ease; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Google Health</h1>
+  <p class="ver">Version <span id="version"></span></p>
+
+  <p id="bridgeNotice" class="notice" hidden>Open this page from the Pebble app to connect.</p>
+
+  <section class="card" aria-labelledby="connTitle">
+    <h2 id="connTitle">Connection</h2>
+    <p id="state" class="state" role="status" aria-live="polite">Checking connection...</p>
+    <p id="stateDetail" class="detail" hidden></p>
+    <button id="connect" class="primary" type="button">Connect with Google</button>
+    <button id="disconnect" class="secondary" type="button" hidden>Disconnect</button>
+    <p class="hint">Sign-in opens Google in your browser. This app never sees your password.</p>
+  </section>
+
+  <section class="card" aria-labelledby="goalTitle">
+    <h2 id="goalTitle">Daily step goal</h2>
+    <label for="goal">Step goal</label>
+    <div class="field">
+      <input id="goal" type="number" inputmode="numeric" min="1000" max="100000" value="10000">
+      <span id="goalTag" class="tag" hidden>(default)</span>
+    </div>
+    <button id="saveGoal" class="secondary" type="button">Save</button>
+    <p id="goalMsg" class="msg" role="status" aria-live="polite"></p>
+    <p id="goalNote" class="hint">Saved in the Pebble app on this phone.</p>
+  </section>
+
+  <section class="card" aria-labelledby="shownTitle">
+    <h2 id="shownTitle">What your watch shows</h2>
+    <ul>
+      <li>Steps today and your step goal</li>
+      <li>Active zone minutes</li>
+      <li>Last sleep duration and efficiency</li>
+      <li>Latest heart rate and resting heart rate</li>
+    </ul>
+    <p class="hint">Data comes from Google Health for the connected Fitbit Air account. It is cached on your phone and watch, and updates about every 5 minutes while the watch app is open.</p>
+  </section>
+
+  <section class="card" aria-labelledby="privacyTitle">
+    <h2 id="privacyTitle">Privacy</h2>
+    <p class="detail">Google Health is asked for read-only access to daily activity, sleep, and heart-rate data. Your tokens are stored in the Pebble app secure storage. No data is sent anywhere else.</p>
+    <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Manage Google access</a>
+  </section>
+
+  <p id="diag" class="diag">Version 0.1.0. No reply from the plugin yet.</p>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var VERSION = '0.1.0';
+  var DEFAULT_GOAL = 10000;
+  var MIN_GOAL = 1000;
+  var MAX_GOAL = 100000;
+  var CONNECT_LABEL = 'Connect with Google';
+
+  function $(id) { return document.getElementById(id); }
+
+  var stateEl = $('state');
+  var detailEl = $('stateDetail');
+  var connectBtn = $('connect');
+  var disconnectBtn = $('disconnect');
+  var goalInput = $('goal');
+  var goalTag = $('goalTag');
+  var goalMsg = $('goalMsg');
+  var goalNote = $('goalNote');
+  var saveBtn = $('saveGoal');
+  var diagEl = $('diag');
+  var noticeEl = $('bridgeNotice');
+
+  var hasPebble = typeof Pebble !== 'undefined' && !!Pebble &&
+    typeof Pebble.sendMessage === 'function' &&
+    typeof Pebble.addEventListener === 'function';
+
+  var replied = false;
+  var lastDetail = '';
+  var connecting = false;
+  var savedTimer = 0;
+
+  $('version').textContent = VERSION;
+
+  function short(value) {
+    var text = value === null || typeof value === 'undefined' ? '' : String(value);
+    text = text.replace(/\s+/g, ' ').trim();
+    return text.length > 120 ? text.slice(0, 117) + '...' : text;
+  }
+
+  function reason(error) {
+    if (!error) return '';
+    if (typeof error === 'string') return short(error);
+    return short(error.message || error.error || '');
+  }
+
+  function setState(text, detail) {
+    stateEl.textContent = text;
+    detailEl.textContent = detail ? short(detail) : '';
+    detailEl.hidden = !detail;
+  }
+
+  function updateDiag() {
+    diagEl.textContent = 'Version ' + VERSION + '. ' +
+      (replied ? 'Plugin replied.' : 'No reply from the plugin yet.') +
+      (lastDetail ? ' Last detail: ' + lastDetail : '');
+  }
+
+  function looksLikeStatus(data) {
+    return !!data && typeof data === 'object' &&
+      ('connected' in data || 'expiresAt' in data || 'stepGoal' in data);
+  }
+
+  function render(data) {
+    if (!looksLikeStatus(data)) return;
+
+    replied = true;
+
+    var connected = data.connected === true;
+    var expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : 0;
+    var expired = connected && expiresAt > 0 && expiresAt <= Date.now();
+    var detail = short(data.detail || '');
+    var error = short(data.error || '');
+    var label;
+
+    if (connected) {
+      label = expired ? 'Sign-in expired' : 'Connected';
+      setState(label, expired ? 'Reconnect to keep your data up to date.' : detail);
+    } else if (error) {
+      label = 'Error';
+      setState(label, error);
+    } else {
+      label = 'Not connected';
+      setState(label, detail || 'Connect to show health data on your watch.');
+    }
+
+    disconnectBtn.hidden = !connected;
+    lastDetail = short(detail || error || label);
+
+    var goal = typeof data.stepGoal === 'number' && isFinite(data.stepGoal) ?
+      Math.round(data.stepGoal) : 0;
+
+    if (goal >= MIN_GOAL && goal <= MAX_GOAL) {
+      if (document.activeElement !== goalInput) goalInput.value = String(goal);
+      goalTag.hidden = true;
+      goalNote.textContent = 'Saved in the Pebble app on this phone.';
+    } else {
+      if (document.activeElement !== goalInput) goalInput.value = String(DEFAULT_GOAL);
+      goalTag.hidden = false;
+      goalTag.textContent = '(default)';
+      goalNote.textContent = 'No goal set yet, so the default of ' + DEFAULT_GOAL + ' is used.';
+    }
+
+    updateDiag();
+  }
+
+  function showGoalMsg(text) {
+    goalMsg.textContent = text;
+    if (savedTimer) { clearTimeout(savedTimer); savedTimer = 0; }
+    if (text === 'Saved') {
+      savedTimer = setTimeout(function () { goalMsg.textContent = ''; }, 2500);
+    }
+  }
+
+  function send(message, timeoutMs) {
+    var pending = Pebble.sendMessage('plugin', message);
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        reject(new Error('No reply from the plugin.'));
+      }, timeoutMs || 15000);
+      pending.then(function (reply) {
+        clearTimeout(timer);
+        resolve(reply);
+      }, function (error) {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+  }
+
+  function requestStatus() {
+    setState('Checking connection...', 'Waiting for the plugin.');
+    send({ type: 'status' }).then(function (reply) {
+      if (looksLikeStatus(reply)) {
+        render(reply);
+      } else {
+        replied = false;
+        lastDetail = 'unexpected reply';
+        setState('Error', 'The plugin sent an unexpected reply.');
+        updateDiag();
+      }
+    }, function (error) {
+      replied = false;
+      lastDetail = short('plugin unavailable' + (reason(error) ? ': ' + reason(error) : ''));
+      setState('Error', 'The plugin is not available. ' + reason(error));
+      updateDiag();
+    });
+  }
+
+  connectBtn.addEventListener('click', function () {
+    if (!hasPebble || connecting) return;
+
+    connecting = true;
+    connectBtn.disabled = true;
+    connectBtn.textContent = 'Waiting for Google sign-in...';
+    setState('Waiting for Google sign-in...', 'Finish signing in with Google in your browser.');
+
+    send({ type: 'connect' }, 300000).then(function (reply) {
+      if (reply && reply.error) {
+        replied = true;
+        lastDetail = short(reply.error);
+        setState('Error', reply.error);
+        updateDiag();
+      } else if (looksLikeStatus(reply)) {
+        render(reply);
+        if (reply.connected !== true) setState('Error', 'Sign-in did not complete.');
+      } else {
+        replied = true;
+        lastDetail = 'sign-in did not complete';
+        setState('Error', 'Sign-in did not complete.');
+        updateDiag();
+      }
+      finishConnect();
+    }, function (error) {
+      setState('Error', 'Sign-in failed. ' + reason(error));
+      finishConnect();
+    });
+  });
+
+  function finishConnect() {
+    connecting = false;
+    connectBtn.disabled = false;
+    connectBtn.textContent = CONNECT_LABEL;
+  }
+
+  disconnectBtn.addEventListener('click', function () {
+    if (!hasPebble) return;
+    disconnectBtn.disabled = true;
+    send({ type: 'disconnect' }).then(function (reply) {
+      if (looksLikeStatus(reply)) render(reply);
+      disconnectBtn.disabled = false;
+    }, function (error) {
+      setState('Error', 'Disconnect failed. ' + reason(error));
+      disconnectBtn.disabled = false;
+    });
+  });
+
+  saveBtn.addEventListener('click', function () {
+    if (!hasPebble) return;
+
+    var value = parseInt(goalInput.value, 10);
+    if (!isFinite(value) || value < MIN_GOAL || value > MAX_GOAL) {
+      showGoalMsg('Enter a step goal between ' + MIN_GOAL + ' and ' + MAX_GOAL + '.');
+      return;
+    }
+
+    saveBtn.disabled = true;
+    send({ type: 'setGoal', value: value }).then(function (reply) {
+      if (reply && reply.error) {
+        showGoalMsg('Could not save: ' + short(reply.error));
+      } else {
+        render(reply);
+        showGoalMsg('Saved');
+      }
+      saveBtn.disabled = false;
+    }, function (error) {
+      showGoalMsg('Could not save. ' + reason(error));
+      saveBtn.disabled = false;
+    });
+  });
+
+  if (!hasPebble) {
+    noticeEl.hidden = false;
+    connectBtn.disabled = true;
+    disconnectBtn.disabled = true;
+    saveBtn.disabled = true;
+    setState('Not connected', 'This page needs the Pebble app.');
+    lastDetail = 'no Pebble bridge in this page';
+    updateDiag();
+    return;
+  }
+
+  connectBtn.disabled = true;
+  saveBtn.disabled = true;
+
+  var readyTimer = setTimeout(function () {
+    if (replied) return;
+    lastDetail = 'no reply from the Pebble app';
+    setState('Error', 'The Pebble app did not respond. Close and reopen settings.');
+    updateDiag();
+  }, 15000);
+
+  Pebble.addEventListener('ready', function (event) {
+    if (event && event.target && event.target !== 'plugin') return;
+    clearTimeout(readyTimer);
+    connectBtn.disabled = false;
+    saveBtn.disabled = false;
+    requestStatus();
+  });
+
+  Pebble.addEventListener('message', function (event) {
+    if (event && looksLikeStatus(event.data)) render(event.data);
+  });
+
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    var link = target && target.closest ? target.closest('a[target="_blank"]') : null;
+    if (!link || typeof Pebble.openUrl !== 'function') return;
+    event.preventDefault();
+    try {
+      var opened = Pebble.openUrl(link.href);
+      if (opened && typeof opened.catch === 'function') opened.catch(function () {});
+    } catch (error) {
+      /* link stays dead; nothing else to do */
+    }
+  });
+})();
+</script>
+</body>
+</html>

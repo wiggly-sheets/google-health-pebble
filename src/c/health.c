@@ -1,0 +1,169 @@
+#include "health.h"
+
+#include "ui.h"
+
+#define STALE_SECONDS (15 * 60)
+#define UPDATING_SECONDS 30
+#define TEXT_MAX 40
+
+static Summary s_summary;
+static HealthStatus s_status = HEALTH_OK;
+static bool s_updating;
+static time_t s_updating_at;
+static char s_detail[TEXT_MAX];
+static char s_status_line[TEXT_MAX + 8];
+
+static void reset_summary(void) {
+  s_summary = (Summary){
+      .steps = -1,
+      .step_goal = -1,
+      .updated_at = 0,
+      .active_zone_minutes = -1,
+      .sleep_minutes = -1,
+      .sleep_efficiency = -1,
+      .latest_heart_rate = -1,
+      .resting_heart_rate = -1,
+  };
+}
+
+static void send_flag(uint32_t key) {
+  DictionaryIterator *out;
+  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  int32_t one = 1;
+  dict_write_int(out, key, &one, sizeof(one), true);
+  if (app_message_outbox_send() != APP_MSG_OK) {
+    s_updating = false;
+    ui_redraw();
+  }
+}
+
+static HealthStatus status_from_text(const char *text) {
+  if (text) {
+    if (strcmp(text, "auth") == 0) return HEALTH_AUTH;
+    if (strcmp(text, "offline") == 0) return HEALTH_OFFLINE;
+    if (strcmp(text, "error") == 0) return HEALTH_ERROR;
+    if (strcmp(text, "stale") == 0) return HEALTH_STALE;
+  }
+  return HEALTH_OK;
+}
+
+static void inbox_received(DictionaryIterator *iter, void *context) {
+  bool touched = false;
+  Tuple *tuple;
+
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Steps))) {
+    s_summary.steps = tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_StepGoal))) {
+    s_summary.step_goal = tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveZoneMinutes))) {
+    s_summary.active_zone_minutes = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepMinutes))) {
+    s_summary.sleep_minutes = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepEfficiency))) {
+    s_summary.sleep_efficiency = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_LatestHeartRate))) {
+    s_summary.latest_heart_rate = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_RestingHeartRate))) {
+    s_summary.resting_heart_rate = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_UpdatedAt))) {
+    s_summary.updated_at = tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Status)) && tuple->type == TUPLE_CSTRING) {
+    s_status = status_from_text(tuple->value->cstring);
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_StatusDetail)) && tuple->type == TUPLE_CSTRING) {
+    snprintf(s_detail, sizeof(s_detail), "%s", tuple->value->cstring);
+  }
+  if (!touched) return;
+
+  s_updating = false;
+  storage_save(&s_summary);
+  ui_redraw();
+}
+
+static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
+  s_updating = false;
+  ui_redraw();
+}
+
+void health_init(void) {
+  reset_summary();
+  storage_load(&s_summary);
+  app_message_register_inbox_received(inbox_received);
+  app_message_register_outbox_failed(outbox_failed);
+  app_message_open(512, 128);
+}
+
+void health_deinit(void) {
+  // app_message_close() is not part of the public SDK 4.44 API; the OS frees the buffers at exit.
+  app_message_deregister_callbacks();
+}
+
+void health_request(void) {
+  send_flag(MESSAGE_KEY_Request);
+}
+
+void health_refresh(void) {
+  s_updating = true;
+  s_updating_at = time(NULL);
+  send_flag(MESSAGE_KEY_Refresh);
+  ui_redraw();
+}
+
+const Summary *health_summary(void) {
+  return &s_summary;
+}
+
+bool health_has_data(void) {
+  return s_summary.updated_at != 0;
+}
+
+bool health_is_updating(void) {
+  return s_updating && (time(NULL) - s_updating_at) <= UPDATING_SECONDS;
+}
+
+HealthStatus health_status(void) {
+  if (s_status == HEALTH_AUTH || s_status == HEALTH_OFFLINE || s_status == HEALTH_ERROR) {
+    return s_status;
+  }
+  if (s_summary.updated_at == 0) return HEALTH_STALE;
+  if (time(NULL) - s_summary.updated_at > STALE_SECONDS) return HEALTH_STALE;
+  return HEALTH_OK;
+}
+
+const char *health_status_text(void) {
+  if (health_is_updating()) return "Updating";
+  switch (health_status()) {
+    case HEALTH_OK:
+      return "Updated";
+    case HEALTH_STALE:
+      return health_has_data() ? "Stale" : "No data";
+    case HEALTH_AUTH:
+      return "Reconnect in settings";
+    case HEALTH_OFFLINE:
+      return "Offline";
+    case HEALTH_ERROR:
+    default:
+      if (s_detail[0]) {
+        snprintf(s_status_line, sizeof(s_status_line), "Error %s", s_detail);
+        return s_status_line;
+      }
+      return "Error";
+  }
+}
