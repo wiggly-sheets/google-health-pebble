@@ -16,6 +16,8 @@ if (!token) {
 const BASE = 'https://health.googleapis.com';
 const today = new Date();
 const date = { year: today.getFullYear(), month: today.getMonth() + 1, day: today.getDate() };
+const tomorrowDate = new Date(today.getTime() + 86400000);
+const tomorrow = { year: tomorrowDate.getFullYear(), month: tomorrowDate.getMonth() + 1, day: tomorrowDate.getDate() };
 const ymd = (d) => d.toISOString().slice(0, 10);
 const since = new Date(today.getTime() - 7 * 86400000);
 
@@ -42,7 +44,7 @@ const rollup = (dataType) => call(
   {
     method: 'POST',
     body: JSON.stringify({
-      range: { start: { date }, end: { date } },
+      range: { start: { date }, end: { date: tomorrow } },
       windowSizeDays: 1,
       pageSize: 1,
     }),
@@ -63,12 +65,14 @@ const sleep = await call(
 );
 const sleepPoint = sleep && sleep.dataPoints && sleep.dataPoints[0];
 console.log('  sleep.summary keys =', sleepPoint && sleepPoint.sleep && sleepPoint.sleep.summary && Object.keys(sleepPoint.sleep.summary));
-console.log('  sleep.interval.civilEndTime =', sleepPoint && sleepPoint.sleep && sleepPoint.sleep.interval && sleepPoint.sleep.interval.civilEndTime);
+const sleepInterval = sleepPoint && sleepPoint.sleep && sleepPoint.sleep.interval;
+console.log('  sleep.interval =', sleepInterval && { startTime: sleepInterval.startTime, endTime: sleepInterval.endTime });
+console.log('  sleep.summary.minutesAsleep =', sleepPoint && sleepPoint.sleep && sleepPoint.sleep.summary && sleepPoint.sleep.summary.minutesAsleep);
 
 const heart = await call(
   'heart-rate',
   '/v4/users/me/dataTypes/heart-rate/dataPoints?pageSize=1&filter=' +
-    encodeURIComponent('heart-rate.sample_time.physical_time >= "' + ymd(since) + 'T00:00:00Z"')
+    encodeURIComponent('heart_rate.sample_time.physical_time >= "' + ymd(since) + 'T00:00:00Z"')
 );
 const heartPoint = heart && heart.dataPoints && heart.dataPoints[0];
 console.log('  heartRate =', heartPoint && heartPoint.heartRate);
@@ -76,7 +80,7 @@ console.log('  heartRate =', heartPoint && heartPoint.heartRate);
 const resting = await call(
   'daily-resting-heart-rate',
   '/v4/users/me/dataTypes/daily-resting-heart-rate/dataPoints?pageSize=7&filter=' +
-    encodeURIComponent('daily-resting-heart-rate.date >= "' + ymd(since) + '"')
+    encodeURIComponent('daily_resting_heart_rate.date >= "' + ymd(since) + '"')
 );
 const restingPoint = resting && resting.dataPoints && resting.dataPoints[0];
 console.log('  dailyRestingHeartRate =', restingPoint && restingPoint.dailyRestingHeartRate);

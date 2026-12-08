@@ -254,3 +254,10 @@ test('envelope: one current instance under the app UUID', () => {
   assert.strictEqual(envelope.instances[0].instanceId, 'current');
   assert.strictEqual(envelope.instances[0].properties, properties);
 });
+
+test('query filters use snake_case data type names', () => {
+  const now = Date.now();
+  assert.match(decodeURIComponent(health.heartRateQuery(now)), /heart_rate\.sample_time\.physical_time/);
+  assert.match(decodeURIComponent(health.restingHeartRateQuery(now)), /daily_resting_heart_rate\.date/);
+  assert.doesNotMatch(decodeURIComponent(health.heartRateQuery(now)), /heart-rate\./);
+});

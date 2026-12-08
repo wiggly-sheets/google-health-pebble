@@ -197,14 +197,15 @@ function sleepQuery(now) {
 }
 
 function heartRateQuery(now) {
-  var filter = 'heart-rate.sample_time.physical_time >= "' +
+  // Filters use the snake_case data type name, not the URL slug.
+  var filter = 'heart_rate.sample_time.physical_time >= "' +
     new Date(now - DAY_MS).toISOString().replace(/\.\d{3}Z$/, 'Z') + '"';
   return '/v4/users/me/dataTypes/heart-rate/dataPoints?filter=' +
     encodeURIComponent(filter) + '&pageSize=1';
 }
 
 function restingHeartRateQuery(now) {
-  var filter = 'daily-resting-heart-rate.date >= "' + localDate(now - 6 * DAY_MS) + '"';
+  var filter = 'daily_resting_heart_rate.date >= "' + localDate(now - 6 * DAY_MS) + '"';
   return '/v4/users/me/dataTypes/daily-resting-heart-rate/dataPoints?filter=' +
     encodeURIComponent(filter) + '&pageSize=7';
 }
@@ -554,6 +555,8 @@ if (typeof module !== 'undefined' && module.exports) {
     getCached: getCached,
     cacheWrite: cacheWrite,
     errorCodeFor: errorCodeFor,
+    heartRateQuery: heartRateQuery,
+    restingHeartRateQuery: restingHeartRateQuery,
     parseSteps: parseSteps,
     parseActiveZoneMinutes: parseActiveZoneMinutes,
     parseSleep: parseSleep,
