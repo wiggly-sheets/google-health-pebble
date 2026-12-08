@@ -151,6 +151,12 @@ static Layout layout_for(GRect bounds) {
   };
 }
 
+/** Header keeps the time and battery off the data pages, but 180x180 has no room for it. */
+static int header_h(Layout layout) {
+  if (layout.inner.size.h < 150) return 0;
+  return layout.big ? 22 : 16;
+}
+
 static int footer_line_h(Layout layout) {
   return layout.big ? 22 : layout.line_small;
 }
@@ -160,6 +166,32 @@ static const char *status_line_text(Layout layout) {
   // Only the narrowest round screen cannot hold the full sentence on one line.
   if (layout.inner.size.w < 130 && strcmp(text, "Reconnect in settings") == 0) return "Reconnect";
   return text;
+}
+
+static void draw_header(GContext *ctx, Layout layout) {
+  int height = header_h(layout);
+  if (height == 0) return;
+
+  GRect inner = layout.inner;
+  char clock[8];
+  time_t now = time(NULL);
+  struct tm *local = localtime(&now);
+  if (local) {
+    strftime(clock, sizeof(clock), clock_is_24h_style() ? "%H:%M" : "%I:%M", local);
+  } else {
+    snprintf(clock, sizeof(clock), "--:--");
+  }
+
+  char battery[8];
+  snprintf(battery, sizeof(battery), "%d%%", battery_state_service_peek().charge_percent);
+
+  GFont font = small_font(layout.big);
+  graphics_context_set_text_color(ctx, INK);
+  graphics_draw_text(ctx, clock, font, GRect(inner.origin.x, inner.origin.y, inner.size.w / 2, height),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, battery, font,
+                     GRect(inner.origin.x + inner.size.w / 2, inner.origin.y, inner.size.w / 2, height),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 }
 
 static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
@@ -200,7 +232,7 @@ static void draw_today(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;
   int x = inner.origin.x;
   int w = inner.size.w;
-  int y = inner.origin.y + inner.size.h / (layout.tight ? 24 : 16);
+  int y = inner.origin.y + header_h(layout) + inner.size.h / (layout.tight ? 24 : 16);
   int goal_h = layout.big ? 22 : 18;
   int bar_h = layout.big ? 8 : (layout.tight ? 4 : 6);
   int azm_h = layout.line_body;
@@ -254,7 +286,7 @@ static void draw_sleep(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;
   int x = inner.origin.x;
   int w = inner.size.w;
-  int y = inner.origin.y + inner.size.h / 16;
+  int y = inner.origin.y + header_h(layout) + inner.size.h / 16;
 
   text_box(ctx, "Last sleep", small_font(layout.big), GRect(x, y, w, layout.line_small), MUTED);
   y += layout.line_small;
@@ -284,7 +316,7 @@ static void draw_heart(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;
   int x = inner.origin.x;
   int w = inner.size.w;
-  int y = inner.origin.y + inner.size.h / 16;
+  int y = inner.origin.y + header_h(layout) + inner.size.h / 16;
   char text[24];
 
   if (summary->latest_heart_rate > 0) {
@@ -328,7 +360,7 @@ static void draw_empty(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;
   int w = inner.size.w;
   int x = inner.origin.x;
-  int y = inner.origin.y + inner.size.h / 4;
+  int y = inner.origin.y + header_h(layout) + inner.size.h / 4;
 
   text_box(ctx, "No data", body_font(layout.big, layout.tight),
            GRect(x, y, w, layout.line_body + 6), INK);
@@ -341,6 +373,7 @@ static void draw_empty(GContext *ctx, Layout layout) {
 
 static void canvas_update(Layer *layer, GContext *ctx) {
   Layout layout = layout_for(layer_get_bounds(layer));
+  draw_header(ctx, layout);
 
   if (!health_has_data()) {
     draw_empty(ctx, layout);
@@ -380,6 +413,14 @@ static void down_click(ClickRecognizerRef recognizer, void *context) {
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
   health_refresh();
+}
+
+static void battery_handler(BatteryChargeState state) {
+  ui_redraw();
+}
+
+static void tick_handler(struct tm *tick_time, TimeUnits units) {
+  ui_redraw();
 }
 
 static void click_config(void *context) {
@@ -438,11 +479,15 @@ void ui_init(void) {
                                           .unload = window_unload,
                                       });
   window_set_click_config_provider(s_window, click_config);
+  battery_state_service_subscribe(battery_handler);
+  tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
   (void)touch_service_subscribe(touch_event, NULL);
   window_stack_push(s_window, true);
 }
 
 void ui_deinit(void) {
+  tick_timer_service_unsubscribe();
+  battery_state_service_unsubscribe();
   (void)touch_service_unsubscribe();
   window_destroy(s_window);
   s_window = NULL;
