@@ -1,6 +1,6 @@
 # Google Health for Pebble
 
-A Pebble watchapp that shows a health summary from Google Health for a Fitbit Air. The watch never talks to Google directly. It shows a cached summary, refreshes through the phone, and keeps the last good data when the phone or network is unavailable.
+A Pebble watchapp that shows a health summary from Google Health for any device or app that syncs there. The watch never talks to Google directly. It shows a cached summary, refreshes through the phone, and keeps the last good data when the phone or network is unavailable.
 
 ## What it shows
 
@@ -9,7 +9,7 @@ A Pebble watchapp that shows a health summary from Google Health for a Fitbit Ai
 - Sleep duration and efficiency for the last sleep
 - Latest heart rate and resting heart rate
 
-Data is labelled as coming from Fitbit Air via Google Health, not from a watch sensor.
+Data is labelled as coming from Google Health, not from a watch sensor. Fitbit trackers, Wear OS watches via Health Connect, and apps that write to Google Health all count.
 
 ## Architecture
 

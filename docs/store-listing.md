@@ -5,16 +5,16 @@ take them from the emulator or a phone after a real sign-in.
 
 ## Name and tagline
 
-Google Health — Fitbit Air readings on your wrist
+Google Health — your health summary on your wrist
 
 ## Short description
 
-Steps, active zone minutes, sleep, and heart rate from your Fitbit Air, read through Google
+Steps, active zone minutes, sleep, and heart rate from your Google Health account, read through Google
 Health. The watch keeps the last summary, so the numbers stay readable without a connection.
 
 ## Full description
 
-Google Health brings your Fitbit Air readings to Pebble. Open the app to see today's steps
+Google Health brings the readings your devices and apps save to Google Health onto your Pebble. Open the app to see today's steps
 and goal, active zone minutes, last night's sleep and efficiency, and your latest and resting
 heart rate. The phone does the talking: it signs in to Google Health once, fetches the data,
 and sends a small summary to the watch.
@@ -26,7 +26,7 @@ line says what is wrong. Nothing is measured by the watch itself.
 Setup: install the app, open its settings in the Pebble phone app, and connect your Google
 account. The step goal defaults to 10,000 and can be changed there.
 
-Requires a Fitbit Air with data flowing into Google Health, and the Google Health API enabled
+Requires data flowing into Google Health from a Fitbit tracker, Wear OS watch, or another supported app, and the Google Health API enabled
 for the app.
 
 ## Privacy policy

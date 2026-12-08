@@ -318,7 +318,7 @@ static void draw_heart(GContext *ctx, Layout layout) {
                         : (health_status() == HEALTH_AUTH || health_status() == HEALTH_OFFLINE ||
                            health_status() == HEALTH_ERROR)
                             ? health_status_text()
-                            : "Fitbit Air via Google Health";
+                            : "Via Google Health";
   text_wrapped(ctx, bottom, small_font(layout.big),
                GRect(x, y + (layout.tight ? 0 : 2), w, layout.line_small * 2),
                health_status() == HEALTH_OK || health_status() == HEALTH_STALE ? MUTED : INK);

@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -69,7 +69,7 @@
     "plugin": {
       "uuid": "35824d8f-34cc-4aec-baba-dbda9c043abc",
       "name": "Google Health",
-      "description": "Steps, sleep and heart rate from Google Health for a Fitbit Air.",
+      "description": "Today's steps, sleep and heart rate from your Google Health account.",
       "script": "src/plugin/index.js",
       "sources": [
         {
@@ -139,6 +139,7 @@
       "oauth": {
         "google-health": {}
       }
-    }
+    },
+    "version": "0.1.2"
   }
 }
