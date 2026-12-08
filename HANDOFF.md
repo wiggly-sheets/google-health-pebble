@@ -642,6 +642,8 @@ Flexible app notes:
 
 ### Milestone 0 — Google Health access spike
 
+Status: complete. Real Fitbit Air data returned for all approved metrics (steps, active zone minutes, sleep, heart rate, resting heart rate); exact field paths and units recorded in docs/API-NOTES.md and tools/spike.mjs.
+
 Goal: prove that a Google Cloud project can read the approved metrics for the Fitbit Air account.
 
 - Create the project and OAuth client.
@@ -653,6 +655,8 @@ Goal: prove that a Google Cloud project can read the approved metrics for the Fi
 Gate: all approved metrics return real data, or the missing metrics are documented with a fallback.
 
 ### Milestone 1 — OAuth broker spike
+
+Status: sign-in works on iPhone. The connector `google-health` is live; the broker's redirect URI moved to `https://appstore-api.rebble.com/api/oauth/broker/callback` with the RePebble migration, and that URI is registered on the Google OAuth client. Refresh and revoke behavior still need a check.
 
 Goal: prove that the Pebble app-store broker can complete Google sign-in and refresh a token.
 
@@ -666,6 +670,8 @@ Gate: sign-in and refresh work on both phone platforms. If the broker cannot sup
 
 ### Milestone 2 — Watchapp skeleton
 
+Status: complete for code and emulators. Steps and status render on flint, gabbro, and emery.
+
 Goal: one metric end to end.
 
 - Build the flexible C watchapp.
@@ -678,6 +684,8 @@ Gate: steps appear on all three committed platforms with correct layout.
 
 ### Milestone 3 — Full metric set and states
 
+Status: complete in code and emulator-verified on seven platforms; live error states remain to be exercised against a signed-in account.
+
 - Add sleep, active zone minutes, heart rate, and resting heart rate.
 - Add the three pages and navigation.
 - Add persistent cache and stale/offline/auth states.
@@ -687,6 +695,8 @@ Gate: steps appear on all three committed platforms with correct layout.
 Gate: all approved metrics render correctly, and every error state is reachable in a test build.
 
 ### Milestone 3.5 — Complications and watchface source
+
+Status: in progress. Sign-in now works, so the complication test can run.
 
 Goal: let a plugin-aware watchface show the readings a user picks, without opening this app.
 
@@ -699,6 +709,8 @@ Gate: a stock complication face shows at least steps and latest heart rate witho
 
 ### Milestone 4 — Hardware and battery
 
+Status: not started.
+
 - Install on real Pebble 2 Duo, Round 2, and Time 2 if available.
 - Check readability outdoors and on the black-and-white display.
 - Measure battery impact of the open-app refresh interval.
@@ -708,6 +720,8 @@ Gate: a stock complication face shows at least steps and latest heart rate witho
 Gate: no crashes, no runaway battery drain, and all controls usable without touch.
 
 ### Milestone 5 — Legacy platforms and release
+
+Status: release 0.1.1 published unlisted with menu icon and screenshots on all seven platforms; Google app still in Testing with the developer as the only test user.
 
 - Add aplite, basalt, chalk, and diorite only if the build and plugin path work.
 - Run layout checks at 144x168 and 180x180.
