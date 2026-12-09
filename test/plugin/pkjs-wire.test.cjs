@@ -1,0 +1,1088 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const SOURCE = fs.readFileSync(path.join(__dirname, '../../src/pkjs/index.js'), 'utf8');
+const CACHE_KEY = 'gh.lastAppMessage';
+const SETTINGS_KEY = 'gh.settings';
+const INT16_MIN = -32768;
+
+/** The series as the watch receives it; a typed array would fail here on purpose. */
+function series(payload) {
+  assert.ok(Array.isArray(payload.HeartSeries), 'HeartSeries must reach AppMessage as an array');
+  return Array.from(payload.HeartSeries);
+}
+
+function numeric(value) {
+  return { numericValue: { value }, shortText: { text: String(value) } };
+}
+
+function harness(options = {}) {
+  const sent = [];
+  const delivered = [];
+  const thrown = [];
+  const held = [];
+  const listeners = {};
+  const store = new Map();
+  const timers = new Map();
+  let clock = 100000;
+  let timerId = 0;
+  let subscription = null;
+
+  function advance(ms) {
+    const target = clock + ms;
+    for (;;) {
+      let next = null;
+      for (const [id, timer] of timers) {
+        if (timer.at <= target && (!next || timer.at < next.at)) next = { id, ...timer };
+      }
+      if (!next) break;
+      clock = Math.max(clock, next.at);
+      timers.delete(next.id);
+      next.fn();
+    }
+    clock = target;
+  }
+
+  class FakeDate extends Date {
+    static now() {
+      return clock;
+    }
+  }
+
+  const api = {
+    fail: false,
+    hold: false,
+    explode: false,
+    breakStorage: false,
+    breakRead: false,
+    invokeAction: options.invokeAction || (() => Promise.resolve({ ok: true })),
+    subscribeToSource: options.subscribeToSource || ((config) => {
+      subscription = config;
+      return { unsubscribe() {} };
+    }),
+  };
+
+  const pebble = {
+    addEventListener(name, listener) {
+      listeners[name] = listener;
+    },
+    sendAppMessage(payload, onSuccess, onError) {
+      if (api.explode) {
+        thrown.push(payload);
+        throw new Error('bridge threw');
+      }
+      sent.push(payload);
+      if (api.fail) {
+        if (onError) onError();
+        return;
+      }
+      if (api.hold) {
+        held.push({ ok: onSuccess, fail: onError });
+        return;
+      }
+      delivered.push(payload);
+      if (onSuccess) onSuccess();
+    },
+    invokeAction(config) {
+      return api.invokeAction(config);
+    },
+  };
+  if (!options.noSubscribe) pebble.subscribeToSource = (config) => api.subscribeToSource(config);
+
+  const context = vm.createContext({
+    Pebble: pebble,
+    localStorage: {
+      getItem: (key) => {
+        if (api.breakRead) throw new Error('storage unreadable');
+        return store.has(key) ? store.get(key) : null;
+      },
+      setItem: (key, value) => {
+        if (api.breakStorage) throw new Error('storage full');
+        store.set(key, String(value));
+      },
+      removeItem: (key) => {
+        if (api.breakStorage) throw new Error('storage denied');
+        store.delete(key);
+      },
+    },
+    setTimeout: (fn, ms) => {
+      timerId += 1;
+      timers.set(timerId, { at: clock + (ms || 0), fn });
+      return timerId;
+    },
+    clearTimeout: (id) => timers.delete(id),
+    Date: FakeDate,
+    console,
+  });
+  vm.runInContext(SOURCE, context, { filename: 'pkjs/index.js' });
+
+  const h = {
+    api,
+    sent,
+    delivered,
+    thrown,
+    held,
+    store,
+    advance,
+    /** Run the ack at [index] out of order, as a late answer from the phone app. */
+    release(index) {
+      const ack = held.splice(index, 1)[0];
+      if (ack && ack.ok) ack.ok();
+      return h;
+    },
+    lastSent: () => sent[sent.length - 1],
+    ready() {
+      listeners.ready({});
+      return h;
+    },
+    request() {
+      listeners.appmessage({ payload: { Request: 1 } });
+      return h;
+    },
+    refresh() {
+      listeners.appmessage({ payload: { Refresh: 1 } });
+      return h;
+    },
+    data(properties) {
+      subscription.onData({ instances: [{ instanceId: 'current', properties }] });
+      return h;
+    },
+    error(err) {
+      subscription.onError(err);
+      return h;
+    },
+    config(message) {
+      let reply = null;
+      listeners.configmessage({ data: message, respond: (value) => { reply = value; } });
+      return reply;
+    },
+  };
+  /** Start the bridge, then forget the messages the start itself sent. */
+  h.start = () => {
+    h.ready();
+    sent.length = 0;
+    return h;
+  };
+  return h;
+}
+
+function settings(values) {
+  return {
+    pages: ['overview', 'today', 'sleep', 'heart'],
+    dots: true, time: true, battery: true,
+    theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham',
+    swipe: 'horizontal', tap: 'bottom', units: 'auto',
+    metrics: {},
+    ...values,
+  };
+}
+
+const FULL = {
+  steps: numeric(8234),
+  step_goal: numeric(10000),
+  active_zone_minutes: numeric(37),
+  zone_fat_burn: numeric(12),
+  zone_cardio: numeric(18),
+  zone_peak: numeric(7),
+  sleep_minutes: numeric(452),
+  sleep_efficiency: numeric(92),
+  sleep_light: numeric(210),
+  sleep_deep: numeric(95),
+  sleep_rem: numeric(120),
+  sleep_awake: numeric(27),
+  latest_heart_rate: numeric(61),
+  resting_heart_rate: numeric(58),
+  floors: numeric(12),
+  active_minutes: numeric(44),
+  calories: numeric(512),
+  hrv: numeric(42),
+  active_hours: numeric(11),
+  active_hours_goal: numeric(9),
+  exercise_days: numeric(3),
+  spo2: numeric(97.4),
+  skin_temp: numeric(33.5),
+  skin_temp_delta: numeric(-1.2),
+  respiratory_rate: numeric(14.2),
+  vo2_max: numeric(41.8),
+  distance: numeric(5.432),
+  weight: numeric(72.4),
+  updated_at: { timestamp: { value: 1733700000 }, shortText: { text: '9:20' } },
+  status: { shortText: { text: 'ok' } },
+  source: { shortText: { text: 'Fitbit Air' } },
+  resting_source: { shortText: { text: 'Fitbit Air' } },
+  heart_series: { longText: { text: 'aa'.repeat(24) } },
+};
+
+test('pkjs: one AppMessage key per source property', () => {
+  const h = harness();
+  h.start().data(FULL);
+  const payload = h.lastSent();
+
+  const expected = {
+    Steps: 8234,
+    StepGoal: 10000,
+    ActiveZoneMinutes: 37,
+    ZoneFatBurn: 12,
+    ZoneCardio: 18,
+    ZonePeak: 7,
+    SleepMinutes: 452,
+    SleepEfficiency: 92,
+    SleepLight: 210,
+    SleepDeep: 95,
+    SleepRem: 120,
+    SleepAwake: 27,
+    LatestHeartRate: 61,
+    RestingHeartRate: 58,
+    Floors: 12,
+    ActiveMinutes: 44,
+    Calories: 512,
+    Hrv: 42,
+    ActiveHours: 11,
+    ActiveHoursGoal: 9,
+    ExerciseDays: 3,
+    Spo2: 974,
+    SkinTemp: 335,
+    SkinTempDelta: -12,
+    Respiratory: 142,
+    Vo2Max: 418,
+    DistanceM: 5432,
+    WeightG: 72400,
+    UpdatedAt: 1733700000,
+    Status: 'ok',
+    Source: 'Fitbit Air',
+    RestingSource: 'Fitbit Air',
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    assert.strictEqual(payload[key], value, key);
+  }
+  assert.deepStrictEqual(series(payload), new Array(24).fill(170));
+});
+
+test('pkjs: tenths and thousandths round, and a miss goes out as a sentinel', () => {
+  const h = harness();
+  h.start().data({
+    spo2: numeric(97.45),
+    skin_temp_delta: numeric(-1.2),
+    distance: numeric(0.0015),
+    weight: numeric(1.0005),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Spo2, 975);
+  assert.strictEqual(payload.SkinTempDelta, -12);
+  assert.strictEqual(payload.DistanceM, 2);
+  assert.strictEqual(payload.WeightG, 1001);
+  // Absent readings are unavailable, never zero.
+  assert.strictEqual(payload.Steps, -1);
+  assert.strictEqual(payload.SkinTemp, -1);
+  assert.strictEqual(payload.HeartSeries, undefined);
+});
+
+test('pkjs: -1 and INT16_MIN are the two unavailable sentinels', () => {
+  const h = harness();
+  h.start().data({
+    steps: numeric(0),
+    skin_temp_delta: numeric(-1),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Steps, 0, 'zero steps is a real reading');
+  assert.strictEqual(payload.SkinTempDelta, -10, 'a real -1.0 delta survives');
+  assert.strictEqual(payload.Spo2, -1);
+
+  const empty = harness();
+  empty.start().data({ updated_at: { timestamp: { value: 10 } }, status: { shortText: { text: 'ok' } } });
+  const blank = empty.lastSent();
+  assert.strictEqual(blank.SkinTempDelta, INT16_MIN);
+  assert.strictEqual(blank.Spo2, -1);
+});
+
+test('pkjs: status text maps to ok, stale, and stale for anything unknown', () => {
+  const h = harness();
+  h.start();
+  for (const [text, expected] of [['ok', 'ok'], ['stale', 'stale'], ['weird', 'stale']]) {
+    h.data({ updated_at: { timestamp: { value: 10 } }, status: { shortText: { text } } });
+    assert.strictEqual(h.lastSent().Status, expected, text);
+  }
+});
+
+test('pkjs: settings ride with every payload', () => {
+  const h = harness();
+  h.store.set(SETTINGS_KEY, JSON.stringify(settings({
+    pages: ['heart', 'sleep', 'today', 'overview'],
+    dots: false, time: true, battery: false,
+    theme: 'light', accent: 'blue', textSize: 'large', font: 'roboto',
+    swipe: 'both', tap: 'off', units: 'imperial',
+    metrics: { distance: true, spo2: true },
+  })));
+  h.start().data({ updated_at: { timestamp: { value: 10 } }, status: { shortText: { text: 'ok' } } });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.PageOrder, 'HSTO');
+  assert.strictEqual(payload.Flags, 2);
+  assert.strictEqual(payload.Theme, 2);
+  assert.strictEqual(payload.Accent, 4);
+  assert.strictEqual(payload.TextSize, 2);
+  assert.strictEqual(payload.Font, 2);
+  assert.strictEqual(payload.Swipe, 2);
+  assert.strictEqual(payload.Tap, 2);
+  assert.strictEqual(payload.Units, 2);
+  assert.strictEqual(payload.EnabledMask, (1 << 0) | (1 << 8));
+});
+
+test('pkjs: the resolved units property wins over the local setting', () => {
+  const legacy = harness();
+  legacy.start().data({ units: numeric(1), status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(legacy.lastSent().Units, 1, 'the property wins');
+
+  const fallback = harness();
+  fallback.store.set(SETTINGS_KEY, JSON.stringify(settings({ units: 'imperial' })));
+  fallback.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(fallback.lastSent().Units, 2, 'local setting when the property is absent');
+
+  const rejected = harness();
+  rejected.store.set(SETTINGS_KEY, JSON.stringify(settings({ units: 'metric' })));
+  rejected.start().data({ units: numeric(7), status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(rejected.lastSent().Units, 1, 'an out-of-range property falls back');
+});
+
+test('pkjs: an error keeps the units the source resolved', () => {
+  const h = harness();
+  h.store.set(SETTINGS_KEY, JSON.stringify(settings({ units: 'metric' })));
+  h.start().data({ units: numeric(1), status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(h.lastSent().Units, 1);
+
+  // The cache keeps the source answer, not the copy the settings were merged into.
+  const cached = JSON.parse(h.store.get(CACHE_KEY));
+  assert.strictEqual(cached.Units, 1);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(cached, 'PageOrder'), false);
+
+  // The user flips the local setting to imperial with no new source payload.
+  h.store.set(SETTINGS_KEY, JSON.stringify(settings({ units: 'imperial' })));
+  h.error({ code: 'NETWORK_DOWN' });
+  assert.strictEqual(h.lastSent().Units, 1, 'the error keeps the resolved units');
+
+  h.advance(2100);
+  h.request();
+  assert.strictEqual(h.lastSent().Units, 1, 'so does a resend of the cache');
+
+  // The next successful payload carries the source answer again.
+  h.data({ units: numeric(2), status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(h.lastSent().Units, 2);
+});
+
+test('pkjs: a 48-hex series and an all-zero series both reach the watch', () => {
+  const h = harness();
+  h.start().data({ heart_series: { longText: { text: '00'.repeat(24) } } });
+  assert.deepStrictEqual(series(h.lastSent()), new Array(24).fill(0));
+
+  h.data({ heart_series: { longText: { text: Array.from({ length: 24 }, (_, i) => (i + 1)).map((n) => (n < 16 ? '0' : '') + n.toString(16)).join('') } } });
+  assert.deepStrictEqual(series(h.lastSent()), Array.from({ length: 24 }, (_, i) => i + 1));
+
+});
+
+test('pkjs: series hex must be exactly 48 hex characters', () => {
+  const cases = [
+    ['1z'.repeat(24), 'non-hex letters'],
+    ['-1'.repeat(24), 'signs'],
+    ['  '.repeat(24), 'whitespace'],
+    [' '.repeat(48), 'only whitespace'],
+    ['0x' + '00'.repeat(23), 'a prefix instead of hex'],
+    ['ab'.repeat(23) + 'a', 'an odd length'],
+    ['ab'.repeat(24) + 'a', 'too long'],
+  ];
+  for (const [text, why] of cases) {
+    const h = harness();
+    h.start().data({ heart_series: { longText: { text } } });
+    assert.strictEqual(h.lastSent().HeartSeries, undefined, why);
+  }
+
+  const ok = harness();
+  ok.start().data({ heart_series: { longText: { text: 'Ab'.repeat(24) } } });
+  assert.deepStrictEqual(series(ok.lastSent()), new Array(24).fill(0xab));
+});
+
+test('pkjs: a series that arrives only as numericValue still builds 24 bytes', () => {
+  const h = harness();
+  const values = Array.from({ length: 24 }, (_, i) => i * 4);
+  values[0] = 300;
+  values[1] = -5;
+  h.start().data({ heart_series: { series: { numericValue: { values } } } });
+  const bytes = series(h.lastSent());
+  assert.strictEqual(bytes.length, 24);
+  assert.strictEqual(bytes[0], 255);
+  assert.strictEqual(bytes[1], 0);
+  assert.strictEqual(bytes[5], 20);
+
+  // Each bad payload serializes to the same message as the one before it, so the clock has to
+  // move or the dedupe would swallow it and the assertion would read a stale payload.
+  h.advance(2100);
+  let before = h.sent.length;
+  h.data({ heart_series: { series: { numericValue: { values: [1, 2, 3] } } } });
+  assert.strictEqual(h.sent.length, before + 1, 'the short-values payload reached the wire');
+  assert.strictEqual(h.lastSent().HeartSeries, undefined, 'short values omit the line');
+
+  h.advance(2100);
+  before = h.sent.length;
+  h.data({ heart_series: { series: { numericValue: { values: new Array(25).fill(10) } } } });
+  assert.strictEqual(h.sent.length, before + 1, 'the 25-value payload reached the wire');
+  assert.strictEqual(h.lastSent().HeartSeries, undefined, '25 values is not a day');
+
+  const withText = Array.from({ length: 24 }, () => 10);
+  withText[7] = 'x';
+  h.advance(2100);
+  before = h.sent.length;
+  h.data({ heart_series: { series: { numericValue: { values: withText } } } });
+  assert.strictEqual(h.sent.length, before + 1, 'the non-number payload reached the wire');
+  assert.strictEqual(h.lastSent().HeartSeries, undefined, 'a non-number is not a reading');
+});
+
+test('pkjs: a throwing sendAppMessage leaves nothing pending', () => {
+  const h = harness();
+  h.api.explode = true;
+  assert.doesNotThrow(() => h.ready());
+  assert.strictEqual(h.thrown.length, 1, 'the send was attempted');
+
+  h.api.explode = false;
+  h.ready();
+  assert.strictEqual(h.sent.length, 1, 'the same payload goes out once the bridge works');
+});
+
+test('pkjs: a throwing sendAppMessage does not skip the subscription', () => {
+  const h = harness();
+  h.api.explode = true;
+  assert.doesNotThrow(() => h.ready());
+  h.api.explode = false;
+
+  assert.doesNotThrow(() => h.data(FULL), 'ready still subscribed');
+  assert.strictEqual(h.delivered.length, 1);
+});
+
+test('pkjs: an error payload keeps the cached series and the last numbers', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.error({ code: 'OFFLINE' });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'offline');
+  assert.strictEqual(payload.Steps, 8234);
+  assert.strictEqual(payload.UpdatedAt, 1733700000);
+  assert.deepStrictEqual(series(payload), new Array(24).fill(170));
+});
+
+test('pkjs: a refused permission is an error, not an offline watch', () => {
+  const h = harness();
+  h.start().error({ code: 'PERMISSION_DENIED' });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'error');
+  assert.strictEqual(payload.StatusDetail, 'Allow Internet for Google Health');
+  assert.ok(payload.StatusDetail.length <= 39, 'the watch keeps 39 characters plus a NUL');
+});
+
+test('pkjs: every status detail fits the watch buffer', () => {
+  const cases = [
+    [{ code: 'AUTH_REQUIRED' }, 'auth', 'AUTH_REQUIRED'],
+    [{ code: 'NETWORK_DOWN' }, 'offline', 'NETWORK_DOWN'],
+    [{ code: 'RATE_LIMITED' }, 'error', 'RATE_LIMITED'],
+    [{ code: 'PERMISSION_DENIED' }, 'error', 'Allow Internet for Google Health'],
+    [{ code: 'PLUGIN_UNAVAILABLE' }, 'error', 'Update the Pebble app'],
+  ];
+  for (const [err, status, detail] of cases) {
+    const h = harness();
+    h.start().error(err);
+    const payload = h.lastSent();
+    assert.strictEqual(payload.Status, status, err.code);
+    assert.strictEqual(payload.StatusDetail, detail, err.code);
+    assert.ok(payload.StatusDetail.length <= 39, err.code + ' fits 39 characters');
+  }
+});
+
+test('pkjs: an older phone app reports UNSUPPORTED rather than throwing', () => {
+  const h = harness({ noSubscribe: true });
+  h.ready();
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'error');
+  assert.strictEqual(payload.StatusDetail, 'Update the Pebble app');
+});
+
+test('pkjs: an identical subscription payload inside two seconds is sent once', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.sent.length = 0;
+
+  // The same bytes again from ready and from the subscription: one flash write is enough.
+  h.ready();
+  h.data(FULL);
+  assert.strictEqual(h.sent.length, 0, 'the same bytes are not written twice');
+
+  h.advance(2100);
+  h.data(FULL);
+  assert.strictEqual(h.sent.length, 1, 'a later reply goes out again');
+});
+
+test('pkjs: a Request is never deduped, because a lost message has to be answered', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.sent.length = 0;
+
+  h.request();
+  h.request();
+  assert.strictEqual(h.sent.length, 2, 'every Request reaches the watch');
+});
+
+test('pkjs: a failed send leaves nothing behind to dedupe against', () => {
+  const h = harness();
+  h.start();
+  h.sent.length = 0;
+  h.delivered.length = 0;
+
+  h.api.fail = true;
+  h.data(FULL);
+  h.advance(3000);
+  assert.strictEqual(h.sent.length, 2, 'the send and its one retry both failed');
+  assert.strictEqual(h.delivered.length, 0);
+
+  h.api.fail = false;
+  h.data(FULL);
+  assert.strictEqual(h.delivered.length, 1, 'the same payload goes out again');
+
+  h.sent.length = 0;
+  h.request();
+  assert.strictEqual(h.sent.length, 1, 'and a Request still reaches the watch');
+});
+
+test('pkjs: a series leaves as a plain array, never a typed one', () => {
+  const h = harness();
+  h.start().data({ heart_series: { longText: { text: '00'.repeat(24) } } });
+  const allZero = h.lastSent();
+  assert.ok(Array.isArray(allZero.HeartSeries));
+  assert.match(JSON.stringify(allZero), /"HeartSeries":\[/);
+  assert.doesNotMatch(JSON.stringify(allZero), /"HeartSeries":\{/);
+
+  h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  const cleared = h.lastSent();
+  assert.ok(Array.isArray(cleared.HeartSeries));
+  assert.match(JSON.stringify(cleared), /"HeartSeries":\[/);
+  assert.doesNotMatch(JSON.stringify(cleared), /"HeartSeries":\{/);
+});
+
+test('pkjs: a stale ack cannot clear a newer pending send', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.advance(2100);
+  h.sent.length = 0;
+
+  h.api.hold = true;
+  h.data({ ...FULL, steps: numeric(1) });
+  h.data({ ...FULL, steps: numeric(2) });
+  assert.strictEqual(h.sent.length, 2);
+
+  h.release(0); // the older ack arrives after the newer send started
+  h.api.hold = false;
+
+  const before = h.sent.length;
+  h.data({ ...FULL, steps: numeric(2) });
+  assert.strictEqual(h.sent.length, before, 'the newer send still owns the dedupe state');
+
+  h.data({ ...FULL, steps: numeric(1) });
+  assert.strictEqual(h.sent.length, before + 1, 'the stale ack recorded nothing');
+});
+
+test('pkjs: a disconnect detail and the fallback slice fit the watch buffer', () => {
+  const h = harness();
+  h.start();
+  h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  assert.strictEqual(h.lastSent().Status, 'auth');
+  assert.strictEqual(h.lastSent().StatusDetail, 'Connect Google Health in the Pebble app');
+  assert.strictEqual(h.lastSent().StatusDetail.length, 39);
+
+  const long = harness();
+  long.start().error({ code: 'X'.repeat(80) });
+  assert.strictEqual(long.lastSent().StatusDetail.length, 39, 'the fallback slice is 39');
+});
+
+test('pkjs: a different timestamp or status is never deduped', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.sent.length = 0;
+
+  h.data({ ...FULL, updated_at: { timestamp: { value: 1733700001 } } });
+  assert.strictEqual(h.sent.length, 1, 'new UpdatedAt');
+
+  h.data({ ...FULL, updated_at: { timestamp: { value: 1733700001 } }, status: { shortText: { text: 'stale' } } });
+  assert.strictEqual(h.sent.length, 2, 'new Status');
+});
+
+test('pkjs: a disconnect clear caches the zero-series auth state', () => {
+  const h = harness();
+  h.start().data(FULL);
+  assert.ok(h.store.get(CACHE_KEY).includes('8234'));
+  h.sent.length = 0;
+
+  const reply = h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  assert.strictEqual(reply.ok, true);
+  assert.strictEqual(h.sent.length, 1, 'one forced message carries the whole clear');
+
+  const cleared = h.lastSent();
+  assert.strictEqual(cleared.Status, 'auth');
+  assert.strictEqual(cleared.StatusDetail, 'Connect Google Health in the Pebble app');
+  assert.strictEqual(cleared.UpdatedAt, 0);
+  assert.strictEqual(cleared.Steps, -1);
+  assert.strictEqual(cleared.SkinTempDelta, INT16_MIN);
+  assert.strictEqual(cleared.Source, '');
+  assert.deepStrictEqual(series(cleared), new Array(24).fill(0));
+
+  // The persisted state repeats the clear, so a Request can repair a lost message.
+  const cached = JSON.parse(h.store.get(CACHE_KEY));
+  assert.strictEqual(cached.UpdatedAt, 0);
+  assert.strictEqual(cached.Steps, -1);
+  assert.deepStrictEqual(cached.HeartSeries, new Array(24).fill(0));
+  assert.ok(!h.store.get(CACHE_KEY).includes('8234'));
+
+  h.advance(2100);
+  h.request();
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Steps, -1, 'the old readings do not come back');
+  assert.deepStrictEqual(series(payload), new Array(24).fill(0));
+});
+
+test('pkjs: a lost clear message is repaired by the next Request', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.delivered.length = 0;
+  h.api.fail = true;
+  h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  h.advance(3000);
+  assert.strictEqual(h.delivered.length, 0, 'the clear never reached the watch');
+
+  h.api.fail = false;
+  h.sent.length = 0;
+  h.request();
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'auth');
+  assert.strictEqual(payload.Steps, -1);
+  assert.strictEqual(payload.UpdatedAt, 0);
+  assert.deepStrictEqual(series(payload), new Array(24).fill(0), 'the old curve is gone');
+});
+
+test('pkjs: a connect clear drops only the phone copy and tells the watch nothing', () => {
+  const h = harness();
+  h.start().data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const sentBefore = h.sent.length;
+
+  const reply = h.config({ type: 'clearCache', mode: 'connect', seq: 1, before: 20000 });
+  assert.strictEqual(reply.ok, true);
+  assert.strictEqual(h.sent.length, sentBefore, 'the watch is not told it is disconnected');
+  assert.strictEqual(h.store.has(CACHE_KEY), false);
+
+  // A Request before fresh data carries settings only, never the old readings.
+  h.request();
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Steps, undefined);
+  assert.strictEqual(payload.Status, undefined);
+  assert.strictEqual(payload.PageOrder, 'OTSH');
+
+  // With no cache at all the clear is still a success, so the page shows no warning.
+  assert.strictEqual(
+    h.config({ type: 'clearCache', mode: 'connect', seq: 2, before: 40000 }).ok, true);
+});
+
+test('pkjs: a connect clear drops readings even when they arrived after the sign-in', () => {
+  const h = harness();
+  h.start().data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 2000 } },
+    status: { shortText: { text: 'ok' } },
+  });
+
+  // Fetch time is not account identity: an old token can stamp a payload after connectStart.
+  const reply = h.config({ type: 'clearCache', mode: 'connect', seq: 1, before: 1000000 });
+  assert.strictEqual(reply.ok, true);
+  assert.strictEqual(h.store.has(CACHE_KEY), false, 'the phone copy is gone');
+  h.request();
+  assert.strictEqual(h.lastSent().Steps, undefined);
+  assert.strictEqual(h.lastSent().Status, undefined);
+});
+
+test('pkjs: an older clear cannot undo a newer one', () => {
+  const h = harness();
+  h.start();
+  h.data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+
+  assert.strictEqual(h.config({ type: 'clearCache', mode: 'disconnect', seq: 5 }).ok, true);
+  assert.strictEqual(h.store.get(CACHE_KEY).includes('500'), false);
+
+  h.data({
+    steps: numeric(600),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const sentBefore = h.sent.length;
+
+  const stale = h.config({ type: 'clearCache', mode: 'disconnect', seq: 4 });
+  assert.strictEqual(stale.ok, true, 'a superseded clear is not an error');
+  assert.strictEqual(stale.applied, false, 'but the page must not claim it happened');
+  assert.strictEqual(stale.seq, 5, 'PKJS reports the number it kept');
+
+  assert.strictEqual(h.store.get(CACHE_KEY).includes('600'), true, 'the newer readings stay');
+  assert.strictEqual(h.sent.length, sentBefore, 'and nothing goes to the watch');
+});
+
+test('pkjs: a clear reports applied and the sequence it kept', () => {
+  const h = harness();
+  h.start();
+
+  const disconnect = h.config({ type: 'clearCache', mode: 'disconnect', seq: 4 });
+  assert.strictEqual(disconnect.ok, true);
+  assert.strictEqual(disconnect.applied, true);
+  assert.strictEqual(disconnect.seq, 4);
+
+  const connect = h.config({ type: 'clearCache', mode: 'connect', seq: 7 });
+  assert.strictEqual(connect.ok, true);
+  assert.strictEqual(connect.applied, true);
+  assert.strictEqual(connect.seq, 7);
+
+  const older = h.config({ type: 'clearCache', mode: 'connect', seq: 6 });
+  assert.strictEqual(older.ok, true);
+  assert.strictEqual(older.applied, false);
+  assert.strictEqual(older.seq, 7, 'PKJS reports the number it kept');
+});
+
+test('pkjs: a redelivered clear with an equal sequence changes nothing', () => {
+  const h = harness();
+  h.start();
+  const first = h.config({ type: 'clearCache', mode: 'disconnect', seq: 3 });
+  assert.strictEqual(first.applied, true);
+
+  // A reading persisted after the first delivery must survive the redelivery.
+  h.data({
+    steps: numeric(700),
+    updated_at: { timestamp: { value: 30 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const cached = h.store.get(CACHE_KEY);
+  const sent = h.sent.length;
+
+  const again = h.config({ type: 'clearCache', mode: 'disconnect', seq: 3 });
+  assert.strictEqual(again.ok, true);
+  assert.strictEqual(again.applied, false, 'an equal number is not applied twice');
+  assert.strictEqual(again.seq, 3);
+  assert.strictEqual(h.store.get(CACHE_KEY), cached, 'the cache is untouched');
+  assert.strictEqual(h.sent.length, sent, 'nothing goes to the watch');
+
+  h.advance(2100);
+  h.request();
+  assert.strictEqual(h.lastSent().Steps, 700, 'the reading arrived since still stands');
+
+  // The same guard covers the connect clear, which deletes the cache outright.
+  const connect = h.config({ type: 'clearCache', mode: 'connect', seq: 9 });
+  assert.strictEqual(connect.applied, true);
+  h.data({
+    steps: numeric(800),
+    updated_at: { timestamp: { value: 40 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const kept = h.store.get(CACHE_KEY);
+  const redelivered = h.config({ type: 'clearCache', mode: 'connect', seq: 9 });
+  assert.strictEqual(redelivered.applied, false);
+  assert.strictEqual(h.store.get(CACHE_KEY), kept, 'the newer reading keeps its cache entry');
+});
+
+test('pkjs: a clear with no valid sequence number is refused untouched', () => {
+  const h = harness();
+  h.start().data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const cached = h.store.get(CACHE_KEY);
+  const sent = h.sent.length;
+
+  for (const bad of [undefined, null, 0, -1, 1.5, 'abc', '5', true, NaN, Infinity, 2 ** 53]) {
+    for (const mode of ['disconnect', 'connect']) {
+      const reply = h.config({ type: 'clearCache', mode, seq: bad });
+      assert.strictEqual(reply.ok, false, mode + ' with ' + String(bad));
+      assert.ok(reply.error, 'the page gets a reason');
+    }
+  }
+  assert.strictEqual(h.store.get(CACHE_KEY), cached, 'the cache is untouched');
+  assert.strictEqual(h.sent.length, sent, 'nothing goes to the watch');
+
+  // The refused numbers did not move the high-water mark, so a numbered clear still applies.
+  const ok = h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  assert.strictEqual(ok.ok, true);
+  assert.strictEqual(ok.applied, true);
+  assert.strictEqual(ok.seq, 1);
+});
+
+test('pkjs: a storage read failure keeps the readings it holds', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.advance(2100);
+  h.sent.length = 0;
+
+  // cachePresent answers true on a throw, so a refused read is not read as a clear.
+  h.api.breakRead = true;
+  h.request();
+  assert.strictEqual(h.lastSent().Steps, 8234, 'a read throw is not evidence of a clear');
+
+  h.api.breakRead = false;
+  h.store.delete(CACHE_KEY);
+  h.advance(2100);
+  h.sent.length = 0;
+  h.request();
+  assert.strictEqual(h.lastSent().Steps, undefined, 'a real removal still drops the reading');
+});
+
+test('pkjs: a payload storage refused to write still reaches the watch', () => {
+  const h = harness();
+  h.start();
+  h.sent.length = 0;
+  h.delivered.length = 0;
+  h.api.breakStorage = true;
+
+  h.data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+
+  assert.strictEqual(h.delivered.length, 1, 'the watch is not starved by a full device');
+  assert.strictEqual(h.lastSent().Steps, 500);
+});
+
+test('pkjs: a connect clear kills a retry armed for the old payload', () => {
+  const h = harness();
+  h.start();
+  h.api.fail = true;
+  h.data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  assert.strictEqual(h.sent.length, 1, 'the send failed and its retry is armed');
+
+  h.api.fail = false;
+  assert.strictEqual(
+    h.config({ type: 'clearCache', mode: 'connect', seq: 1 }).ok, true);
+  h.sent.length = 0;
+
+  h.advance(3000);
+  assert.strictEqual(h.sent.length, 0, 'the armed retry never lands after the clear');
+
+  // A later genuine send is not suppressed.
+  h.data({
+    steps: numeric(600),
+    updated_at: { timestamp: { value: 11 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  assert.strictEqual(h.sent.length, 1);
+  assert.strictEqual(h.lastSent().Steps, 600);
+});
+
+test('pkjs: an unknown clear mode changes nothing and fails', () => {
+  const h = harness();
+  h.start().data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const cached = h.store.get(CACHE_KEY);
+  const sent = h.sent.length;
+
+  const reply = h.config({ type: 'clearCache', seq: 7 });
+  assert.strictEqual(reply.ok, false);
+  assert.strictEqual(h.store.get(CACHE_KEY), cached, 'the cache is untouched');
+  assert.strictEqual(h.sent.length, sent, 'nothing goes to the watch');
+  assert.strictEqual(h.config({ type: 'clearCache', mode: 'confirm', seq: 8 }).ok, false);
+
+  // The refused mode did not move the sequence, so a real clear still applies.
+  assert.strictEqual(h.config({ type: 'clearCache', mode: 'connect', seq: 6 }).ok, true);
+});
+
+test('pkjs: a storage failure makes the clear report failure', () => {
+  const h = harness();
+  h.start().data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  h.sent.length = 0;
+  h.api.breakStorage = true;
+
+  const disconnect = h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  assert.strictEqual(disconnect.ok, false);
+  assert.strictEqual(h.sent.length, 0, 'no success payload without a cached clear');
+
+  const connect = h.config({ type: 'clearCache', mode: 'connect', seq: 2, before: 20000 });
+  assert.strictEqual(connect.ok, false);
+  // Nothing was cleared anywhere, so a Request still sends the readings memory kept.
+  assert.ok(h.store.get(CACHE_KEY).includes('500'), 'the persisted record is intact');
+  h.request();
+  assert.strictEqual(h.lastSent().Steps, 500);
+});
+
+test('pkjs: a failed sign-in after a connect clear does not revive the old numbers', () => {
+  const h = harness();
+  h.start().data({
+    steps: numeric(500),
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  h.config({ type: 'clearCache', mode: 'connect', seq: 1, before: 20000 });
+
+  h.error({ code: 'AUTH_REQUIRED' });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'auth');
+  assert.strictEqual(payload.Steps, -1);
+  assert.strictEqual(payload.UpdatedAt, 0);
+});
+
+test('pkjs: the gap payload keeps the layout and the stored mask', () => {
+  const h = harness();
+  h.store.set(SETTINGS_KEY, JSON.stringify(settings({
+    pages: ['heart', 'sleep', 'today', 'overview'],
+    dots: false, time: true, battery: false,
+    metrics: { spo2: true },
+  })));
+  h.start().data(FULL);
+  h.config({ type: 'clearCache', mode: 'connect', seq: 1 });
+  h.sent.length = 0;
+
+  h.request();
+  const payload = h.lastSent();
+  assert.strictEqual(payload.PageOrder, 'HSTO');
+  assert.strictEqual(payload.Flags, 2);
+  assert.strictEqual(payload.EnabledMask, 1 << 8, 'the optional rows are not zeroed');
+  assert.strictEqual(payload.Steps, undefined);
+
+  // With no stored choice the key stays out, so the watch keeps the mask it already has.
+  const bare = harness();
+  bare.start().data(FULL);
+  bare.config({ type: 'clearCache', mode: 'connect', seq: 1 });
+  bare.sent.length = 0;
+  bare.request();
+  assert.strictEqual('EnabledMask' in bare.lastSent(), false);
+  assert.strictEqual(bare.lastSent().PageOrder, 'OTSH');
+});
+
+test('pkjs: a Request never replays a cache the plugin removed', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.advance(2100);
+
+  // The plugin cleared the shared key behind this bridge's back.
+  h.store.delete(CACHE_KEY);
+  h.sent.length = 0;
+  h.request();
+
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Steps, undefined, 'the removed readings stay removed');
+  assert.strictEqual(payload.Status, undefined);
+  assert.strictEqual(payload.PageOrder, 'OTSH');
+});
+
+test('pkjs: an error after the plugin removed the key does not revive old readings', () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.advance(2100);
+
+  // A plugin account switch removes the shared key before the page's clear arrives.
+  h.store.delete(CACHE_KEY);
+  h.error({ code: 'NETWORK_DOWN' });
+
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'offline');
+  assert.strictEqual(payload.Steps, -1, 'the removed readings are not rebuilt');
+  assert.strictEqual(payload.UpdatedAt, 0);
+  assert.strictEqual(JSON.parse(h.store.get(CACHE_KEY)).Steps, -1, 'and not persisted again');
+
+  h.advance(2100);
+  h.request();
+  assert.strictEqual(h.lastSent().Steps, -1, 'a later Request replays the empty state');
+  assert.strictEqual(h.lastSent().UpdatedAt, 0);
+});
+
+test('pkjs: a refused local write is not a plugin removal', () => {
+  const h = harness();
+  h.start();
+  h.api.breakStorage = true;
+  h.data(FULL);
+  h.advance(2100);
+
+  // The key was never written, so memory is the only copy and the error must still carry it.
+  h.error({ code: 'NETWORK_DOWN' });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'offline');
+  assert.strictEqual(payload.Steps, 8234);
+  assert.strictEqual(payload.UpdatedAt, 1733700000);
+});
+
+test('pkjs: a status request answers with the stored settings', () => {
+  const h = harness();
+  h.store.set(SETTINGS_KEY, JSON.stringify(settings({ pages: ['sleep', 'heart', 'overview', 'today'] })));
+  const reply = h.config({ type: 'status' });
+  assert.strictEqual(reply.ok, true);
+  assert.strictEqual(String(reply.settings.pages.join(',')), 'sleep,heart,overview,today');
+});
+
+test('pkjs: a synchronously answered refresh does not throw', async () => {
+  let calls = 0;
+  const h = harness();
+  h.api.invokeAction = () => {
+    calls += 1;
+    return { ok: true };
+  };
+  h.start();
+  h.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(calls, 1);
+  h.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(calls, 2, 'the in-flight flag was cleared');
+  assert.strictEqual(h.sent.length, 0, 'a successful refresh sends nothing itself');
+});
+
+test('pkjs: a synchronous throw from invokeAction becomes an error payload', () => {
+  const h = harness();
+  h.api.invokeAction = () => {
+    throw new Error('no plugin');
+  };
+  h.start();
+  h.refresh();
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'error');
+  assert.ok(payload.StatusDetail.includes('no plugin'));
+});
+
+test('pkjs: a refresh that never answers times out after twenty seconds', () => {
+  let calls = 0;
+  const h = harness();
+  h.api.invokeAction = () => {
+    calls += 1;
+    return new Promise(() => {});
+  };
+  h.start();
+  h.refresh();
+  h.advance(19999);
+  assert.strictEqual(h.sent.length, 0);
+
+  h.advance(1);
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'error');
+  assert.strictEqual(payload.StatusDetail, 'Refresh timed out, try again');
+
+  h.refresh();
+  assert.strictEqual(calls, 2, 'the stuck refresh was cleared, so a new one can start');
+});

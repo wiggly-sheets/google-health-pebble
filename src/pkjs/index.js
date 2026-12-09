@@ -5,8 +5,11 @@
 var APP_UUID = '35824d8f-34cc-4aec-baba-dbda9c043abc';
 var CACHE_KEY = 'gh.lastAppMessage';
 var SETTINGS_KEY = 'gh.settings';
-var DETAIL_MAX = 60;
+// The watch keeps StatusDetail in a 40-byte buffer: 39 characters plus the terminator.
+var DETAIL_MAX = 39;
 var RETRY_MS = 3000;
+var DEDUPE_MS = 2000;
+var ACTION_TIMEOUT_MS = 20000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
@@ -77,9 +80,18 @@ var STRINGS = {
 };
 
 var last = load();
+// True while the shared cache is believed to hold [last]. A write that storage refused leaves
+// the memory as the only home for the payload, so the cache check must not drop it.
+var cacheHoldsLast = last !== null;
 var subscription = null;
 var seq = 0;
 var refreshing = false;
+// Dedupe state: lastSent holds the payload that actually reached the watch, pendingSend the one
+// in flight. A failed delivery leaves neither behind, so the next send goes out again.
+var lastSent = { key: '', at: 0 };
+var pendingSend = '';
+// The settings page numbers its clears, so a retried older one cannot undo a newer one.
+var clearSeq = 0;
 
 function load() {
   try {
@@ -90,11 +102,33 @@ function load() {
   }
 }
 
-function persist(payload) {
-  last = payload;
+/** Writes the shared cache; false when storage refused it. */
+function writeCache(payload) {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
-  } catch (e) {}
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * True while the persisted key still exists, so a clear by another part is noticed. A read that
+ * throws answers true (fail open): a refused read says nothing about the cache, and dropping the
+ * only copy of a good reading is worse than resending one a later reply corrects.
+ */
+function cachePresent() {
+  try {
+    return localStorage.getItem(CACHE_KEY) !== null;
+  } catch (e) {
+    return true;
+  }
+}
+
+/** Keeps the payload in memory and mirrors it to the shared cache. */
+function persist(payload) {
+  last = payload;
+  cacheHoldsLast = writeCache(payload);
 }
 
 function isNumber(value) {
@@ -161,7 +195,7 @@ function settingsPayload() {
   var settings = readSettings();
   var order = '';
   for (var i = 0; i < settings.pages.length; i += 1) order += PAGE_LETTER[settings.pages[i]];
-  return {
+  var payload = {
     PageOrder: order,
     Flags: (settings.dots ? 1 : 0) | (settings.time ? 2 : 0) | (settings.battery ? 4 : 0),
     Theme: THEMES.indexOf(settings.theme),
@@ -171,16 +205,26 @@ function settingsPayload() {
     Swipe: SWIPES.indexOf(settings.swipe),
     Tap: TAPS.indexOf(settings.tap),
     Units: UNITS.indexOf(settings.units),
-    EnabledMask: metricsMask(settings.metrics),
   };
+  // An unknown metrics choice must not read as "no optional rows": leaving the key out keeps
+  // the mask the watch already stored.
+  if (settings.metrics) payload.EnabledMask = metricsMask(settings.metrics);
+  return payload;
 }
 
+/** A copy, because the cached payload must keep the units the source resolved. */
 function withSettings(payload) {
   var settings = settingsPayload();
-  Object.keys(settings).forEach(function (key) {
-    payload[key] = settings[key];
+  var merged = {};
+  Object.keys(payload).forEach(function (key) {
+    merged[key] = payload[key];
   });
-  return payload;
+  Object.keys(settings).forEach(function (key) {
+    // A units value the plugin resolved from the phone preference beats the local copy.
+    if (key === 'Units' && isNumber(merged.Units)) return;
+    merged[key] = settings[key];
+  });
+  return merged;
 }
 
 /** Prefer the instance the plugin names "current"; fall back to the first one it sent. */
@@ -206,10 +250,11 @@ function readingScaled(properties, name, scale, missing) {
 // The plugin sends today's hourly averages as 48 hex characters; the watch takes a byte array.
 var SERIES_HOURS = 24;
 
-function seriesBytes(properties) {
-  var long = (properties.heart_series || {}).longText;
+var HEX_SERIES = /^[0-9a-fA-F]{48}$/;
+
+function hexSeries(long) {
   var hex = long && typeof long.text === 'string' ? long.text : '';
-  if (hex.length !== SERIES_HOURS * 2) return null;
+  if (!HEX_SERIES.test(hex)) return null;
   var bytes = [];
   for (var i = 0; i < SERIES_HOURS; i += 1) {
     var value = parseInt(hex.substr(i * 2, 2), 16);
@@ -217,6 +262,32 @@ function seriesBytes(properties) {
     bytes.push(value);
   }
   return bytes;
+}
+
+/** A payload that carries only series.numericValue still yields 24 bytes. */
+function numberSeries(series) {
+  var numeric = (series || {}).numericValue;
+  var values = numeric && numeric.values;
+  if (!Array.isArray(values) || values.length !== SERIES_HOURS) return null;
+  var bytes = [];
+  for (var i = 0; i < SERIES_HOURS; i += 1) {
+    if (!isNumber(values[i])) return null;
+    bytes.push(Math.max(0, Math.min(255, Math.round(values[i]))));
+  }
+  return bytes;
+}
+
+/** An all-zero day is a real series, so only a payload with neither shape omits it. */
+function seriesBytes(properties) {
+  var property = properties.heart_series || {};
+  return hexSeries(property.longText) || numberSeries(property.series);
+}
+
+/** 0 auto, 1 metric, 2 imperial, resolved on the phone; null when the payload has none. */
+function unitsFromProperties(properties) {
+  var numeric = (properties.units || {}).numericValue;
+  var value = numeric && numeric.value;
+  return isNumber(value) && value >= 0 && value <= 2 ? Math.round(value) : null;
 }
 
 function dataPayload(properties) {
@@ -242,20 +313,26 @@ function dataPayload(properties) {
   var status = (properties.status || {}).shortText;
   var text = status && status.text;
   payload.Status = text === 'ok' || text === 'stale' ? text : 'stale';
+  var units = unitsFromProperties(properties);
+  if (units !== null) payload.Units = units;
   var series = seriesBytes(properties);
   if (series) payload.HeartSeries = series;
   return payload;
 }
 
 function statusFor(code) {
-  if (code === 'AUTH_REQUIRED' || code === 'PERMISSION_DENIED') return 'auth';
+  if (code === 'AUTH_REQUIRED' || code === 'DISCONNECTED') return 'auth';
   if (/NETWORK|OFFLINE|CONNECTION/i.test(code)) return 'offline';
+  // A refused permission is not an offline watch: the app needs Internet allowed, not a signal.
   return 'error';
 }
 
 function detailFor(code) {
-  if (code === 'PLUGIN_UNAVAILABLE') return 'Install the Google Health plugin';
+  if (code === 'PERMISSION_DENIED') return 'Allow Internet for Google Health';
+  if (code === 'PLUGIN_UNAVAILABLE') return 'Update the Pebble app';
   if (code === 'UNSUPPORTED') return 'Update the Pebble app';
+  if (code === 'DISCONNECTED') return 'Connect Google Health in the Pebble app';
+  if (code === 'TIMEOUT') return 'Refresh timed out, try again';
   return code.slice(0, DETAIL_MAX);
 }
 
@@ -264,6 +341,10 @@ function detailFor(code) {
  * summary, and takes the timestamp with it. Nothing is invented: with no cache it is all -1.
  */
 function errorPayload(err) {
+  // A plugin-side account switch removes the shared key, and an error can arrive before the
+  // settings page clears: persist and send an empty state rather than the numbers it removed.
+  // A refused local write is not a removal, so that copy still goes out.
+  forgetRemovedCache();
   var code = String((err && err.code) || err || 'UNKNOWN');
   var cached = last || {};
   var payload = {
@@ -288,34 +369,94 @@ function errorPayload(err) {
   Object.keys(STRINGS).forEach(function (name) {
     payload[STRINGS[name]] = cached[STRINGS[name]] || '';
   });
+  // The resolved units survive an error too, or the local setting would replace the answer the
+  // source already gave for this reading.
+  if (isNumber(cached.Units)) payload.Units = cached.Units;
+  // The hourly line survives an error, so the Heart page keeps its shape. Copy into plain bytes:
+  // the cache round-trips through JSON, but a payload built this session may hold a typed array.
+  var series = cached.HeartSeries;
+  if (series && series.length === SERIES_HOURS) {
+    payload.HeartSeries = Array.prototype.slice.call(series);
+  }
   return payload;
 }
 
-function deliver(payload, ticket, retry) {
-  // Cached payloads come back from JSON as plain arrays; AppMessage wants typed bytes.
-  if (Array.isArray(payload.HeartSeries)) payload.HeartSeries = new Uint8Array(payload.HeartSeries);
-  Pebble.sendAppMessage(payload, function () {}, function () {
-    // The watch is often still starting up on launch. One retry covers that; a fixed number
-    // of attempts keeps a dead watch from turning into a retry loop.
-    if (!retry || ticket !== seq) return;
-    setTimeout(function () {
-      if (ticket === seq) deliver(payload, ticket, false);
-    }, RETRY_MS);
-  });
+/** Drops a retry the watch may still be owed, without blocking the next send. */
+function invalidatePendingSend() {
+  seq += 1;
+  pendingSend = '';
 }
 
-function send(payload) {
+/** Only the newest send owns the dedupe state; a late answer for an older one is ignored. */
+function settle(ticket, key, ok) {
+  if (ticket !== seq) return;
+  pendingSend = '';
+  if (ok) {
+    lastSent.key = key;
+    lastSent.at = Date.now();
+  }
+}
+
+function deliver(payload, ticket, retry, key) {
+  try {
+    Pebble.sendAppMessage(payload, function () {
+      settle(ticket, key, true);
+    }, function () {
+      // The watch is often still starting up on launch. One retry covers that; a fixed number
+      // of attempts keeps a dead watch from turning into a retry loop.
+      if (!retry) {
+        settle(ticket, key, false);
+        return;
+      }
+      setTimeout(function () {
+        if (ticket === seq) deliver(payload, ticket, false, key);
+      }, RETRY_MS);
+    });
+  } catch (error) {
+    // A bridge that throws instead of failing would otherwise leave this send pending forever.
+    settle(ticket, key, false);
+  }
+}
+
+/**
+ * One copy of an identical payload inside the window is enough: the ready send and the first
+ * subscription reply are usually the same bytes, and each repeat is a flash write on the watch.
+ * A Request forces the send, because a watch restart can happen inside the window and the
+ * message it lost has to be answered. The dedupe timestamp only moves once delivery succeeds.
+ */
+function send(payload, force) {
+  // HeartSeries stays a plain array: AppMessage reads a byte array as a JSON array, and a typed
+  // array serializes as an object instead.
+  var key = JSON.stringify(payload);
+  if (!force && (key === pendingSend ||
+      (key === lastSent.key && Date.now() - lastSent.at < DEDUPE_MS))) {
+    return;
+  }
+  pendingSend = key;
   seq += 1;
-  deliver(payload, seq, true);
+  deliver(payload, seq, true, key);
 }
 
 /** Settings ride along with every payload; with no cached data they still reach the watch. */
-function sendLast() {
+/** Drops the in-memory copy when the shared cache no longer holds it. */
+function forgetRemovedCache() {
+  if (last && cacheHoldsLast && !cachePresent()) {
+    last = null;
+    cacheHoldsLast = false;
+  }
+}
+
+function sendLast(force) {
+  // The plugin can drop the shared cache behind this bridge's back; replaying the in-memory
+  // copy would bring back readings it meant to remove.
+  forgetRemovedCache();
   if (last) {
-    send(withSettings(last));
+    send(withSettings(last), force);
     return;
   }
-  send(settingsPayload());
+  // After a connect clear there is no cached summary, so settings travel alone: the watch keeps
+  // drawing what it already has instead of being told its readings are empty.
+  send(settingsPayload(), force);
 }
 
 function onData(envelope) {
@@ -382,6 +523,7 @@ function subscribe() {
       'status',
       'source',
       'resting_source',
+      'units',
     ],
     onData: onData,
     onError: onError,
@@ -393,10 +535,22 @@ function subscribe() {
 function refresh() {
   if (refreshing) return;
   refreshing = true;
+  // 18 requests can outlast the caller's patience, and an older phone app may answer
+  // synchronously, so the timeout is ours and the result is always wrapped.
+  var done = false;
+  var timer = setTimeout(function () {
+    if (done) return;
+    done = true;
+    refreshing = false;
+    persist(errorPayload('TIMEOUT'));
+    sendLast();
+  }, ACTION_TIMEOUT_MS);
   var pending;
   try {
-    pending = Pebble.invokeAction({ plugin: APP_UUID, action: 'refresh', args: {} });
+    pending = Promise.resolve(Pebble.invokeAction({ plugin: APP_UUID, action: 'refresh', args: {} }));
   } catch (err) {
+    done = true;
+    clearTimeout(timer);
     refreshing = false;
     persist(errorPayload(err));
     sendLast();
@@ -404,6 +558,9 @@ function refresh() {
   }
   pending.then(
     function (result) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       refreshing = false;
       if (result && result.ok === false) {
         persist(errorPayload(result.code || 'UNKNOWN'));
@@ -411,6 +568,9 @@ function refresh() {
       }
     },
     function (err) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       refreshing = false;
       persist(errorPayload(err));
       sendLast();
@@ -419,15 +579,128 @@ function refresh() {
 }
 
 Pebble.addEventListener('ready', function () {
-  sendLast();
+  try {
+    sendLast();
+  } catch (e) {
+    /* a failed cached send must not stop the subscription */
+  }
   subscribe();
 });
 
 Pebble.addEventListener('appmessage', function (e) {
   var payload = e.payload || {};
   if (payload.Request === 1) {
-    sendLast();
+    sendLast(true);
     return;
   }
   if (payload.Refresh === 1) refresh();
+});
+
+/** Every reading unavailable, empty strings and a zero series: the shape that clears the watch. */
+function emptyPayload() {
+  var payload = { UpdatedAt: 0 };
+  Object.keys(NUMERIC).forEach(function (name) {
+    payload[NUMERIC[name]] = -1;
+  });
+  Object.keys(TENTHS).forEach(function (name) {
+    payload[TENTHS[name]] = name === 'skin_temp_delta' ? INT16_MIN : -1;
+  });
+  Object.keys(THOUSANDTHS).forEach(function (name) {
+    payload[THOUSANDTHS[name]] = -1;
+  });
+  Object.keys(STRINGS).forEach(function (name) {
+    payload[STRINGS[name]] = '';
+  });
+  payload.HeartSeries = [];
+  for (var i = 0; i < SERIES_HOURS; i += 1) payload.HeartSeries.push(0);
+  return payload;
+}
+
+/** The cached state after a disconnect: it repeats the clear and shows the connect state. */
+function clearPayload() {
+  var payload = emptyPayload();
+  payload.Status = 'auth';
+  payload.StatusDetail = detailFor('DISCONNECTED');
+  return payload;
+}
+
+/** Drops the persisted summary; false when storage refused. */
+function forgetCache() {
+  try {
+    localStorage.removeItem(CACHE_KEY);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Applies one clear from the settings page. A connect clear drops the phone copy only, and sends
+ * nothing to the watch: a watch told its readings are gone would blank a screen that a
+ * same-account reconnect refills. A disconnect clear sends the empty auth state, zeros included,
+ * so the old numbers and the hourly line leave the watch.
+ */
+function clearCache(message) {
+  var mode = message.mode;
+  // Fail closed: an unknown mode must not wipe the watch and must not move the sequence.
+  if (mode !== 'connect' && mode !== 'disconnect') {
+    return { ok: false, error: 'Unknown clear mode.' };
+  }
+  // Fail closed: a clear with no usable number cannot be ordered against the others, so it must
+  // not touch the cache at all. wireSeq is named apart from the module send ticket above.
+  // A numeric string or a boolean is a caller bug, not a number: refuse it untouched.
+  var wireSeq = message.seq;
+  if (typeof wireSeq !== 'number' || !Number.isSafeInteger(wireSeq) || wireSeq < 1) {
+    return { ok: false, error: 'This clear carries no valid sequence number.' };
+  }
+  // An equal number is a redelivery of a clear already applied, and a smaller one is older:
+  // a reading that arrived since must survive both.
+  if (wireSeq <= clearSeq) return { ok: true, applied: false, seq: clearSeq };
+  clearSeq = wireSeq;
+  if (mode === 'connect') {
+    // The cached UpdatedAt is fetch time, not account identity: an old token can answer after
+    // the sign-in started, so its payload is dropped like any other. message.before is
+    // diagnostic only, never a reason to keep a reading. Residual race: a payload the new
+    // account wrote before this clear lands is dropped too, so the phone copy stays empty until
+    // the source answers again. The watch keeps its last numbers, so only the copy is lost.
+    if (!forgetCache()) return { ok: false, error: 'Could not clear cached readings.' };
+    last = null;
+    cacheHoldsLast = false;
+    // The watch may still be owed a retry of an old-account payload: kill the ticket so that
+    // payload cannot land after this clear.
+    invalidatePendingSend();
+    return { ok: true, applied: true, seq: clearSeq };
+  }
+  var payload = clearPayload();
+  // Storage first: a refused write must not leave memory claiming a clear that never landed.
+  if (!writeCache(payload)) return { ok: false, error: 'Could not clear cached readings.' };
+  last = payload;
+  cacheHoldsLast = true;
+  sendLast(true);
+  return { ok: true, applied: true, seq: clearSeq };
+}
+
+/** Raw gh.settings, so the settings page can populate itself with no plugin running. */
+function storedSettings() {
+  try {
+    var raw = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+/**
+ * The settings page answers through e.respond. A clear drops the cached summary, so the old
+ * readings cannot come back on the watch, and a status request fills the form when the plugin
+ * itself is unavailable.
+ */
+Pebble.addEventListener('configmessage', function (event) {
+  var message = (event && (event.data || event.message)) || {};
+  var respond = event && typeof event.respond === 'function' ? event.respond : function () {};
+  if (message.type === 'clearCache') {
+    respond(clearCache(message));
+    return;
+  }
+  respond({ ok: true, settings: storedSettings() });
 });
