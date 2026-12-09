@@ -269,7 +269,10 @@ static void format_updated(char *out, size_t size) {
   format_clock(clock, sizeof(clock), (time_t)summary->updated_at);
   long age = (long)(time(NULL) - summary->updated_at);
   int minutes = age > 0 ? (int)(age / 60) : 0;
-  if (minutes >= 1) {
+  if (minutes >= 60) {
+    // Past an hour, plain minutes get long enough to read as a number rather than an age.
+    snprintf(out, size, "Updated %s \xC2\xB7 %dh%02dm", clock, minutes / 60, minutes % 60);
+  } else if (minutes >= 1) {
     snprintf(out, size, "Updated %s \xC2\xB7 %dm", clock, minutes);
   } else {
     snprintf(out, size, "Updated %s", clock);
@@ -327,6 +330,39 @@ static int footer_line_h(Layout layout) {
   return layout.line_small;
 }
 
+static bool status_is_alert(void) {
+  HealthStatus status = health_status();
+  return status == HEALTH_AUTH || status == HEALTH_OFFLINE || status == HEALTH_ERROR;
+}
+
+/** Inverted bar with a warning glyph: the one footer form that must catch the eye. */
+static void draw_status_alert(GContext *ctx, Layout layout, GRect box, const char *text) {
+  GFont font = small_font(layout.big);
+  GSize size = graphics_text_layout_get_content_size(
+      text, font, GRect(0, 0, 2000, box.size.h), GTextOverflowModeTrailingEllipsis,
+      GTextAlignmentCenter);
+  int icon = layout.big ? 18 : 16;
+  int gap = 4;
+  int pad = layout.big ? 8 : 6;
+  int total = pad * 2 + icon + gap + size.w;
+  if (total > box.size.w) {
+    pad = 3;
+    total = pad * 2 + icon + gap + size.w;
+  }
+  if (total > box.size.w) total = box.size.w;
+  int x = box.origin.x + (box.size.w - total) / 2;
+  int top = box.origin.y + (box.size.h > 2 ? 1 : 0);
+  int height = box.size.h > 2 ? box.size.h - 2 : box.size.h;
+  graphics_context_set_fill_color(ctx, s_ink);
+  graphics_fill_rect(ctx, GRect(x, top, total, height), 4, GCornersAll);
+  icons_draw_warning(ctx, GPoint(x + pad, box.origin.y + (box.size.h - icon) / 2), icon,
+                     s_background, s_ink);
+  graphics_context_set_text_color(ctx, s_background);
+  graphics_draw_text(ctx, text, font,
+                     GRect(x + pad + icon + gap, box.origin.y, total - pad - icon - gap, box.size.h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+}
+
 static const char *status_line_text(Layout layout) {
   const char *text = health_status_text();
   // Only the narrowest round screen cannot hold the full sentence on one line.
@@ -338,6 +374,7 @@ static const char *status_line_text(Layout layout) {
 static bool footer_line_text(Layout layout, char *out, size_t size) {
   char updated[32];
   format_updated(updated, sizeof(updated));
+  if (status_is_alert()) return false;  // drawn as a highlighted bar with the age above
   snprintf(out, size, "%s \xC2\xB7 %s", updated, status_line_text(layout));
   GFont font = small_font(layout.big);
   GRect measure = GRect(0, 0, 2000, layout.line_small);
@@ -382,6 +419,18 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
   GFont font = small_font(layout.big);
   int status_top = inner.origin.y + inner.size.h - height;
   GRect status = GRect(inner.origin.x, status_top, inner.size.w, height);
+
+  if (status_is_alert()) {
+    // An alert takes the whole line, with the age above it.
+    draw_status_alert(ctx, layout, status, status_line_text(layout));
+    if (with_updated) {
+      char updated[32];
+      format_updated(updated, sizeof(updated));
+      text_box(ctx, updated, font, GRect(inner.origin.x, status_top - height, inner.size.w, height),
+               s_muted);
+    }
+    return;
+  }
 
   if (with_updated) {
     char line[64];
@@ -1328,8 +1377,8 @@ static void draw_heart(GContext *ctx, Layout layout) {
   if (health_is_updating()) {
     text_box(ctx, "Updating...", small, GRect(x, grid_bottom, w, layout.line_small), s_muted);
   } else if (status == HEALTH_AUTH || status == HEALTH_OFFLINE || status == HEALTH_ERROR) {
-    text_wrapped(ctx, status_line_text(layout), small, GRect(x, grid_bottom, w, provenance_h),
-                 s_ink);
+    draw_status_alert(ctx, layout, GRect(x, grid_bottom, w, provenance_h),
+                      status_line_text(layout));
   } else if (split_sources) {
     char from[36];
     snprintf(from, sizeof(from), "Heart from %s", summary->source);

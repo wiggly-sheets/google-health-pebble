@@ -96,6 +96,35 @@ void icons_draw_clock(GContext *ctx, GPoint origin, int size, GColor colour, GCo
   draw_mask(ctx, origin, size, CLOCK_ROWS, rows, scale);
 }
 
+static const char *const WARNING_ROWS[] = {
+    "..............",
+    "......XX......",
+    ".....XXXX.....",
+    ".....XXXX.....",
+    "....XXXXXX....",
+    "....XXXXXX....",
+    "...XXXXXXXX...",
+    "...XXXXXXXX...",
+    "..XXXXXXXXXX..",
+    "..XXXXXXXXXX..",
+    ".XXXXXXXXXXXX.",
+    "..............",
+};
+
+/** Solid triangle with the exclamation cut out in the background colour. */
+void icons_draw_warning(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
+  graphics_context_set_fill_color(ctx, colour);
+  int rows = sizeof(WARNING_ROWS) / sizeof(WARNING_ROWS[0]);
+  int scale = size >= rows * 2 ? 2 : 1;
+  draw_mask(ctx, origin, size, WARNING_ROWS, rows, scale);
+  int oy = origin.y + (size - rows * scale) / 2;
+  graphics_context_set_fill_color(ctx, background);
+  graphics_fill_rect(ctx, GRect(origin.x + 6 * scale, oy + 2 * scale, 2 * scale, 4 * scale), 0,
+                     GCornerNone);
+  graphics_fill_rect(ctx, GRect(origin.x + 6 * scale, oy + 7 * scale, 2 * scale, scale), 0,
+                     GCornerNone);
+}
+
 static const char *const BARBELL_ROWS[] = {
     "..............",
     ".XXX......XXX.",
