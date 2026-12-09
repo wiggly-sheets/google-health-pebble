@@ -269,10 +269,14 @@ void storage_save(const Summary *summary) {
 
 static union {
   uint8_t blob[WORKOUT_MAX];
-  uint8_t scratch[160];  // MetricCell grid (ui.c); same size as 10 cells.
+  uint8_t scratch[WORKOUT_SCRATCH_BYTES];  // MetricCell grid (ui.c); same size as 10 cells.
 } s_store;
 #define s_blob s_store.blob
 static uint16_t s_blob_len = 0;
+
+// The grid cells share the blob's bytes, so drawing a grid page clobbers the in-RAM
+// blob. The blob is persisted on every apply, so the next workout read reloads it.
+static bool s_blob_loaded = false;
 
 /** Header, session records, then the forecast rows: the smallest blob that can be valid. */
 static uint16_t blob_minimum(void) {
@@ -288,7 +292,20 @@ static bool blob_valid(const uint8_t *bytes, uint16_t length) {
              length;
 }
 
+static void blob_ensure(void) {
+  if (s_blob_loaded) return;
+  s_blob_loaded = true;
+  s_blob_len = 0;
+  if (!persist_exists(WORKOUT_KEY)) return;
+  int size = persist_get_size(WORKOUT_KEY);
+  if (size < 0 || size > WORKOUT_MAX) return;
+  if (persist_read_data(WORKOUT_KEY, s_blob, size) != size) return;
+  if (!blob_valid(s_blob, (uint16_t)size)) return;
+  s_blob_len = (uint16_t)size;
+}
+
 uint8_t workout_count(void) {
+  blob_ensure();
   return s_blob_len >= blob_minimum() ? s_blob[1] : 0;
 }
 
@@ -298,26 +315,24 @@ const uint8_t *workout_record(uint8_t index) {
 }
 
 const uint8_t *workout_forecast(void) {
+  blob_ensure();
   if (s_blob_len < blob_minimum()) return NULL;
   return s_blob + WORKOUT_HEADER_BYTES + (uint16_t)s_blob[1] * WORKOUT_RECORD_BYTES;
 }
 
-uint8_t *storage_scratch(void) { return s_store.scratch; }
+uint8_t *storage_scratch(void) {
+  s_blob_len = 0;
+  s_blob_loaded = false;
+  return s_store.scratch;
+}
 
 bool workout_apply(const uint8_t *bytes, uint16_t length) {
   if (!blob_valid(bytes, length)) return false;
   memcpy(s_blob, bytes, length);
   s_blob_len = length;
+  s_blob_loaded = true;
   persist_write_data(WORKOUT_KEY, s_blob, s_blob_len);
   return true;
 }
 
-void workout_load(void) {
-  s_blob_len = 0;
-  if (!persist_exists(WORKOUT_KEY)) return;
-  int size = persist_get_size(WORKOUT_KEY);
-  if (size < 0 || size > WORKOUT_MAX) return;
-  if (persist_read_data(WORKOUT_KEY, s_blob, size) != size) return;
-  if (!blob_valid(s_blob, (uint16_t)size)) return;
-  s_blob_len = (uint16_t)size;
-}
+void workout_load(void) { blob_ensure(); }

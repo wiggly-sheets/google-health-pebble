@@ -610,7 +610,10 @@ typedef struct {
 } MetricCell;
 
 // Not stack: the app stack is too small for one full grid array per draw. The cells share the
-// workout blob's storage (storage_scratch): grid pages never draw the blob, and vice versa.
+// workout blob's storage (storage_scratch); taking them marks the blob stale in RAM and the
+// next workout read reloads it from persist.
+_Static_assert(CELL_MAX * sizeof(MetricCell) <= WORKOUT_SCRATCH_BYTES,
+               "grid cells must fit the shared blob storage");
 static MetricCell *s_cells(void) { return (MetricCell *)storage_scratch(); }
 
 static bool metric_on(int bit) {

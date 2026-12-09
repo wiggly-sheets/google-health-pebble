@@ -148,8 +148,10 @@ const uint8_t *workout_record(uint8_t index);
 /** Seven four-byte rows, oldest first; NULL until a blob arrived. */
 const uint8_t *workout_forecast(void);
 
-/** Scratch bytes sharing the blob's storage, for the metric grid cells. The grid is rebuilt
- *  every draw and never overlaps a workouts draw, so the two never coexist. */
+/** Scratch bytes sharing the blob's storage, for the metric grid cells. Taking the scratch
+ *  marks the in-RAM blob stale; the next workout read reloads it from persist. */
+#define WORKOUT_SCRATCH_BYTES 160
+
 uint8_t *storage_scratch(void);
 
 /** Stores a blob from the phone; false when it is malformed or too big. */

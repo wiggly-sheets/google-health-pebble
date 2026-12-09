@@ -451,6 +451,9 @@ static void check_blob(void) {
 
   CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
   CHECK(workout_count() == 2);
+  // The grid cells share the blob's bytes: clobbering must not lose it.
+  storage_scratch()[0] = 0xFF;
+  CHECK(workout_count() == 2);
   const uint8_t *record = workout_record(0);
   CHECK(record && record[0] == 2 && record[4] == 30 && record[6] == 45);
   CHECK(workout_record(2) == NULL);
@@ -493,8 +496,10 @@ static void check_blob(void) {
   CHECK(workout_apply(padded, (uint16_t)sizeof(padded)));
   CHECK(workout_count() == 2);
 
-  // Corrupt persisted bytes are dropped on load, not half-read.
+  // Corrupt persisted bytes are dropped on load, not half-read. Taking the
+  // scratch is what marks the in-RAM blob stale, so do that first.
   slots[1].data[0] = WORKOUT_VERSION + 1;
+  storage_scratch();
   workout_load();
   CHECK(workout_count() == 0);
   CHECK(workout_forecast() == NULL);
