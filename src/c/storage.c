@@ -103,7 +103,12 @@ static bool distinct_letters(const char *text, size_t count, const char *allowed
   // Both allowed sets have six letters; eight slots leave room without a second table.
   bool seen[8] = {false, false, false, false, false, false, false, false};
   for (size_t i = 0; i < count; i++) {
-    const char *found = text[i] ? strchr(allowed, text[i]) : NULL;
+    const char *found = NULL;
+    if (text[i]) {
+      for (const char *p = allowed; *p; p++) {
+        if (*p == text[i]) { found = p; break; }
+      }
+    }
     if (!found || seen[found - allowed]) return false;
     seen[found - allowed] = true;
   }

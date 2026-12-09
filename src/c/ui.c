@@ -214,12 +214,15 @@ static GSize measure_text(const char *text, GFont font, int height) {
 }
 
 GFont small_font(bool big) {
+#if CAP_LOOK
   if (s_text == 0) return fonts_get_system_font(FONT_KEY_GOTHIC_14);
   if (s_text == 2) return fonts_get_system_font(FONT_KEY_GOTHIC_18);
+#endif
   return fonts_get_system_font(big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
 }
 
 GFont body_font(bool big, bool tight) {
+#if CAP_LOOK
   if (s_text == 0) {
     return fonts_get_system_font(big ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
   }
@@ -228,6 +231,7 @@ GFont body_font(bool big, bool tight) {
     if (tight) return fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
     return fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   }
+#endif
   if (big) return fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   if (tight) return fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   return fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
@@ -260,6 +264,7 @@ static GRect figure_layout(const char *text, Figure figure, GRect box, int icon_
 /** Headline digits. Each family keeps roughly the same apparent size across text settings. */
 static Figure number_figure(int digits, bool big) {
   (void)big;  // the text size setting drives the size, so families stay comparable
+#if CAP_LOOK
   if (s_font == 1) {
     if (s_text == 0) {
       return (Figure){fonts_get_system_font(FONT_KEY_BITHAM_34_MEDIUM_NUMBERS), 40};
@@ -279,10 +284,15 @@ static Figure number_figure(int digits, bool big) {
     return (Figure){fonts_get_system_font(FONT_KEY_LECO_36_BOLD_NUMBERS), 46};
   }
   return (Figure){fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS), 52};
+#else
+  (void)digits;
+  return (Figure){fonts_get_system_font(FONT_KEY_BITHAM_42_MEDIUM_NUMBERS), 48};
+#endif
 }
 
 /** "7h 32m" contains letters, so it needs a proportional face; LECO is digits only. */
 static Figure duration_figure(bool big, bool tight) {
+#if CAP_LOOK
   // Bitham has a proportional subset that suits "7h 32m"; Gothic bold is the fallback pair.
   if (s_font == 1) {
     // Bitham's proportional subset has no letters for "7h 32m"; Gothic bold keeps them legible.
@@ -297,6 +307,10 @@ static Figure duration_figure(bool big, bool tight) {
     return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28};
   }
   return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34};
+#else
+  (void)tight;
+  return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), big ? 34 : 32};
+#endif
 }
 
 // ---------------------------------------------------------------- formatting
@@ -615,8 +629,13 @@ static bool imperial_units(void) {
   if (summary->units == 2) return true;
   const char *locale = i18n_get_system_locale();
   if (!locale) return false;
-  const char *separator = strchr(locale, '_');
-  if (!separator) separator = strchr(locale, '-');
+  const char *separator = NULL;
+  for (int pass = 0; pass < 2 && !separator; pass++) {
+    const char wanted = pass == 0 ? '_' : '-';
+    for (const char *p = locale; *p; p++) {
+      if (*p == wanted) { separator = p; break; }
+    }
+  }
   if (!separator || !separator[1] || !separator[2]) return false;
   char region_a = separator[1];
   char region_b = separator[2];
