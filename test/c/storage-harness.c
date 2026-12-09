@@ -459,8 +459,8 @@ static void check_blob(void) {
   blob[2] = 2;   // first session record: type, day offset, start minutes LE16,
   blob[6] = 30;  // duration minutes (record byte 4)
   blob[8] = 45;  // calories (record byte 6)
-  blob[18] = 0xD2;  // first forecast row: 1234 steps LE16
-  blob[19] = 0x04;
+  blob[22] = 0xD2;  // first forecast row (header 2 + 2 records x 10 bytes): 1234 steps LE16
+  blob[23] = 0x04;
 
   CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
   CHECK(workout_count() == 2);

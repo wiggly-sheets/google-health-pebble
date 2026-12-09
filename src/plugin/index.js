@@ -1408,6 +1408,7 @@ function parseForecast(bodies, now) {
 }
 
 // Blob layout constants, mirroring WORKOUT_* in src/c/storage.h (the phone cannot include it).
+var WATCH_BLOB_VERSION = 2;
 var WATCH_HEADER_BYTES = 2;
 var WATCH_RECORD_BYTES = 10;
 var WATCH_SESSION_MAX = 21;
@@ -1441,7 +1442,7 @@ function packWatchBlob(workouts, forecast, now) {
   var at = now instanceof Date ? now : new Date(now);
   var midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
   var list = (workouts || []).slice(0, WATCH_SESSION_MAX);
-  var bytes = [1, list.length];
+  var bytes = [WATCH_BLOB_VERSION, list.length];
   list.forEach(function (workout) {
     var start = new Date(workout.start * 1000);
     var startMidnight = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();

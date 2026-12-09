@@ -724,7 +724,7 @@ test('pkjs: an error reply replays the cached watch blob', () => {
   h.store.set('gh.watchBlob', blobHex(blob));
   h.start().data(FULL);
   // The cache, not a fresh localStorage read, answers the error path.
-  h.store.set('gh.watchBlob', blobHex([1, 0, ...new Array(28).fill(0)]));
+  h.store.set('gh.watchBlob', blobHex([2, 0, ...new Array(28).fill(0)]));
   h.error({ code: 'NETWORK' });
   assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), blob);
 });
@@ -732,7 +732,7 @@ test('pkjs: an error reply replays the cached watch blob', () => {
 test('pkjs: disconnect replaces the watch blob with an empty one', () => {
   const h = harness();
   const real = [1, 1, 2, 0, 30, 0, 45, 50, 44, 150, ...new Array(28).fill(0)];
-  const empty = [1, 0, ...new Array(28).fill(0)];
+  const empty = [2, 0, ...new Array(28).fill(0)]; // WORKOUT_VERSION in src/c/storage.h
   h.store.set('gh.watchBlob', blobHex(real));
   h.start().data(FULL);
   assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), real);

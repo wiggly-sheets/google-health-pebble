@@ -1027,7 +1027,7 @@ test('watch blob: header, session bytes, and seven forecast rows', () => {
 
   const blob = health.packWatchBlob(workouts, forecast, now);
   const bytes = blob.match(/../g).map((pair) => parseInt(pair, 16));
-  assert.strictEqual(bytes[0], 1);
+  assert.strictEqual(bytes[0], 2); // WORKOUT_VERSION in src/c/storage.h
   assert.strictEqual(bytes[1], 1);
   assert.deepStrictEqual(bytes.slice(2, 12),
     [1, 1, 1110 & 0xff, 1110 >> 8, 9, 506 & 0xff, 506 >> 8, 118 & 0xff, 118 >> 8, 107]);
@@ -1108,7 +1108,7 @@ test('forecast: the week rollup fills values.forecast and the watch blob', async
     assert.strictEqual(today.avgHr, 55);
 
     const bytes = Buffer.from(global.localStorage.getItem('gh.watchBlob'), 'hex');
-    assert.strictEqual(bytes[0], 1);
+    assert.strictEqual(bytes[0], 2); // WORKOUT_VERSION in src/c/storage.h
     assert.strictEqual(bytes[1], 0);  // the mock returns no workouts this fetch
     const at = 26;  // header 2 + zero sessions + forecast row 6 at +24
     assert.strictEqual(bytes.readUInt16LE(at), 1234);
