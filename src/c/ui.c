@@ -2115,6 +2115,7 @@ void touch_event(const TouchEvent *event, void *context) {
   // Anything that moved is not a tap, so a rejected swipe never refreshes.
   if (adx >= 20 || ady >= 20) return;
   if (summary->tap == 2) return;
+  if (!s_canvas) return;
   GRect bounds = layer_get_bounds(s_canvas);
   if (summary->tap == 1 || start_y >= bounds.size.h * 3 / 4) {
     health_refresh();
@@ -2129,6 +2130,7 @@ static void window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_unobstructed_bounds(root);
   s_canvas = layer_create_with_data(bounds, sizeof(int));
+  if (!s_canvas) return;
   *(int *)layer_get_data(s_canvas) = s_page;
   layer_set_update_proc(s_canvas, page_update);
   layer_add_child(root, s_canvas);
