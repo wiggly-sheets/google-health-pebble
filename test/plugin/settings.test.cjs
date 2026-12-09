@@ -64,6 +64,7 @@ const DEFAULTS = {
   accent: 'auto',
   textSize: 'regular',
   font: 'bitham',
+  connection: 'managed',
   heartDevice: '',
   swipe: 'horizontal',
   tap: 'bottom',
@@ -1160,6 +1161,38 @@ test('settings: a storage failure while clearing account state still replies and
   }
 });
 
+test('settings: a connect with no linked Health profile keeps the prior account', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => String(url).indexOf('/v4/users/me/identity') >= 0
+    ? { ok: false, status: 400, json: async () => null }
+    : { ok: false, status: 0, json: async () => null };
+  const priorEpoch = health.accountEpoch();
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: { authorize: async () => ({ access_token: 'new-token' }) },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old', brokerRefresh: 'old-broker' }, priorEpoch);
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true, 'the prior account is still usable');
+    assert.match(reply.error, /Open the Google Health app/);
+    assert.strictEqual(storedTokens(items).accessToken, 'old');
+    assert.strictEqual(storedTokens(items).brokerRefresh, 'old-broker');
+    assert.strictEqual(handlers.refreshes, 0, 'a rejected switch does not refresh sources');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('settings: a config connect replaces the account broker and clears old state', async () => {
   global.localStorage = fakeStorage();
   const realFetch = global.fetch;
@@ -1670,7 +1703,11 @@ test('account: a request that spans a connect answers nothing from the old accou
   let releaseFetch;
   const fetchGate = new Promise((resolve) => { releaseFetch = resolve; });
   const realFetch = global.fetch;
-  global.fetch = async () => {
+  global.fetch = async (url) => {
+    // The linked-account check runs inside connect; only the readings fetch is held open.
+    if (String(url).indexOf('/v4/users/me/identity') >= 0) {
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
     await fetchGate;
     return {
       ok: true,
@@ -2273,6 +2310,92 @@ test('account: a connect write that lands after another switch is unreadable', a
     assert.strictEqual(reply.connected, false, 'the connect cannot claim the account');
     assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
       'no bundle is readable under the epoch that is now current');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: connection mode defaults to managed and accepts only custom', () => {
+  assert.strictEqual(health.normalizeSettings({}).connection, 'managed');
+  assert.strictEqual(health.normalizeSettings({ connection: 'custom' }).connection, 'custom');
+  for (const connection of ['Custom', 'byo', '', 0, null, ['custom'], {}]) {
+    assert.strictEqual(health.normalizeSettings({ connection }).connection, 'managed');
+  }
+});
+
+test('custom token: all three parts are required and bounded', () => {
+  assert.strictEqual(health.customTokenBundle(null), null);
+  assert.strictEqual(health.customTokenBundle({}), null);
+  assert.strictEqual(health.customTokenBundle({ clientId: 'id', clientSecret: 'secret' }), null);
+  assert.strictEqual(health.customTokenBundle(
+    { clientId: 'id', clientSecret: 'secret', refreshToken: 'token' }).customClientId, 'id');
+  assert.strictEqual(health.customTokenBundle(
+    { clientId: 'id', clientSecret: 'secret', refreshToken: 'x'.repeat(2049) }), null);
+  assert.strictEqual(health.customTokenBundle(
+    { clientId: 'id', clientSecret: 'x'.repeat(513), refreshToken: 'token' }), null);
+});
+
+test('custom token: refresh exchanges the refresh token and keeps the custom fields', async () => {
+  const realFetch = global.fetch;
+  let seen = null;
+  global.fetch = async (url, options) => {
+    seen = { url: url, options: options };
+    return { ok: true, status: 200,
+      json: async () => ({ access_token: 'fresh', expires_in: 3600 }) };
+  };
+  try {
+    const result = await health.refreshCustomToken({
+      customClientId: 'client', customClientSecret: 'secret', customRefreshToken: 'refresh',
+    });
+    assert.match(seen.url, /^https:\/\/oauth2\.googleapis\.com\/token$/);
+    assert.match(seen.options.body, /grant_type=refresh_token/);
+    assert.match(seen.options.body, /refresh_token=refresh/);
+    assert.strictEqual(result.bundle.accessToken, 'fresh');
+    assert.strictEqual(result.bundle.customRefreshToken, 'refresh');
+    assert.ok(result.bundle.expiresAt > Date.now());
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+test('custom token: a rejected refresh is revoked but a network failure is not', async () => {
+  const realFetch = global.fetch;
+  try {
+    global.fetch = async () => ({ ok: false, status: 400, json: async () => null });
+    assert.deepStrictEqual(await health.refreshCustomToken(
+      { customClientId: 'c', customClientSecret: 's', customRefreshToken: 'r' }),
+      { revoked: true });
+    global.fetch = async () => ({ ok: false, status: 500, json: async () => null });
+    assert.deepStrictEqual(await health.refreshCustomToken(
+      { customClientId: 'c', customClientSecret: 's', customRefreshToken: 'r' }), {});
+    global.fetch = async () => { throw new Error('offline'); };
+    assert.deepStrictEqual(await health.refreshCustomToken(
+      { customClientId: 'c', customClientSecret: 's', customRefreshToken: 'r' }), {});
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+test('custom token: an expired access token refreshes straight against Google', async () => {
+  const items = new Map();
+  const realFetch = global.fetch;
+  global.Pebble = tokenPebble(items);
+  global.localStorage = fakeStorage();
+  global.fetch = async () => ({ ok: true, status: 200,
+    json: async () => ({ access_token: 'fresh', expires_in: 3600 }) });
+  try {
+    const epoch = health.accountEpoch();
+    await health.writeTokenBundle(epoch, {
+      accessToken: '', brokerRefresh: '', expiresAt: 1,
+      customClientId: 'client', customClientSecret: 'secret', customRefreshToken: 'refresh',
+    });
+    assert.strictEqual(await health.ensureAccessToken(), 'fresh');
+    const stored = await health.readTokenBundle(epoch);
+    assert.strictEqual(stored.accessToken, 'fresh');
+    assert.strictEqual(stored.customRefreshToken, 'refresh');
+    assert.strictEqual(items.size, 1);
   } finally {
     global.fetch = realFetch;
     delete global.Pebble;

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Google Health settings</title>
+<title>Pebble Health Connect settings</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -87,7 +87,7 @@
 </head>
 <body>
 <main>
-  <h1>Google Health</h1>
+  <h1>Pebble Health Connect</h1>
   <!-- VERSION in the script below is not injected by the build: bump it with package.json. -->
   <p class="ver">Version <span id="version"></span></p>
 
@@ -97,6 +97,21 @@
     <h2 id="connTitle">Connection</h2>
     <p id="state" class="state" role="status" aria-live="polite">Checking connection...</p>
     <p id="stateDetail" class="detail" hidden></p>
+    <label for="connection">Connection mode</label>
+    <select id="connection">
+      <option value="managed">Managed (recommended)</option>
+      <option value="custom">Custom OAuth client</option>
+    </select>
+    <div id="customFields" hidden>
+      <p class="hint">Use your own Google Cloud OAuth client. See the bring-your-own guide in the app repository.</p>
+      <label for="clientId">Client ID</label>
+      <input id="clientId" type="text" autocomplete="off" spellcheck="false">
+      <label for="clientSecret">Client secret</label>
+      <input id="clientSecret" type="password" autocomplete="off">
+      <label for="refreshToken">Refresh token</label>
+      <input id="refreshToken" type="password" autocomplete="off">
+      <button id="connectCustom" class="primary" type="button">Connect with custom client</button>
+    </div>
     <button id="connect" class="primary" type="button">Connect with Google</button>
     <button id="disconnect" class="secondary" type="button" hidden>Disconnect</button>
     <p id="clearMsg" class="msg" role="status" aria-live="polite" hidden></p>
@@ -237,11 +252,12 @@
       <li>Last-updated time and connection status</li>
     </ul>
     <p class="hint">Data comes from the connected Google Health account, whichever device or app writes to it. It is cached on your phone and watch, and updates about every 5 minutes while the watch app is open.</p>
+    <p class="detail">Pebble Health Connect reads steps, sleep, heart rate, and other health data from your Google Health account to show them on your Pebble. It sends health data nowhere else. Install the Google Health app and sign in before you connect.</p>
   </section>
 
   <section class="card" aria-labelledby="privacyTitle">
     <h2 id="privacyTitle">Privacy</h2>
-    <p class="detail">Google Health is asked for read-only access to activity and fitness, sleep, health metrics and measurements (including blood oxygen, skin temperature, weight, VO2 max, respiratory rate, and HRV), and paired-device settings. The Pebble OAuth broker at appstore-api.rebble.com exchanges sign-in tokens with Google; readings go directly to health.googleapis.com. Tokens stay in the Pebble app secure storage until you disconnect. No health data is sent anywhere else.</p>
+    <p class="detail">Google Health is asked for read-only access to activity and fitness, sleep, health metrics and measurements (including blood oxygen, skin temperature, weight, VO2 max, respiratory rate, and HRV), and paired-device settings. The Pebble OAuth broker at appstore-api.repebble.com exchanges sign-in tokens with Google; readings go directly to health.googleapis.com. Tokens stay in the Pebble app secure storage until you disconnect. No health data is sent anywhere else.</p>
     <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Manage Google access</a>
     <p id="accessHint" class="hint" hidden></p>
   </section>
@@ -314,6 +330,12 @@
   var stateEl = $('state');
   var detailEl = $('stateDetail');
   var connectBtn = $('connect');
+  var connectCustomBtn = $('connectCustom');
+  var connectionEl = $('connection');
+  var customFields = $('customFields');
+  var clientIdEl = $('clientId');
+  var clientSecretEl = $('clientSecret');
+  var refreshTokenEl = $('refreshToken');
   var disconnectBtn = $('disconnect');
   var goalInput = $('goal');
   var hoursGoalEl = $('activeHoursGoal');
@@ -342,6 +364,23 @@
   var tapEl = $('tap');
   var heartDeviceEl = $('heartDevice');
   var settingsMsg = $('settingsMsg');
+
+  var connectionMode = 'managed';
+
+  function renderConnectionMode(mode) {
+    connectionMode = mode === 'custom' ? 'custom' : 'managed';
+    connectionEl.value = connectionMode;
+    customFields.hidden = connectionMode !== 'custom';
+    connectBtn.hidden = connectionMode !== 'managed';
+    connectCustomBtn.disabled = !hasPebble || connecting;
+    [clientIdEl, clientSecretEl, refreshTokenEl].forEach(function (input) {
+      input.disabled = !hasPebble || connecting;
+    });
+  }
+
+  connectionEl.addEventListener('change', function () {
+    renderConnectionMode(connectionEl.value);
+  });
 
   var hasPebble = typeof Pebble !== 'undefined' && !!Pebble &&
     typeof Pebble.sendMessage === 'function' &&
@@ -949,6 +988,10 @@
     }
 
     disconnectBtn.hidden = !connected;
+    // A status for an idle page must not hide a mode the user just picked.
+    if (connected || data.connection === 'custom') {
+      renderConnectionMode(data.connection === 'custom' ? 'custom' : 'managed');
+    }
     lastDetail = short(detail || error || label);
 
     var goal = typeof data.stepGoal === 'number' && isFinite(data.stepGoal) ?
@@ -1193,6 +1236,53 @@
     connecting = false;
     connectBtn.disabled = false;
     connectBtn.textContent = CONNECT_LABEL;
+    renderConnectionMode(connectionMode);
+  }
+
+  connectCustomBtn.addEventListener('click', function () {
+    if (!hasPebble || connecting) return;
+    var clientId = clientIdEl.value.trim();
+    var clientSecret = clientSecretEl.value.trim();
+    var refreshToken = refreshTokenEl.value.trim();
+    if (!clientId || !clientSecret || !refreshToken) {
+      setState('Error', 'Enter the client ID, client secret, and refresh token.');
+      return;
+    }
+    connecting = true;
+    connectCustomBtn.disabled = true;
+    connectCustomBtn.textContent = 'Checking credentials...';
+    setState('Connecting...', 'Checking your custom OAuth client with Google.');
+    send({ type: 'connectCustom', clientId: clientId, clientSecret: clientSecret,
+      refreshToken: refreshToken }, 60000).then(function (reply) {
+      // Secrets are not kept in the page once the plugin has them.
+      clientSecretEl.value = '';
+      refreshTokenEl.value = '';
+      if (reply && reply.error) {
+        replied = true;
+        lastDetail = short(reply.error);
+        setState('Error', reply.error);
+        updateDiag();
+      } else if (looksLikeStatus(reply)) {
+        render(reply);
+        if (reply.connected !== true) setState('Error', 'Custom connect did not complete.');
+        if (connectSucceeded(reply)) requestCacheClear('connect', Date.now());
+      } else {
+        replied = true;
+        lastDetail = 'custom connect did not complete';
+        setState('Error', 'Custom connect did not complete.');
+        updateDiag();
+      }
+      finishCustomConnect();
+    }, function (error) {
+      setState('Error', 'Custom connect failed. ' + reason(error));
+      finishCustomConnect();
+    });
+  });
+
+  function finishCustomConnect() {
+    connecting = false;
+    connectCustomBtn.textContent = 'Connect with custom client';
+    renderConnectionMode(connectionMode);
   }
 
   disconnectBtn.addEventListener('click', function () {
@@ -1295,6 +1385,8 @@
   if (!hasPebble) {
     noticeEl.hidden = false;
     connectBtn.disabled = true;
+    connectCustomBtn.disabled = true;
+    connectionEl.disabled = true;
     disconnectBtn.disabled = true;
     saveBtn.disabled = true;
     Array.prototype.forEach.call(document.querySelectorAll('.settings-input'), function (input) {

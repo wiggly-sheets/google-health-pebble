@@ -11,7 +11,7 @@
     "test": "node --test test/plugin/*.test.cjs"
   },
   "pebble": {
-    "displayName": "Google Health",
+    "displayName": "Pebble Health Connect",
     "uuid": "35824d8f-34cc-4aec-baba-dbda9c043abc",
     "sdkVersion": "3",
     "enableMultiJS": true,
@@ -99,16 +99,17 @@
         "name": "Internet",
         "parameters": {
           "domains": [
-            "health.googleapis.com"
+            "health.googleapis.com",
+            "oauth2.googleapis.com"
           ]
         },
-        "reason": "To read your health summary from Google Health.",
+        "reason": "To read your health summary from Google Health, and to refresh a custom OAuth client if you connect one.",
         "required": true
       }
     ],
     "plugin": {
       "uuid": "35824d8f-34cc-4aec-baba-dbda9c043abc",
-      "name": "Google Health",
+      "name": "Pebble Health Connect",
       "description": "Today's steps, sleep and heart rate from your Google Health account.",
       "script": "src/plugin/index.js",
       "sources": [

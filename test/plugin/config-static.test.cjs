@@ -762,6 +762,33 @@ test('config: heartbeat animation is on by default', () => {
   assert.match(SCRIPT, /var DEFAULT_SETTINGS = \{[\s\S]*?heartbeat: true/);
 });
 
+
+test('config: a custom OAuth client has its own mode and fields', () => {
+  assert.match(PAGE, /<select id="connection">/);
+  assert.match(PAGE, /<option value="custom">Custom OAuth client<\/option>/);
+  assert.match(PAGE, /<div id="customFields" hidden>/);
+  assert.match(PAGE, /<input id="clientId" type="text"/);
+  assert.match(PAGE, /<input id="clientSecret" type="password"/);
+  assert.match(PAGE, /<input id="refreshToken" type="password"/);
+  assert.match(PAGE, /<button id="connectCustom"/);
+  assert.match(SCRIPT, /function renderConnectionMode\(mode\)/);
+  assert.match(SCRIPT, /customFields\.hidden = connectionMode !== 'custom';/);
+  assert.match(SCRIPT, /connectBtn\.hidden = connectionMode !== 'managed';/);
+});
+
+test('config: custom connect sends the three credentials and clears the secrets', () => {
+  const handler = SCRIPT.match(
+    /connectCustomBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
+  assert.match(handler, /type: 'connectCustom', clientId: clientId, clientSecret: clientSecret,/);
+  assert.match(handler, /refreshToken: refreshToken/);
+  assert.match(handler, /clientSecretEl\.value = '';/);
+  assert.match(handler, /refreshTokenEl\.value = '';/);
+  assert.match(handler, /if \(connectSucceeded\(reply\)\) requestCacheClear\('connect', Date\.now\(\)\);/);
+  const defaults = SCRIPT.match(/var DEFAULT_SETTINGS = \{[\s\S]*?\n  \};/)[0];
+  assert.doesNotMatch(defaults, /clientSecret|refreshToken|clientId/,
+    'secrets never become settings');
+});
+
 test('config: the heartbeat checkbox is rendered and saved', () => {
   assert.match(PAGE, /<label for="heartbeat">Heartbeat animation<\/label>/);
   assert.match(PAGE, /<input id="heartbeat" class="settings-input" type="checkbox">/);

@@ -8,6 +8,7 @@ var PLUGIN_UUID = '35824d8f-34cc-4aec-baba-dbda9c043abc';
 var OAUTH_SLUG = 'google-health';
 var SOURCE = 'googlehealth/summary';
 var API_BASE = 'https://health.googleapis.com';
+var TOKEN_BASE = 'https://oauth2.googleapis.com';
 
 // One secure-storage key per account epoch holds the whole token bundle: two plugin
 // instances write the epoch they captured, so a late write cannot touch the current account.
@@ -43,6 +44,7 @@ var TAPS = ['bottom', 'anywhere', 'off'];
 var UNITS = ['auto', 'metric', 'imperial'];
 var TEXTS = ['compact', 'regular', 'large'];
 var FONTS = ['leco', 'bitham', 'roboto'];
+var CONNECTIONS = ['managed', 'custom'];
 // gh.settings.metrics keys, in EnabledMask bit order. Everything else is always shown.
 var METRIC_KEYS = [
   'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
@@ -239,6 +241,7 @@ function normalizeSettings(raw) {
     accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
     textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
     font: FONTS.indexOf(source.font) >= 0 ? source.font : 'bitham',
+    connection: CONNECTIONS.indexOf(source.connection) >= 0 ? source.connection : 'managed',
     heartDevice: typeof source.heartDevice === 'string'
       ? source.heartDevice.trim().slice(0, DEVICE_MAX)
       : '',
@@ -530,11 +533,21 @@ function parseBundle(raw) {
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return emptyBundle();
   var expiresAt = Number(parsed.expiresAt);
-  return {
-    accessToken: typeof parsed.accessToken === 'string' ? parsed.accessToken.trim() : '',
-    brokerRefresh: typeof parsed.brokerRefresh === 'string' ? parsed.brokerRefresh.trim() : '',
+  function text(key) {
+    return typeof parsed[key] === 'string' ? parsed[key].trim() : '';
+  }
+  var bundle = {
+    accessToken: text('accessToken'),
+    brokerRefresh: text('brokerRefresh'),
     expiresAt: isFinite(expiresAt) && expiresAt > 0 ? expiresAt : 0,
   };
+  // Custom credentials are optional, so a managed bundle keeps exactly the shape older
+  // tests and readers already expect.
+  ['customClientId', 'customClientSecret', 'customRefreshToken'].forEach(function (key) {
+    var value = text(key);
+    if (value) bundle[key] = value;
+  });
+  return bundle;
 }
 
 async function readStoredBundle(epoch) {
@@ -547,11 +560,16 @@ async function readStoredBundle(epoch) {
 
 /** One key, one write: a failure leaves the previous bundle exactly as it was. */
 async function writeTokenBundle(epoch, bundle) {
-  await Pebble.secureStorage.setItem(tokenKey(epoch), JSON.stringify({
+  var stored = {
     accessToken: bundle.accessToken,
     brokerRefresh: bundle.brokerRefresh,
     expiresAt: bundle.expiresAt,
-  }));
+  };
+  // A managed bundle keeps the older shape; custom fields appear only when they exist.
+  ['customClientId', 'customClientSecret', 'customRefreshToken'].forEach(function (key) {
+    if (bundle[key]) stored[key] = bundle[key];
+  });
+  await Pebble.secureStorage.setItem(tokenKey(epoch), JSON.stringify(stored));
 }
 
 /** One epoch's bundle, never another's: a late writer stays on the key it captured. */
@@ -618,6 +636,45 @@ function bundleFromResponse(response, prior, options) {
   return { accessToken: accessToken, brokerRefresh: brokerRefresh, expiresAt: expiresAt };
 }
 
+/**
+ * A custom OAuth client refreshes straight against Google, because the shared broker cannot
+ * hold one user's client secret. Resolves to {bundle} or {revoked}; a network failure gives
+ * neither, so the caller keeps the token it already had.
+ */
+async function refreshCustomToken(bundle) {
+  var form = 'client_id=' + encodeURIComponent(bundle.customClientId) +
+    '&client_secret=' + encodeURIComponent(bundle.customClientSecret) +
+    '&refresh_token=' + encodeURIComponent(bundle.customRefreshToken) +
+    '&grant_type=refresh_token';
+  var response;
+  try {
+    response = await fetch(TOKEN_BASE + '/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form,
+    });
+  } catch (e) {
+    return {};
+  }
+  if (response.status === 400 || response.status === 401) return { revoked: true };
+  if (!response.ok) return {};
+  var json;
+  try { json = await response.json(); } catch (e) { return {}; }
+  var accessToken = String((json && json.access_token) || '').trim();
+  if (!accessToken) return { revoked: true };
+  var expiresIn = Number((json && json.expires_in) || 0);
+  return {
+    bundle: {
+      accessToken: accessToken,
+      brokerRefresh: '',
+      expiresAt: isFinite(expiresIn) && expiresIn > 0 ? Date.now() + expiresIn * 1000 : 0,
+      customClientId: bundle.customClientId,
+      customClientSecret: bundle.customClientSecret,
+      customRefreshToken: bundle.customRefreshToken,
+    },
+  };
+}
+
 // One writer at a time inside this module instance. Cross-instance safety comes from the
 // epoch key, not from this lock: another instance never queues here.
 var tokenLock = Promise.resolve();
@@ -661,6 +718,26 @@ async function ensureAccessToken() {
     var token = bundle.accessToken;
     if (token && !shouldRefresh(bundle.expiresAt, Date.now())) {
       return accountChanged(epoch) ? '' : token;
+    }
+    if (bundle.customRefreshToken) {
+      var custom = null;
+      try {
+        custom = await withTimeout(refreshCustomToken(bundle), REFRESH_TIMEOUT_MS);
+      } catch (e) {
+        return accountChanged(epoch) ? '' : token;
+      }
+      if (accountChanged(epoch)) return '';
+      if (custom.revoked) {
+        await removeTokenBundle(epoch);
+        return '';
+      }
+      if (!custom.bundle) return token;
+      try {
+        await writeTokenBundle(epoch, custom.bundle);
+      } catch (e) {
+        return token;
+      }
+      return accountChanged(epoch) ? '' : custom.bundle.accessToken;
     }
     if (!bundle.brokerRefresh) return accountChanged(epoch) ? '' : token;
 
@@ -722,6 +799,45 @@ function errorCodeFor(status) {
   if (status === 429) return 'RATE_LIMITED';
   if (status === 0) return 'OFFLINE';
   return 'UNKNOWN';
+}
+
+/**
+ * A Google account without a Health profile returns 400 from /identity. The grant can be
+ * valid and still have nowhere to read from, so connect warns before the first fetch fails.
+ */
+async function checkLinkedAccount(token) {
+  try {
+    var response = await fetch(API_BASE + '/v4/users/me/identity', {
+      headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
+    });
+    if (response.ok) return { ok: true };
+    if (response.status === 401) return { ok: false, code: 'AUTH_REQUIRED' };
+    if (response.status === 400) return { ok: false, code: 'NOT_LINKED' };
+    return { ok: false, code: 'UNKNOWN' };
+  } catch (e) {
+    return { ok: false, code: 'UNKNOWN' };
+  }
+}
+
+/** A custom client is usable only when all three parts are present and not absurdly long. */
+function customTokenBundle(message) {
+  function text(value) {
+    return typeof value === 'string' ? value.trim() : '';
+  }
+  var bundle = {
+    accessToken: '',
+    brokerRefresh: '',
+    expiresAt: 0,
+    customClientId: text(message && message.clientId),
+    customClientSecret: text(message && message.clientSecret),
+    customRefreshToken: text(message && message.refreshToken),
+  };
+  if (!bundle.customClientId || !bundle.customClientSecret || !bundle.customRefreshToken) {
+    return null;
+  }
+  if (bundle.customClientId.length > 512 || bundle.customClientSecret.length > 512 ||
+    bundle.customRefreshToken.length > 2048) return null;
+  return bundle;
 }
 
 function sleepQuery(now) {
@@ -1851,6 +1967,7 @@ if (typeof Pebble !== 'undefined') {
     return {
       connected: !!current.accessToken,
       expiresAt: current.expiresAt > 0 ? current.expiresAt : null,
+      connection: readSettings().connection,
       stepGoal: stepGoal(),
       settings: readSettings(),
       devices: readDevices(),
@@ -1895,13 +2012,25 @@ if (typeof Pebble !== 'undefined') {
             bumpAccountEpoch();
             switchEpoch = accountEpoch();
             // Replace, never merge: an authorize belongs to exactly one account.
-            await writeTokenBundle(switchEpoch,
-              bundleFromResponse(authorized, null, { replaceBroker: true }));
+            var nextBundle = bundleFromResponse(authorized, null, { replaceBroker: true });
+            await writeTokenBundle(switchEpoch, nextBundle);
             // A switch during the write left this bundle on a key nothing reads.
             if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
+            // No Health profile means every reading would fail; say so now, not as a blank
+            // watch after a successful sign-in.
+            var link = await checkLinkedAccount(nextBundle.accessToken);
+            if (!link.ok && link.code === 'NOT_LINKED') {
+              await removeTokenBundle(switchEpoch);
+              throw { code: 'NOT_LINKED' };
+            }
             // A new account owns none of the old account's readings, devices or detection.
             // A storage failure here must not cost the user the reply.
             try { clearAccountState(); } catch (e) {}
+            try {
+              var managed = readSettings();
+              managed.connection = 'managed';
+              writeSettings(managed);
+            } catch (e) {}
             // Best-effort cleanup of the epochs this switch superseded, never of switchEpoch.
             if (priorEpoch !== switchEpoch) await removeTokenBundle(priorEpoch);
             if (claimedEpoch !== switchEpoch) await removeTokenBundle(claimedEpoch);
@@ -1923,12 +2052,60 @@ if (typeof Pebble !== 'undefined') {
           try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
           // The truth about the account, not a bare failure: a cancelled authorize leaves the
           // account it started on connected.
-          respond({ connected: stillConnected, error: 'Could not connect Google Health.' });
+          respond({
+            connected: stillConnected,
+            error: error && error.code === 'NOT_LINKED'
+              ? 'Open the Google Health app and sign in, then connect again.'
+              : 'Could not connect Google Health.',
+          });
           pushStatus();
           return;
         }
         Pebble.refreshSources([SOURCE]);
         respond({ connected: true, stepGoal: stepGoal() });
+        pushStatus();
+        return;
+      }
+
+      case 'connectCustom': {
+        var custom = customTokenBundle(message);
+        if (!custom) {
+          respond({ connected: false, error: 'Enter the client ID, client secret, and refresh token.' });
+          return;
+        }
+        var existing = emptyBundle();
+        try { existing = await readTokenBundle(accountEpoch()); } catch (e) {}
+        if (existing.accessToken) {
+          respond({ connected: true, error: 'Disconnect before switching accounts.' });
+          return;
+        }
+        try {
+          var exchanged = await withTimeout(refreshCustomToken(custom), REFRESH_TIMEOUT_MS);
+          if (!exchanged.bundle) throw { code: 'CUSTOM_DENIED' };
+          custom = exchanged.bundle;
+          var customLink = await checkLinkedAccount(custom.accessToken);
+          if (!customLink.ok && customLink.code === 'NOT_LINKED') throw { code: 'NOT_LINKED' };
+          bumpAccountEpoch();
+          var customEpoch = accountEpoch();
+          await writeTokenBundle(customEpoch, custom);
+          try { clearAccountState(); } catch (e) {}
+          try {
+            var saved = readSettings();
+            saved.connection = 'custom';
+            writeSettings(saved);
+          } catch (e) {}
+          await removeLegacyTokens();
+        } catch (error) {
+          respond({
+            connected: false,
+            error: error && error.code === 'NOT_LINKED'
+              ? 'Open the Google Health app and sign in, then connect again.'
+              : 'Google rejected these credentials.',
+          });
+          return;
+        }
+        Pebble.refreshSources([SOURCE]);
+        respond({ connected: true, connection: 'custom', stepGoal: stepGoal() });
         pushStatus();
         return;
       }
@@ -2013,6 +2190,8 @@ if (typeof module !== 'undefined' && module.exports) {
     localDate: localDate,
     shouldRefresh: shouldRefresh,
     normalizeSettings: normalizeSettings,
+    customTokenBundle: customTokenBundle,
+    refreshCustomToken: refreshCustomToken,
     readSettings: readSettings,
     writeSettings: writeSettings,
     pageOrderText: pageOrderText,
