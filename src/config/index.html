@@ -140,7 +140,7 @@
   <section class="card" aria-labelledby="pagesTitle">
     <h2 id="pagesTitle">Pages</h2>
     <p class="hint">Overview is always first. Turn the other pages on or off, and drag or use the arrows to order them.</p>
-    <p id="capsNote" class="hint" hidden>This watch model has a reduced set: four pages, fixed appearance, and fixed Overview rows. Its memory cannot hold the rest.</p>
+    <p id="capsNote" class="hint" hidden>This watch model has a reduced set: no Battery page, and fixed appearance. Its memory cannot hold the rest.</p>
     <ul id="pageList" class="pages"></ul>
   </section>
 
@@ -418,12 +418,11 @@
   var connecting = false;
   var savedTimer = 0;
   var settings = cloneSettings(DEFAULT_SETTINGS);
-  // Aplite (classic Pebble) shipped without these features to fit its 82 free bytes.
+  // Aplite (classic Pebble) compiles the appearance settings out to fit its 24 KiB segment.
   var platform = '';
 
   function applyCaps() {
     var limited = platform === 'aplite';
-    overviewCard.hidden = limited;
     lookFields.hidden = limited;
     capsNote.hidden = !limited;
   }
