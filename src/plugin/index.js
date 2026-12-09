@@ -64,8 +64,13 @@ var BATTERY_STATUSES = ['High', 'Medium', 'Low', 'Empty'];
 var CORE = 5;
 // The paired-devices request is optional too, and never decides the summary's state.
 var BATTERY_INDEX = 18;
+// One exercise response feeds both the week mask and the workouts page.
+var EXERCISE_INDEX = 17;
+// The three forecast rollups (steps, active minutes, heart rate) run at FORECAST_INDEX..+2.
+var FORECAST_INDEX = 19;
 // Request index -> the gh.settings.metrics keys it produces. An empty list always runs: the
-// hourly heart line feeds the Heart page, which always draws.
+// hourly heart line feeds the Heart page, which always draws. Indices 17 (exercise), 18
+// (battery) and 19-21 (forecast) are also always-run: the watch blob needs all of them.
 var REQUEST_METRICS = [
   [],
   ['active_zone_minutes'],
@@ -955,15 +960,6 @@ function hourlyStepsQuery(now) {
   };
 }
 
-/** Exercise sessions from the last seven local days; the civil filter takes no zone. */
-function exerciseDaysQuery(now) {
-  var at = now instanceof Date ? now : new Date(now);
-  var start = new Date(at.getFullYear(), at.getMonth(), at.getDate() - 6);
-  var filter = 'exercise.interval.civil_start_time >= "' + localDate(start.getTime()) + '"';
-  return '/v4/users/me/dataTypes/exercise/dataPoints?filter=' +
-    encodeURIComponent(filter) + '&pageSize=25';
-}
-
 /** Seven daily buckets ending today, for the forecast overlay. */
 function forecastQuery(now) {
   var body = {
@@ -1634,12 +1630,10 @@ async function loadSummary(token, now, settings, epoch) {
     ['GET', latestPath('vo2-max')],
     ['GET', heartSeriesQuery(now)],
     ['POST', hourly.path, hourly.body],
-    ['GET', exerciseDaysQuery(now)],
+    ['GET', workoutsQuery(now)],
     ['GET', pairedDevicesQuery()],
-    forecastQuery(now)[0],
-    forecastQuery(now)[1],
-    forecastQuery(now)[2],
   ];
+  plan = plan.concat(forecastQuery(now));
   // Once availability is known, a metric the user turned off is not requested at all. An
   // undefined metrics object is the first run, which fetches everything so detection works.
   var metrics = settings && settings.metrics ? settings.metrics : null;
@@ -1730,9 +1724,10 @@ async function loadSummary(token, now, settings, epoch) {
   var battery = parseBatteryResult(results[BATTERY_INDEX]);
   var temperature = parseSleepTemperature(bodies[6]);
   var spo2 = parseDailySpo2(bodies[5]);
-  var exercise = parseExerciseDays(bodies[17], now);
-  var workouts = parseWorkouts(bodies[17]);
-  var forecast = parseForecast([bodies[19], bodies[20], bodies[21]], now);
+  var exercise = parseExerciseDays(bodies[EXERCISE_INDEX], now);
+  var workouts = parseWorkouts(bodies[EXERCISE_INDEX]);
+  var forecast = parseForecast(
+      [bodies[FORECAST_INDEX], bodies[FORECAST_INDEX + 1], bodies[FORECAST_INDEX + 2]], now);
   saveWatchBlob(workouts, forecast, now);
   // Fallback provenance follows the reading that is actually shown, never a device on a
   // point that carried no value. It is a display string, so it takes the 20-character cap.
@@ -2543,7 +2538,6 @@ if (typeof module !== 'undefined' && module.exports) {
     watchTypeId: watchTypeId,
     forecastQuery: forecastQuery,
     hourlyStepsQuery: hourlyStepsQuery,
-    exerciseDaysQuery: exerciseDaysQuery,
     pairedDevicesQuery: pairedDevicesQuery,
     parsePairedDevices: parsePairedDevices,
     parseBatteryResult: parseBatteryResult,

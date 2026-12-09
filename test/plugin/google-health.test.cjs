@@ -1184,16 +1184,6 @@ test('queries: hourly steps roll up in one-hour windows with second-precision IS
   assert.doesNotMatch(query.body.range.startTime, /\.\d{3}Z$/);
 });
 
-test('queries: exercise asks for civil start times over seven local days, with no zone', () => {
-  const now = new Date(2026, 11, 10, 12, 0, 0).getTime();
-  const query = decodeURIComponent(health.exerciseDaysQuery(now));
-
-  assert.match(query, /\/dataTypes\/exercise\/dataPoints\?filter=/);
-  assert.match(query, /exercise\.interval\.civil_start_time >= "2026-12-04"/);
-  assert.doesNotMatch(query, /T00:00:00Z/);
-  assert.match(query, /pageSize=25/);
-});
-
 // ------------------------------------------------------------------ network and detection
 
 const originalFetch = global.fetch;
