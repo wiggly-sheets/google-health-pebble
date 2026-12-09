@@ -1089,7 +1089,8 @@ test('forecast: the week rollup fills values.forecast and the watch blob', async
 
     const bytes = Buffer.from(global.localStorage.getItem('gh.watchBlob'), 'hex');
     assert.strictEqual(bytes[0], 1);
-    const at = 2 + bytes[1] * 8 + 24;
+    assert.strictEqual(bytes[1], 0);  // the mock returns no workouts this fetch
+    const at = 26;  // header 2 + zero sessions + forecast row 6 at +24
     assert.strictEqual(bytes.readUInt16LE(at), 1234);
     assert.strictEqual(bytes[at + 2], 30);
     assert.strictEqual(bytes[at + 3], 55);

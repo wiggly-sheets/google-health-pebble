@@ -86,12 +86,14 @@ static Summary base_record(void) {
   return record;
 }
 
-/* The fields the checksum must cover, in declaration order. Adding a Summary field
- * without extending both this list and FIELDS fails here. */
-#define E(member) {offsetof(Summary, member), sizeof(((Summary *)0)->member)},
+/* The fields the checksum must cover, in declaration order. The tiling proof in
+ * check_fields_cover_summary pins these spans to the struct itself, so a field
+ * omitted from both lists opens a gap no alignment padding explains. */
+#define E(member)   {offsetof(Summary, member), sizeof(((Summary *)0)->member), __alignof__(((Summary *)0)->member)},
 static const struct {
   size_t offset;
   size_t size;
+  size_t align;
 } EXPECTED[] = {
     E(steps) E(step_goal) E(updated_at) E(series_day) E(distance_m) E(weight_g)
     E(battery_sync) E(active_zone_minutes) E(zone_fat_burn) E(zone_cardio)
@@ -135,6 +137,46 @@ static void check_fields_cover_summary(void) {
       failures++;
     }
   }
+
+  // Struct-driven proof: FIELDS spans may not overlap, the checksum bytes stay
+  // uncovered, version ends the record, and every gap before a declared field is
+  // smaller than that field's alignment (padding only, never a missing member).
+  uint8_t covered[sizeof(Summary)];
+  memset(covered, 0, sizeof(covered));
+  for (size_t i = 0; i < listed; i++) {
+    for (size_t b = 0; b < FIELDS[i].size; b++) covered[FIELDS[i].offset + b]++;
+  }
+  for (size_t b = 0; b < sizeof(Summary); b++) {
+    if (covered[b] > 1) {
+      printf("FAIL: FIELDS spans overlap at byte %zu\n", b);
+      failures++;
+    }
+  }
+  for (size_t b = offsetof(Summary, checksum); b < offsetof(Summary, version); b++) {
+    if (covered[b] != 0) {
+      printf("FAIL: checksum byte %zu is covered by FIELDS\n", b);
+      failures++;
+    }
+  }
+  CHECK(offsetof(Summary, version) > offsetof(Summary, checksum));
+  size_t cursor = 0;
+  for (size_t j = 0; j < expected; j++) {
+    if (EXPECTED[j].offset < cursor) {
+      printf("FAIL: Summary fields out of order at offset %zu\n", EXPECTED[j].offset);
+      failures++;
+    } else {
+      size_t gap = EXPECTED[j].offset - cursor;
+      if (EXPECTED[j].offset == offsetof(Summary, version)) {
+        gap -= offsetof(Summary, version) - offsetof(Summary, checksum);
+      }
+      if (gap >= EXPECTED[j].align) {
+        printf("FAIL: gap before Summary field at offset %zu exceeds alignment padding\n",
+               EXPECTED[j].offset);
+        failures++;
+      }
+    }
+    cursor = EXPECTED[j].offset + EXPECTED[j].size;
+  }
 }
 
 static void check_load_and_checksum(void) {
@@ -152,11 +194,13 @@ static void check_load_and_checksum(void) {
 
   // Flipping any covered byte must fail the checksum: the torn-record guard.
   for (size_t i = 0; i < sizeof(FIELDS) / sizeof(FIELDS[0]); i++) {
-    memcpy(slots[0].data, good, sizeof(good));
-    slots[0].data[FIELDS[i].offset] ^= 0xFF;
-    if (storage_load(&out)) {
-      printf("FAIL: flipped field at offset %u loaded anyway\n", FIELDS[i].offset);
-      failures++;
+    for (size_t b = 0; b < FIELDS[i].size; b++) {
+      memcpy(slots[0].data, good, sizeof(good));
+      slots[0].data[FIELDS[i].offset + b] ^= 0xFF;
+      if (storage_load(&out)) {
+        printf("FAIL: flipped byte at offset %u loaded anyway\n", FIELDS[i].offset + (unsigned)b);
+        failures++;
+      }
     }
   }
   memcpy(slots[0].data, good, sizeof(good));
@@ -263,6 +307,63 @@ static void check_sanitize(void) {
   storage_sanitize(&record);
   CHECK(strcmp(record.page_order, CAP_PAGE_ORDER) == 0);
 
+  // Sentinels survive: -1 means "no reading yet" for these fields.
+  record = base_record();
+  record.sleep_efficiency = -1;
+  record.active_hours = -1;
+  record.zone_cardio = -1;
+  record.resting_heart_rate = -1;
+  storage_sanitize(&record);
+  CHECK(record.sleep_efficiency == -1 && record.active_hours == -1);
+  CHECK(record.zone_cardio == -1 && record.resting_heart_rate == -1);
+
+  // The wide clamp: a value past its limit lands exactly on the limit.
+  record = base_record();
+  record.step_goal = LIMIT_STEPS + 1;
+  record.distance_m = LIMIT_DISTANCE_M + 1;
+  record.weight_g = LIMIT_WEIGHT_G + 1;
+  record.battery_sync = LIMIT_BATTERY_SYNC + 1;
+  record.calories = LIMIT_CALORIES + 1;
+  storage_sanitize(&record);
+  CHECK(record.step_goal == LIMIT_STEPS && record.distance_m == LIMIT_DISTANCE_M);
+  CHECK(record.weight_g == LIMIT_WEIGHT_G && record.battery_sync == LIMIT_BATTERY_SYNC);
+  CHECK(record.calories == LIMIT_CALORIES);
+
+  record = base_record();
+  record.step_goal = -5;
+  record.battery_sync = -1;
+  storage_sanitize(&record);
+  CHECK(record.step_goal == -1 && record.battery_sync == 0);
+
+  // The 16-bit readings share three limits: minutes, tenths, and their own.
+  record = base_record();
+  record.active_zone_minutes = LIMIT_MINUTES + 1;
+  record.sleep_minutes = LIMIT_MINUTES + 1;
+  record.active_minutes = LIMIT_MINUTES + 1;
+  record.latest_heart_rate = LIMIT_HEART_RATE + 1;
+  record.spo2 = LIMIT_TENTHS + 1;
+  record.respiratory_rate = LIMIT_TENTHS + 1;
+  record.hrv = LIMIT_TENTHS + 1;
+  record.vo2_max = LIMIT_TENTHS + 1;
+  record.floors = LIMIT_FLOORS + 1;
+  record.exercise_days = LIMIT_EXERCISE_MASK + 1;
+  record.zone_peak = -5;
+  storage_sanitize(&record);
+  CHECK(record.active_zone_minutes == LIMIT_MINUTES && record.sleep_minutes == LIMIT_MINUTES);
+  CHECK(record.active_minutes == LIMIT_MINUTES && record.latest_heart_rate == LIMIT_HEART_RATE);
+  CHECK(record.spo2 == LIMIT_TENTHS && record.respiratory_rate == LIMIT_TENTHS);
+  CHECK(record.hrv == LIMIT_TENTHS && record.vo2_max == LIMIT_TENTHS);
+  CHECK(record.floors == LIMIT_FLOORS && record.exercise_days == LIMIT_EXERCISE_MASK);
+  CHECK(record.zone_peak == -1);
+
+  record = base_record();
+  record.sleep_efficiency = LIMIT_PERCENT + 1;
+  record.active_hours = LIMIT_ACTIVE_HOURS + 1;
+  record.enabled_mask = 0xFFFF;
+  storage_sanitize(&record);
+  CHECK(record.sleep_efficiency == LIMIT_PERCENT && record.active_hours == LIMIT_ACTIVE_HOURS);
+  CHECK(record.enabled_mask == 0xFFFF);
+
 #if CAP_LOOK
   record = base_record();
   record.theme = 2;
@@ -368,6 +469,31 @@ static void check_blob(void) {
   big[0] = WORKOUT_VERSION;
   CHECK(!workout_apply(big, (uint16_t)sizeof(big)));
   CHECK(workout_count() == 2);  // rejected blobs leave the stored one alone
+
+  // Past the 30-byte minimum but short for the claimed count: the count clause alone.
+  uint8_t short_blob[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES];
+  memset(short_blob, 0, sizeof(short_blob));
+  short_blob[0] = WORKOUT_VERSION;
+  short_blob[1] = 10;  // ten sessions need 2 + 10*8 + 28 = 110 bytes
+  CHECK(!workout_apply(short_blob, (uint16_t)sizeof(short_blob)));
+  CHECK(!workout_apply(NULL, 0));
+  CHECK(!workout_apply(blob, 0));
+  CHECK(workout_count() == 2);
+  workout_load();  // rejects above were not persisted either
+  CHECK(workout_count() == 2);
+
+  // Trailing bytes past the counted layout are accepted and ignored.
+  uint8_t padded[sizeof(blob) + 5];
+  memcpy(padded, blob, sizeof(blob));
+  memset(padded + sizeof(blob), 0xAB, 5);
+  CHECK(workout_apply(padded, (uint16_t)sizeof(padded)));
+  CHECK(workout_count() == 2);
+
+  // Corrupt persisted bytes are dropped on load, not half-read.
+  slots[1].data[0] = WORKOUT_VERSION + 1;
+  workout_load();
+  CHECK(workout_count() == 0);
+  CHECK(workout_forecast() == NULL);
 
   // The disconnect clear: version, zero sessions, zeroed forecast rows.
   uint8_t empty[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES];

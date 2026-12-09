@@ -710,9 +710,11 @@ test('pkjs: the watch blob from the plugin cache rides along on data', () => {
 
 test('pkjs: an error reply replays the cached watch blob', () => {
   const h = harness();
-  const blob = [1, 0, ...new Array(28).fill(0)];
+  const blob = [1, 1, 2, 0, 30, 0, 45, 50, 44, 150, ...new Array(28).fill(0)];
   h.store.set('gh.watchBlob', blobHex(blob));
   h.start().data(FULL);
+  // The cache, not a fresh localStorage read, answers the error path.
+  h.store.set('gh.watchBlob', blobHex([1, 0, ...new Array(28).fill(0)]));
   h.error({ code: 'NETWORK' });
   assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), blob);
 });
@@ -736,10 +738,18 @@ test('pkjs: disconnect replaces the watch blob with an empty one', () => {
 });
 
 test('pkjs: a malformed cached watch blob is dropped, not sent', () => {
-  const h = harness();
-  h.store.set('gh.watchBlob', 'not-hex');
-  h.start().data(FULL);
-  assert.strictEqual(h.lastSent().WatchBlob, undefined);
+  const bad_values = [
+    'not-hex',
+    'abc',  // odd-length hex
+    '01',  // under the 4-char minimum parse
+    blobHex(new Array(241).fill(0)),  // over the 240-byte watch limit
+  ];
+  for (const bad of bad_values) {
+    const h = harness();
+    h.store.set('gh.watchBlob', bad);
+    h.start().data(FULL);
+    assert.strictEqual(h.lastSent().WatchBlob, undefined, bad.slice(0, 12));
+  }
 });
 
 test('pkjs: a connect clear drops readings even when they arrived after the sign-in', () => {
