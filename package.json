@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -44,6 +44,7 @@
       "StatusDetail",
       "Source",
       "RestingSource",
+      "HeartSeries",
       "PageOrder",
       "Flags",
       "Theme",
@@ -201,6 +202,9 @@
             "source": [
               "shortText"
             ],
+            "heart_series": [
+              "longText"
+            ],
             "resting_source": [
               "shortText"
             ]
@@ -231,6 +235,6 @@
         "google-health": {}
       }
     },
-    "version": "0.3.0"
+    "version": "0.4.0"
   }
 }

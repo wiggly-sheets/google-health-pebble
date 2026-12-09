@@ -9,8 +9,8 @@ var DETAIL_MAX = 60;
 var RETRY_MS = 3000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
-var PAGE_IDS = ['today', 'sleep', 'heart'];
-var PAGE_LETTER = { today: 'T', sleep: 'S', heart: 'H' };
+var PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
+var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H' };
 var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
@@ -190,6 +190,22 @@ function readingScaled(properties, name, scale, missing) {
   return numeric && isNumber(numeric.value) ? Math.round(numeric.value * scale) : missing;
 }
 
+// The plugin sends today's hourly averages as 48 hex characters; the watch takes a byte array.
+var SERIES_HOURS = 24;
+
+function seriesBytes(properties) {
+  var long = (properties.heart_series || {}).longText;
+  var hex = long && typeof long.text === 'string' ? long.text : '';
+  if (hex.length !== SERIES_HOURS * 2) return null;
+  var bytes = [];
+  for (var i = 0; i < SERIES_HOURS; i += 1) {
+    var value = parseInt(hex.substr(i * 2, 2), 16);
+    if (!isFinite(value)) return null;
+    bytes.push(value);
+  }
+  return bytes;
+}
+
 function dataPayload(properties) {
   var payload = {};
   Object.keys(NUMERIC).forEach(function (name) {
@@ -213,6 +229,8 @@ function dataPayload(properties) {
   var status = (properties.status || {}).shortText;
   var text = status && status.text;
   payload.Status = text === 'ok' || text === 'stale' ? text : 'stale';
+  var series = seriesBytes(properties);
+  if (series) payload.HeartSeries = series;
   return payload;
 }
 
@@ -260,6 +278,8 @@ function errorPayload(err) {
 }
 
 function deliver(payload, ticket, retry) {
+  // Cached payloads come back from JSON as plain arrays; AppMessage wants typed bytes.
+  if (Array.isArray(payload.HeartSeries)) payload.HeartSeries = new Uint8Array(payload.HeartSeries);
   Pebble.sendAppMessage(payload, function () {}, function () {
     // The watch is often still starting up on launch. One retry covers that; a fixed number
     // of attempts keeps a dead watch from turning into a retry loop.
@@ -328,6 +348,7 @@ function subscribe() {
       'calories',
       'respiratory_rate',
       'hrv',
+      'heart_series',
       'weight',
       'vo2_max',
       'updated_at',

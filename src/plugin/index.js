@@ -18,8 +18,8 @@ var DETECTED_KEY = 'gh.detected';
 var DEVICES_KEY = 'gh.devices';
 var CACHE_PREFIX = 'gh.summary:';
 
-var PAGE_IDS = ['today', 'sleep', 'heart'];
-var PAGE_LETTER = { today: 'T', sleep: 'S', heart: 'H' };
+var PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
+var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H' };
 var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
@@ -350,6 +350,16 @@ function heartRateQuery(now) {
     encodeURIComponent(filter) + '&pageSize=25';
 }
 
+/** Today's heart samples in one list, fine-grained enough for an hour-by-hour line. */
+function heartSeriesQuery(now) {
+  var start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  var filter = 'heart_rate.sample_time.physical_time >= "' +
+    start.toISOString().replace(/\.\d{3}Z$/, 'Z') + '"';
+  return '/v4/users/me/dataTypes/heart-rate/dataPoints?filter=' +
+    encodeURIComponent(filter) + '&pageSize=1000';
+}
+
 function restingHeartRateQuery(now) {
   var filter = 'daily_resting_heart_rate.date >= "' + localDate(now - 6 * DAY_MS) + '"';
   return '/v4/users/me/dataTypes/daily-resting-heart-rate/dataPoints?filter=' +
@@ -448,6 +458,42 @@ function parseSleep(body) {
   var awake = safeParse(summary.minutesAwake);
   if (awake === null) awake = stages.awake;
   return { minutes: minutes, efficiency: efficiency, stages: stages, minutesAwake: awake };
+}
+
+/** 24 hourly average bpm for today in local hours; 0 means no reading in that hour. */
+function parseHeartSeries(body, now, device) {
+  var sums = [];
+  var counts = [];
+  for (var hour = 0; hour < 24; hour += 1) {
+    sums.push(0);
+    counts.push(0);
+  }
+  var today = localDate(now);
+  var points = (body && body.dataPoints) || [];
+  points.forEach(function (point) {
+    var heart = point && point.heartRate;
+    if (!heart) return;
+    if (device && pointDevice(point) !== device) return;
+    var bpm = safeParse(heart.beatsPerMinute);
+    var time = heart.sampleTime && heart.sampleTime.physicalTime;
+    if (bpm === null || bpm <= 0 || typeof time !== 'string') return;
+    var at = Date.parse(time);
+    if (!isFinite(at) || localDate(at) !== today) return;
+    var localHour = new Date(at).getHours();
+    sums[localHour] += bpm;
+    counts[localHour] += 1;
+  });
+  return sums.map(function (sum, hour) {
+    return counts[hour] ? Math.round(sum / counts[hour]) : 0;
+  });
+}
+
+/** Two hex characters per hour, so the bridge can hand the watch a byte array. */
+function seriesHex(series) {
+  return series.map(function (bpm) {
+    var value = Math.max(0, Math.min(255, Math.round(bpm) || 0));
+    return (value < 16 ? '0' : '') + value.toString(16);
+  }).join('');
 }
 
 /** A value in tenths of a unit, or null when the field is absent. */
@@ -678,6 +724,7 @@ async function loadSummary(token, now, settings) {
     apiRequest(token, 'GET', latestPath('daily-heart-rate-variability')),
     apiRequest(token, 'GET', latestPath('weight')),
     apiRequest(token, 'GET', latestPath('vo2-max')),
+    apiRequest(token, 'GET', heartSeriesQuery(now)),
   ]);
 
   // The first five requests are the summary. SpO2 and skin temperature are extras: one of
@@ -749,6 +796,7 @@ async function loadSummary(token, now, settings) {
       hrv: parseHrv(bodies[12]),
       weightG: parseWeightGrams(bodies[13]),
       vo2Max: parseVo2Max(bodies[14]),
+      heartSeries: parseHeartSeries(bodies[15], now, device),
     },
   };
 }
@@ -876,6 +924,9 @@ function buildProperties(values, goal, status, updatedAtMs) {
       numericValue: { value: values.respiratoryRate / 10, unit: 'breaths_per_minute' },
       shortText: { text: (values.respiratoryRate / 10).toFixed(1) + '/min' },
     };
+  }
+  if (Array.isArray(values.heartSeries) && values.heartSeries.some(function (bpm) { return bpm > 0; })) {
+    properties.heart_series = { longText: { text: seriesHex(values.heartSeries) } };
   }
   if (known(values.hrv)) {
     properties.hrv = numericProperty(values.hrv, 'milliseconds', values.hrv + ' ms');
@@ -1149,6 +1200,7 @@ if (typeof module !== 'undefined' && module.exports) {
     cacheWrite: cacheWrite,
     errorCodeFor: errorCodeFor,
     heartRateQuery: heartRateQuery,
+    heartSeriesQuery: heartSeriesQuery,
     restingHeartRateQuery: restingHeartRateQuery,
     spo2Query: spo2Query,
     sleepTemperatureQuery: sleepTemperatureQuery,
@@ -1168,6 +1220,8 @@ if (typeof module !== 'undefined' && module.exports) {
     detectMetrics: detectMetrics,
     parseLatestHeartRate: parseLatestHeartRate,
     parseRestingHeartRate: parseRestingHeartRate,
+    parseHeartSeries: parseHeartSeries,
+    seriesHex: seriesHex,
     parseHeartSource: parseHeartSource,
     parseRestingSource: parseRestingSource,
     buildProperties: buildProperties,

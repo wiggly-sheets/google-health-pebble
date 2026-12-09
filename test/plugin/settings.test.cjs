@@ -17,7 +17,7 @@ function fakeStorage() {
 }
 
 const DEFAULTS = {
-  pages: ['today', 'sleep', 'heart'],
+  pages: ['overview', 'today', 'sleep', 'heart'],
   dots: true,
   time: true,
   battery: true,
@@ -58,7 +58,7 @@ test('settings: a missing object becomes the defaults', () => {
 
 test('settings: each invalid field falls back without resetting the others', () => {
   const settings = health.normalizeSettings({
-    pages: ['heart', 'sleep', 'today'],
+    pages: ['heart', 'sleep', 'today', 'overview'],
     dots: false,
     time: 'yes',
     battery: null,
@@ -66,7 +66,7 @@ test('settings: each invalid field falls back without resetting the others', () 
     accent: 'blue',
     heartDevice: '  Fitbit Air  ',
   });
-  assert.deepStrictEqual(settings.pages, ['heart', 'sleep', 'today']);
+  assert.deepStrictEqual(settings.pages, ['heart', 'sleep', 'today', 'overview']);
   assert.strictEqual(settings.dots, false);
   assert.strictEqual(settings.time, true);
   assert.strictEqual(settings.battery, true);
@@ -75,13 +75,13 @@ test('settings: each invalid field falls back without resetting the others', () 
   assert.strictEqual(settings.heartDevice, 'Fitbit Air');
 });
 
-test('settings: pages must be exactly the three ids, each once', () => {
+test('settings: pages must be exactly the four ids, each once', () => {
   for (const pages of [
-    ['today', 'sleep'],
-    ['today', 'sleep', 'heart', 'today'],
-    ['today', 'sleep', 'sleep'],
-    ['today', 'sleep', 'steps'],
-    'TSH',
+    ['overview', 'today', 'sleep'],
+    ['overview', 'today', 'sleep', 'heart', 'overview'],
+    ['overview', 'today', 'sleep', 'sleep'],
+    ['overview', 'today', 'sleep', 'steps'],
+    'OTSH',
   ]) {
     assert.deepStrictEqual(health.normalizeSettings({ pages }).pages, DEFAULTS.pages);
   }
@@ -90,11 +90,11 @@ test('settings: pages must be exactly the three ids, each once', () => {
 test('settings: read and write share the gh.settings key', () => {
   global.localStorage = fakeStorage();
   try {
-    health.writeSettings({ pages: ['sleep', 'heart', 'today'], dots: false });
-    assert.match(global.localStorage.getItem('gh.settings'), /"sleep","heart","today"/);
+    health.writeSettings({ pages: ['sleep', 'heart', 'overview', 'today'], dots: false });
+    assert.match(global.localStorage.getItem('gh.settings'), /"sleep","heart","overview","today"/);
     assert.deepStrictEqual(health.readSettings(), {
       ...DEFAULTS,
-      pages: ['sleep', 'heart', 'today'],
+      pages: ['sleep', 'heart', 'overview', 'today'],
       dots: false,
     });
     global.localStorage.setItem('gh.settings', '{not json');
@@ -106,19 +106,19 @@ test('settings: read and write share the gh.settings key', () => {
 
 test('settings: page order, flags, theme and accent encode for AppMessage', () => {
   const settings = {
-    pages: ['heart', 'today', 'sleep'],
+    pages: ['heart', 'overview', 'today', 'sleep'],
     dots: true,
     time: false,
     battery: true,
     theme: 'light',
     accent: 'pink',
   };
-  assert.strictEqual(health.pageOrderText(settings), 'HTS');
+  assert.strictEqual(health.pageOrderText(settings), 'HOTS');
   assert.strictEqual(health.flagsValue(settings), 5);
   assert.strictEqual(health.themeValue(settings), 2);
   assert.strictEqual(health.accentValue(settings), 5);
 
-  assert.strictEqual(health.pageOrderText(DEFAULTS), 'TSH');
+  assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSH');
   assert.strictEqual(health.flagsValue(DEFAULTS), 7);
   assert.strictEqual(health.flagsValue({ dots: false, time: false, battery: false }), 0);
   assert.strictEqual(health.themeValue(DEFAULTS), 0);
@@ -144,12 +144,12 @@ test('settings: stored settings without swipe or tap keep the defaults', () => {
   global.localStorage = fakeStorage();
   try {
     global.localStorage.setItem('gh.settings', JSON.stringify({
-      pages: ['sleep', 'today', 'heart'], dots: false, time: true, battery: true,
+      pages: ['sleep', 'today', 'heart', 'overview'], dots: false, time: true, battery: true,
       theme: 'light', accent: 'green', heartDevice: 'Fitbit Air',
     }));
     assert.deepStrictEqual(health.readSettings(), {
       ...DEFAULTS,
-      pages: ['sleep', 'today', 'heart'],
+      pages: ['sleep', 'today', 'heart', 'overview'],
       dots: false,
       theme: 'light',
       accent: 'green',

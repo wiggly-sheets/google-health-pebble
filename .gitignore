@@ -5,3 +5,4 @@ node_modules/
 .memory/
 .lock-waf*
 /screenshots/
+/shots/

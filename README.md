@@ -6,7 +6,8 @@ A Pebble watchapp that shows a health summary from Google Health for any device 
 
 Always shown:
 
-- Steps today and your step goal (progress bar)
+- **Overview** (first page by default) — steps against your goal with a progress bar, sleep duration and efficiency, latest and resting heart rate, active zone minutes, and the last-updated line
+- Steps today and your step goal (progress bar), with a footprint beside the count
 - Sleep duration and efficiency for the last sleep
 - Latest heart rate
 
@@ -16,6 +17,8 @@ Chosen in the Stats settings, drawn as a compact two-column grid on each page:
 - **Sleep** — a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, skin temperature
 - **Heart** — resting heart rate, heart-rate variability, weight, VO2 max
 
+The Heart page also draws a line of today's hourly average heart rate, taken from the same Google Health account. Hours with no reading leave a gap.
+
 Skin temperature is the nightly value relative to your own baseline, so the delta matters more than the absolute number. Blood oxygen is a sleep average, and respiratory rate is measured while asleep. The watch app does not read any sensor itself.
 
 Data is labelled as coming from Google Health, not from a watch sensor. Fitbit trackers, Wear OS watches via Health Connect, and apps that write to Google Health all count.
@@ -24,7 +27,7 @@ Data is labelled as coming from Google Health, not from a watch sensor. Fitbit t
 
 The settings page (Pebble app → Google Health) controls:
 
-- **Pages** — order of Today, Sleep, and Heart, by drag or the up/down buttons. All three stay on.
+- **Pages** — order of Overview, Today, Sleep, and Heart, by drag or the up/down buttons. All four stay on.
 - **Display** — page dots, header clock, and header battery, each independent.
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
 - **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables only the metrics your account actually returned; after that your choice is kept. *Use detected values* restores that detected set.
@@ -52,7 +55,7 @@ Flint (144×168), Chalk (180×180), Emery (200×228), and Gabbro (260×260). All
 
 One PBW with four parts:
 
-1. **C watchapp** (`src/c`) renders three pages, stores the last summary in persistent storage, and sends AppMessages.
+1. **C watchapp** (`src/c`) renders four pages, stores the last summary in persistent storage, and sends AppMessages.
 2. **Pebble plugin** (`src/plugin/index.js`) owns OAuth tokens, calls the Google Health API, caches results, and publishes the `googlehealth/summary` source and a `refresh` action.
 3. **PebbleKit JS** (`src/pkjs/index.js`) subscribes to that source and maps it to AppMessages.
 4. **Config page** (`src/config/index.html`) handles connect, disconnect, the step goal, and the display and heart-device settings. It never hosts Google's consent screen; sign-in happens through the plugin OAuth broker in your browser.

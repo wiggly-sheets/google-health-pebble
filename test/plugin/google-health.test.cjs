@@ -708,3 +708,59 @@ test('queries: the newer daily types use pageSize=1 and no filter where specifie
   assert.match(decodeURIComponent(health.sleepTemperatureQuery(now)),
     /daily_sleep_temperature_derivations\.date >= "2026-12-02"/);
 });
+test('heart series: today buckets by local hour, other days and blanks ignored', () => {
+  const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  const body = {
+    dataPoints: [
+      { heartRate: { sampleTime: { physicalTime: '2026-12-08T09:00:00Z' }, beatsPerMinute: '60' } },
+      { heartRate: { sampleTime: { physicalTime: '2026-12-08T09:30:00Z' }, beatsPerMinute: '70' } },
+      { heartRate: { sampleTime: { physicalTime: '2026-12-07T09:00:00Z' }, beatsPerMinute: '99' } },
+      { heartRate: { sampleTime: { physicalTime: '2026-12-08T10:00:00Z' }, beatsPerMinute: 'not a number' } },
+      { heartRate: {} },
+      {},
+    ],
+  };
+
+  const series = health.parseHeartSeries(body, now);
+  assert.strictEqual(series.length, 24);
+  const hour = new Date('2026-12-08T09:00:00Z').getHours();
+  assert.strictEqual(series[hour], 65);
+  assert.strictEqual(series.filter((bpm) => bpm > 0).length, 1);
+  assert.strictEqual(health.parseHeartSeries({}, now).every((bpm) => bpm === 0), true);
+});
+
+test('heart series: the device filter applies to the line as well', () => {
+  const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  const body = {
+    dataPoints: [
+      { heartRate: { sampleTime: { physicalTime: '2026-12-08T08:00:00Z' }, beatsPerMinute: '70' },
+        dataSource: { device: { displayName: 'Fitbit Air' } } },
+      { heartRate: { sampleTime: { physicalTime: '2026-12-08T08:00:00Z' }, beatsPerMinute: '120' },
+        dataSource: { device: { displayName: 'Watch' } } },
+    ],
+  };
+
+  const filtered = health.parseHeartSeries(body, now, 'Watch');
+  assert.strictEqual(filtered.filter((bpm) => bpm === 120).length, 1);
+  assert.strictEqual(filtered.indexOf(70), -1);
+});
+
+test('heart series: encodes as 24 hex bytes and only ships when a reading exists', () => {
+  const series = new Array(24).fill(0);
+  series[4] = 72;
+  assert.strictEqual(health.seriesHex(series).length, 48);
+  assert.strictEqual(health.seriesHex(series).slice(8, 10), '48');
+
+  const properties = health.buildProperties({}, 10000, 'ok', Date.now());
+  assert.strictEqual(properties.heart_series, undefined);
+
+  const withSeries = health.buildProperties({ heartSeries: series }, 10000, 'ok', Date.now());
+  assert.strictEqual(withSeries.heart_series.longText.text, health.seriesHex(series));
+});
+
+test('queries: the heart series asks for today only, at list page size', () => {
+  const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  const query = decodeURIComponent(health.heartSeriesQuery(now));
+  assert.match(query, /heart_rate\.sample_time\.physical_time >= "2026-12-08T/);
+  assert.match(query, /pageSize=1000/);
+});

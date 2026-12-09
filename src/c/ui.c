@@ -6,9 +6,10 @@
 
 // Three pages, wrap-around. Every coordinate below comes from the layer bounds: the same code has
 // to work from 144x168 up to 260x260, round or square.
-#define PAGE_COUNT 3
+#define PAGE_COUNT 4
 
 typedef enum {
+  PAGE_OVERVIEW,
   PAGE_TODAY,
   PAGE_SLEEP,
   PAGE_HEART,
@@ -88,12 +89,14 @@ static GColor progress_color(int percent) {
 /** Page drawn at a position in the configured order; bad letters fall back to Today. */
 static PageType page_type_at(int index) {
   switch (health_summary()->page_order[index]) {
+    case 'T':
+      return PAGE_TODAY;
     case 'S':
       return PAGE_SLEEP;
     case 'H':
       return PAGE_HEART;
     default:
-      return PAGE_TODAY;
+      return PAGE_OVERVIEW;
   }
 }
 
@@ -664,6 +667,168 @@ static int heart_cells(MetricCell *cells, bool big) {
   return count;
 }
 
+/** One overview row: muted label left, value right, shrunk a step before anything is dropped. */
+static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const char *label,
+                        const char *value, const char *compact) {
+  // 180x180 loses so much to the round inset that the rows and bar must give some back.
+  bool short_screen = !layout.big && layout.inner.size.h < 140;
+  int row_h = layout.big ? 30 : (short_screen ? 20 : 22);
+  GRect measure = GRect(0, 0, 2000, row_h);
+  GFont label_font = small_font(layout.big);
+  GFont value_font = body_font(layout.big, layout.tight);
+  GSize name = graphics_text_layout_get_content_size(
+      label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+  GSize number = graphics_text_layout_get_content_size(
+      value, value_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
+  // Drop the secondary half of a value before the label, which carries the meaning.
+  if (name.w + number.w + 8 > w && compact) {
+    value = compact;
+    number = graphics_text_layout_get_content_size(
+        value, value_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
+  }
+  if (name.w + number.w + 8 > w) {
+    value_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+    number = graphics_text_layout_get_content_size(
+        value, value_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
+  }
+  if (name.w + number.w + 8 > w) {
+    label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+    name = graphics_text_layout_get_content_size(
+        label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+  }
+  if (name.w + number.w + 8 <= w) {
+    graphics_context_set_text_color(ctx, s_muted);
+    graphics_draw_text(ctx, label, label_font, GRect(x, y, w - number.w - 4, row_h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
+  graphics_context_set_text_color(ctx, s_ink);
+  graphics_draw_text(ctx, value, value_font, GRect(x, y, w, row_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  return y + row_h;
+}
+
+/** Page one: the day so far, one row per detail page behind it. */
+static void draw_overview(GContext *ctx, Layout layout) {
+  const Summary *summary = health_summary();
+  GRect inner = layout.inner;
+  int x = inner.origin.x;
+  int w = inner.size.w;
+  int y = inner.origin.y + header_h(layout) + inner.size.h / (layout.tight ? 22 : 14);
+  // Keep clear of the page dots, which sit in the right gutter.
+  if (show_dots()) w -= layout.big ? 14 : 10;
+  char value[40];
+
+  char steps[16];
+  if (summary->steps >= 0) {
+    format_number(steps, sizeof(steps), summary->steps, summary->steps >= 10000);
+  } else {
+    snprintf(steps, sizeof(steps), "--");
+  }
+  if (summary->step_goal > 0) {
+    char goal[16];
+    format_number(goal, sizeof(goal), summary->step_goal, summary->step_goal >= 10000);
+    snprintf(value, sizeof(value), "%s / %s", steps, goal);
+  } else {
+    snprintf(value, sizeof(value), "%s", steps);
+  }
+  y = overview_row(ctx, layout, x, w, y, "Steps", value, steps);
+
+  if (summary->step_goal > 0 && summary->steps >= 0) {
+    int bar_h = layout.big ? 6 : (layout.inner.size.h < 140 ? 3 : 4);
+    draw_progress(ctx, GRect(x, y + 2, w, bar_h), (int)(summary->steps * 100 / summary->step_goal));
+    y += bar_h + (layout.big ? 8 : 4);
+  }
+
+  char sleep[16];
+  if (summary->sleep_minutes >= 0) {
+    format_duration(sleep, sizeof(sleep), summary->sleep_minutes);
+  } else {
+    snprintf(sleep, sizeof(sleep), "--");
+  }
+  if (summary->sleep_efficiency >= 0) {
+    snprintf(value, sizeof(value), "%s \xC2\xB7 %d%%", sleep, summary->sleep_efficiency);
+  } else {
+    snprintf(value, sizeof(value), "%s", sleep);
+  }
+  y = overview_row(ctx, layout, x, w, y, "Sleep", value, sleep);
+
+  char heart[16];
+  if (summary->latest_heart_rate > 0) {
+    snprintf(heart, sizeof(heart), "%d bpm", summary->latest_heart_rate);
+    if (summary->resting_heart_rate > 0) {
+      snprintf(value, sizeof(value), "%s \xC2\xB7 %d rest", heart, summary->resting_heart_rate);
+    } else {
+      snprintf(value, sizeof(value), "%s", heart);
+    }
+  } else {
+    snprintf(heart, sizeof(heart), "--");
+    snprintf(value, sizeof(value), "%s", heart);
+  }
+  y = overview_row(ctx, layout, x, w, y, "Heart", value, heart);
+
+  if (summary->active_zone_minutes >= 0) {
+    snprintf(value, sizeof(value), "%d min", summary->active_zone_minutes);
+  } else {
+    snprintf(value, sizeof(value), "--");
+  }
+  y = overview_row(ctx, layout, x, w, y, "AZM", value, value);
+
+  draw_footer(ctx, layout, true);
+}
+
+#define HR_SERIES_HOURS 24
+
+/** Today's hourly average bpm as a line; hours without a reading leave a gap. */
+static void draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
+  const Summary *summary = health_summary();
+  int low = 0;
+  int high = 0;
+  bool any = false;
+  for (int i = 0; i < HR_SERIES_HOURS; i++) {
+    int bpm = summary->heart_series[i];
+    if (bpm <= 0) continue;
+    if (!any || bpm < low) low = bpm;
+    if (bpm > high) high = bpm;
+    any = true;
+  }
+  if (!any || box.size.h < 14) return;
+
+  // A little padding keeps a flat day from sitting on the top or bottom edge.
+  int lo = low - 4;
+  int hi = high + 4;
+  if (hi - lo < 10) hi = lo + 10;
+  int pad = 2;
+  int span = box.size.h - pad * 2;
+  int steps = HR_SERIES_HOURS - 1;
+
+  graphics_context_set_fill_color(ctx, s_muted);
+  graphics_fill_rect(ctx, GRect(box.origin.x, box.origin.y + box.size.h - 1, box.size.w, 1), 0,
+                     GCornerNone);
+
+  graphics_context_set_stroke_color(ctx, s_accent);
+  graphics_context_set_stroke_width(ctx, 1);
+  GPoint previous = GPointZero;
+  bool have_previous = false;
+  for (int i = 0; i < HR_SERIES_HOURS; i++) {
+    int bpm = summary->heart_series[i];
+    if (bpm <= 0) {
+      have_previous = false;
+      continue;
+    }
+    GPoint point;
+    point.x = box.origin.x + i * (box.size.w - 1) / steps;
+    point.y = box.origin.y + pad + (hi - bpm) * span / (hi - lo);
+    if (have_previous) {
+      graphics_draw_line(ctx, previous, point);
+    } else {
+      graphics_fill_circle(ctx, point, 1);
+    }
+    previous = point;
+    have_previous = true;
+  }
+  (void)layout;
+}
+
 static void draw_today(GContext *ctx, Layout layout) {
   const Summary *summary = health_summary();
   GRect inner = layout.inner;
@@ -897,6 +1062,16 @@ static void draw_heart(GContext *ctx, Layout layout) {
   int provenance_lines = (split_sources || status == HEALTH_ERROR) ? 2 : 1;
   int provenance_h = layout.line_small * provenance_lines;
   int grid_bottom = inner.origin.y + inner.size.h - provenance_h;
+
+  // The day's shape sits above the grid, which keeps at least half the leftover height.
+  int graph_h = layout.big ? 46 : (layout.tight ? 26 : 32);
+  int free = grid_bottom - y;
+  if (free < graph_h * 2) graph_h = free / 2;
+  if (graph_h >= 14) {
+    draw_heart_graph(ctx, layout, GRect(x, y, w, graph_h));
+    y += graph_h + (layout.big ? 6 : 4);
+  }
+
   MetricCell *cells = s_cells;
   int count = heart_cells(cells, layout.big);
   draw_grid(ctx, layout, x, w, y, grid_bottom, cells, count);
@@ -953,6 +1128,9 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     return;
   }
   switch (page_type_at(s_page)) {
+    case PAGE_OVERVIEW:
+      draw_overview(ctx, layout);
+      break;
     case PAGE_TODAY:
       draw_today(ctx, layout);
       break;

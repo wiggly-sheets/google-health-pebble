@@ -4,10 +4,10 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 6
+#define STORE_VERSION 7
 
 // Settings defaults, also used when an old-version record is discarded.
-#define STORE_DEFAULT_ORDER "TSH"
+#define STORE_DEFAULT_ORDER "OTSH"
 #define STORE_DEFAULT_FLAGS 0x7
 
 // EnabledMask bits, in the same order as the keys of gh.settings.metrics.
@@ -55,7 +55,8 @@ typedef struct {
   int16_t vo2_max;          // tenths of ml/kg/min, e.g. 442; -1 unknown
   char source[20];
   char resting_source[20];
-  char page_order[4];  // 'T', 'S', 'H' in the chosen order, always all three
+  uint8_t heart_series[24];  // today's average bpm per local hour, 0 = no reading that hour
+  char page_order[5];  // 'O', 'T', 'S', 'H' in the chosen order, always all four
   uint32_t enabled_mask;  // METRIC_* bits from gh.settings.metrics
   uint8_t flags;       // bit 1 dots, bit 2 time, bit 4 battery
   uint8_t theme;       // 0 auto, 1 dark, 2 light

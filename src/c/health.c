@@ -48,12 +48,13 @@ static void reset_summary(void) {
   };
 }
 
-/** PageOrder must be all three letters, each exactly once; anything else keeps the old order. */
+/** PageOrder must be all four letters, each exactly once; anything else keeps the old order. */
 static bool valid_page_order(const char *text) {
-  if (!text || strlen(text) != 3) return false;
-  bool seen[3] = {false, false, false};
-  for (int i = 0; i < 3; i++) {
-    int index = text[i] == 'T' ? 0 : (text[i] == 'S' ? 1 : (text[i] == 'H' ? 2 : -1));
+  if (!text || strlen(text) != 4) return false;
+  bool seen[4] = {false, false, false, false};
+  for (int i = 0; i < 4; i++) {
+    int index = text[i] == 'O' ? 0 : (text[i] == 'T' ? 1 : (text[i] == 'S' ? 2 :
+                (text[i] == 'H' ? 3 : -1)));
     if (index < 0 || seen[index]) return false;
     seen[index] = true;
   }
@@ -251,6 +252,13 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   if ((tuple = dict_find(iter, MESSAGE_KEY_RestingSource)) && tuple->type == TUPLE_CSTRING) {
     snprintf(s_summary.resting_source, sizeof(s_summary.resting_source), "%s",
              tuple->value->cstring);
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_HeartSeries)) && tuple->type == TUPLE_BYTE_ARRAY) {
+    uint16_t length = tuple->length;
+    if (length > sizeof(s_summary.heart_series)) length = sizeof(s_summary.heart_series);
+    memset(s_summary.heart_series, 0, sizeof(s_summary.heart_series));
+    memcpy(s_summary.heart_series, tuple->value->data, length);
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_PageOrder)) && tuple->type == TUPLE_CSTRING &&
