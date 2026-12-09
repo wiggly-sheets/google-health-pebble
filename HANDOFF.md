@@ -757,6 +757,25 @@ Do not call the live Google API in unit tests. Use recorded, sanitized fixtures.
 - Empty metric responses.
 - Very large step counts and missing heart-rate samples.
 
+### Android emulator test (no physical Android device)
+
+Use BlueStacks or an Android Studio AVD. Install the Pebble app from the Play Store, install the watchapp into the SDK emulator (`pebble install --emulator flint`), and pair the phone app with the watch emulator using the Pebble app's developer pairing. The watchapp and plugin code contain no iOS/Android branches; every phone-side call uses cross-platform PebbleKit APIs, so this test exercises the Pebble Android app's WebView, browser handoff, and plugin runtime rather than app code paths.
+
+Run in order:
+
+- [ ] Config page opens in the Android WebView and renders without layout breakage (header, Connect button, page list, appearance and overview-row controls).
+- [ ] Connect opens the broker sign-in in the system browser, not a WebView.
+- [ ] Google sign-in and consent complete; the return path lands back in the Pebble app with a connected status.
+- [ ] A manual refresh fetches live Google Health data and the watch emulator shows values on Overview.
+- [ ] Changing a setting in the config page (step goal, page order, a page toggle) round-trips: save, watch update, reopen config shows the saved values.
+- [ ] On Aplite target: Battery page control absent from the page list, appearance controls hidden, overview-row controls present.
+- [ ] Disconnect clears the connected status and the watch shows the disconnected state; reconnect works.
+- [ ] Token refresh after expiry: force an expired access token (disconnect networking during a refresh, or use a short wait) and confirm the next refresh recovers without re-sign-in.
+
+Not covered by an emulator, needs a real Android phone: BLE pairing reliability and the Android 12+ nearby-devices permission prompt, background execution limits and battery-optimization behavior (OEM battery savers killing plugin fetches), and real-watch rendering. A used Pixel-class phone is the fallback if emulator pairing fails.
+
+Record the emulator used (BlueStacks build or AVD API level, Pebble app version) and the date next to the Milestone 1 status line when this passes.
+
 ### Watch tests
 
 - All pages at every supported resolution.
