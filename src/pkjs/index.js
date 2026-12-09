@@ -255,6 +255,7 @@ function statusFor(code) {
 
 function detailFor(code) {
   if (code === 'PLUGIN_UNAVAILABLE') return 'Install the Google Health plugin';
+  if (code === 'UNSUPPORTED') return 'Update the Pebble app';
   return code.slice(0, DETAIL_MAX);
 }
 
@@ -330,6 +331,13 @@ function onError(err) {
 }
 
 function subscribe() {
+  // The plugin API needs a current Pebble mobile app. Older apps lack it, and calling
+  // subscribeToSource there would throw and kill the JS app, so report instead.
+  if (typeof Pebble.subscribeToSource !== 'function') {
+    persist(errorPayload('UNSUPPORTED'));
+    sendLast();
+    return;
+  }
   if (subscription) {
     try {
       subscription.unsubscribe();

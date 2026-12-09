@@ -1631,7 +1631,7 @@ void touch_event(const TouchEvent *event, void *context) {
 
 static void window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
-  s_canvas = layer_create(layer_get_bounds(root));
+  s_canvas = layer_create(layer_get_unobstructed_bounds(root));
   layer_set_update_proc(s_canvas, canvas_update);
   layer_add_child(root, s_canvas);
 }
