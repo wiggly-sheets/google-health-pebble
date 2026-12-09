@@ -721,7 +721,7 @@ Gate: no crashes, no runaway battery drain, and all controls usable without touc
 
 ### Milestone 5 — Legacy platforms and release
 
-Status: 0.5.0 published unlisted on all seven platforms with an Overview page first (steps and distance, sleep, heart, active minutes, hourly activity at a glance), today's heart-rate line graph on the Heart page, an exercise-days strip on Today, the metric grid with per-stat detection and toggles, page icons, heartbeat animation, unit override, and refreshed store screenshots. Google app still in Testing with the developer as the only test user.
+Status: 0.7.0 published unlisted on all seven platforms with the Overview page first, today's heart-rate line graph, exercise-days strip, metric grid with per-stat detection and toggles, text size (compact/regular/large), figure font choice (Bitham default, LECO, Roboto), always-visible page icons, warning pill for auth/offline/error, hour-and-minute data age, and refreshed store screenshots. Google app still in Testing with the developer as the only test user.
 
 - Add aplite, basalt, chalk, and diorite only if the build and plugin path work.
 - Run layout checks at 144x168 and 180x180.

@@ -32,6 +32,7 @@ The settings page (Pebble app → Google Health) controls:
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
 - **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables only the metrics your account actually returned; after that your choice is kept. *Use detected values* restores that detected set.
 - **Text size** — Compact fits more on screen (small watches), Regular is the default, Large is easier to read and shows less.
+- **Figure font** — Bitham (default), LECO, or Roboto for the big headline numbers. Text size still controls how large they are.
 - **Theme** — Auto (the dark look), Always dark, or Always light.
 - **Heart-rate accent** — colour of the heart BPM figure: Auto, white, green, orange, blue, or pink. Monochrome watches draw it as ink.
 - **Swipe to change page** — Horizontal (default), Vertical, or Both. A swipe up or left goes to the next page, down or right to the previous one.
@@ -132,4 +133,4 @@ Unit tests cover the plugin's pure parsing, settings validation and encoding, de
 
 ## Status
 
-0.3.0 is published unlisted on all seven platforms. Sign-in through the Pebble OAuth broker is verified on iPhone. Google's app remains in Testing with one test user, so refresh tokens expire after seven days until the OAuth app is moved to Production.
+0.7.0 is published unlisted on all seven platforms. Sign-in through the Pebble OAuth broker is verified on iPhone. Google's app remains in Testing with one test user, so refresh tokens expire after seven days until the OAuth app is moved to Production.
