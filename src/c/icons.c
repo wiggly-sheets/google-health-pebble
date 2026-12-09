@@ -137,7 +137,7 @@ void icons_draw_active(GContext *ctx, GPoint origin, int size, GColor colour, GC
 // Aplite draws the moon and stars as one mask; the shared mask renderer is already linked for
 // the footprint, so this costs the segment a few dozen bytes instead of four circle calls.
 static const uint16_t MOON_ROWS[] = {
-    0x03e6,  // ....XXXXX.XX..
+    0x03ec,  // ....XXXXX.XX..
     0x0ffc,  // ..XXXXXXXXXX..
     0x1ffc,  // .XXXXXXXXXXX..
     0x1be0,  // .XX.XXXXX.....

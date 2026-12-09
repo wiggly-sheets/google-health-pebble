@@ -140,11 +140,11 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-325 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
+332 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 
-1.0.1 is the current release candidate: version 1.0.0 is published unlisted, and 1.0.1 adds workout history in settings and the Workouts page, session browser, and seven-day forecast on the watch. The build is green and all 325 tests pass. 1.0.1 is not published yet.
+1.0.1 is the current release candidate: version 1.0.0 is published unlisted, and 1.0.1 adds workout history in settings and the Workouts page, session browser, and seven-day forecast on the watch. The build is green and all 332 tests pass. 1.0.1 is not published yet.
 
 Known limits:
 

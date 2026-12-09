@@ -116,7 +116,7 @@ typedef struct {
   uint8_t version;
 } Summary;
 
-/** PageOrder starts with O, then 0..5 unique letters of T, S, H, B, W; anything else is invalid. */
+/** PageOrder starts with O, then 0..5 unique letters of T, S, H, B, W (B is invalid on Aplite, where CAP_BATTERY is 0); anything else is invalid. */
 bool storage_valid_page_order(const char *text);
 
 /**

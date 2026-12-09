@@ -156,7 +156,7 @@ RAM for it in the summary record.
   under today's hour labels.
 - `storage_load()` sanitizes every field: readings clamp into their ranges, a below-range skin
   temperature reads as unknown, an invalid `overview_rows` falls back to `SLHAUF`, and an
-  invalid `page_order` falls back to `OTSHBW`, because a corrupt order would strand every other
+  invalid `page_order` falls back to the platform default (`OTSHBW`, or `OTSHW` on Aplite), because a corrupt order would strand every other
   page. A valid order is 1 to 6 letters, starts with `O`, and repeats no page.
 - `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 200, ...)`, which fails the build
   when the record outgrows the small persistent slot.

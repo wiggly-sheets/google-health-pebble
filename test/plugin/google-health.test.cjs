@@ -1099,6 +1099,25 @@ test('forecast: the week rollup fills values.forecast and the watch blob', async
   }
 });
 
+test('loadSummary: on Aplite the battery request is skipped and the forecast still runs', async () => {
+  const urls = [];
+  global.localStorage = fakeStorage();
+  global.Pebble = { getActiveWatchInfo: () => ({ platform: 'aplite' }) };
+  mockApi(false, null);
+  const innerFetch = global.fetch;
+  global.fetch = async (url, opts) => { urls.push(String(url)); return innerFetch(url, opts); };
+  try {
+    const now = new Date(2026, 11, 8, 12).getTime();
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}));
+    assert.strictEqual(summary.values.forecast.length, 7);
+    assert.ok(!urls.some((u) => u.includes('pairedDevices')));
+    assert.ok(urls.some((u) => u.includes('dailyRollUp')));
+  } finally {
+    delete global.Pebble;
+    clearApi();
+  }
+});
+
 test('workouts: exercise sessions keep type, duration, and summary metrics', () => {
   const start = new Date(2026, 11, 8, 21, 40, 59);
   const body = {

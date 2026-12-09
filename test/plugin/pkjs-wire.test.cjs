@@ -89,6 +89,9 @@ function harness(options = {}) {
     invokeAction(config) {
       return api.invokeAction(config);
     },
+    getActiveWatchInfo() {
+      return options.watchPlatform ? { platform: options.watchPlatform } : {};
+    },
   };
   if (!options.noSubscribe) pebble.subscribeToSource = (config) => api.subscribeToSource(config);
 
@@ -650,6 +653,13 @@ test('pkjs: a disconnect clear caches the zero-series auth state', () => {
   const payload = h.lastSent();
   assert.strictEqual(payload.Steps, -1, 'the old readings do not come back');
   assert.deepStrictEqual(series(payload), new Array(24).fill(0));
+});
+
+test('pkjs: on Aplite the PageOrder sent never carries Battery', () => {
+  const h = harness({ watchPlatform: 'aplite' });
+  h.start();
+  h.data(FULL);
+  assert.strictEqual(h.lastSent().PageOrder, 'OTSHW');
 });
 
 test('pkjs: a lost clear message is repaired by the next Request', () => {

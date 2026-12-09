@@ -852,7 +852,13 @@
     var button = event.target && event.target.closest ? event.target.closest('button[data-move]') : null;
     if (!button) return;
     var index = parseInt(button.dataset.index, 10);
-    movePage(index, button.dataset.move === 'up' ? index - 1 : index + 1);
+    var step = button.dataset.move === 'up' ? -1 : 1;
+    var target = index + step;
+    // The Battery row is hidden on Aplite, so one press jumps over it instead of wasting a press.
+    while (target > 0 && target < settings.pages.length && platform === 'aplite' && settings.pages[target] === 'battery') {
+      target += step;
+    }
+    movePage(index, target);
   });
 
   pageList.addEventListener('change', function (event) {
