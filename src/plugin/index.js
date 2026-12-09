@@ -1436,7 +1436,7 @@ function clampByte(value) {
 
 /**
  * Compacts the seven day forecast and recent sessions into the bytes the watch stores.
- * Layout: version, count, count * 8 session bytes, 7 * 4 forecast bytes.
+ * Layout: version, count, count * 10 session bytes, 7 * 4 forecast bytes.
  */
 function packWatchBlob(workouts, forecast, now) {
   var at = now instanceof Date ? now : new Date(now);

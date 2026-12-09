@@ -1864,6 +1864,14 @@ static const uint16_t TRANSITION_CURVE[9] = {
     0, 300, 560, 760, 900, 990, 1040, 1030, 1024,
 };
 
+static void transition_stop(void) {
+  if (s_transition_timer) {
+    app_timer_cancel(s_transition_timer);
+    s_transition_timer = NULL;
+  }
+  s_transition_active = false;
+}
+
 static void transition_advance(void *data) {
   (void)data;
   s_transition_timer = NULL;
@@ -1894,6 +1902,12 @@ static void transition_advance(void *data) {
   layer_set_frame(s_canvas, current);
   layer_set_frame(s_next_layer, next);
   s_transition_timer = app_timer_register(TRANSITION_STEP_MS, transition_advance, NULL);
+  if (!s_transition_timer) {  // heap pressure: finish the slide now instead of stranding it
+    transition_stop();
+    if (s_next_layer) { layer_destroy(s_next_layer); s_next_layer = NULL; }
+    layer_set_frame(s_canvas, s_transition_bounds);
+    ui_redraw();
+  }
 }
 
 static bool transition_start(int axis, int dir) {
@@ -1924,13 +1938,6 @@ static bool transition_start(int axis, int dir) {
   return true;
 }
 
-static void transition_stop(void) {
-  if (s_transition_timer) {
-    app_timer_cancel(s_transition_timer);
-    s_transition_timer = NULL;
-  }
-  s_transition_active = false;
-}
 #endif
 
 // ---------------------------------------------------------------- input

@@ -457,8 +457,8 @@ static void check_blob(void) {
   blob[0] = WORKOUT_VERSION;
   blob[1] = 2;
   blob[2] = 2;   // first session record: type, day offset, start minutes LE16,
-  blob[6] = 30;  // duration minutes (record byte 4)
-  blob[8] = 45;  // calories (record byte 6)
+  blob[6] = 30;  // record byte 4 (duration in 5-minute units in v2; raw round-trip bytes here)
+  blob[8] = 45;  // record byte 6 (metres high byte in v2; raw round-trip bytes here)
   blob[22] = 0xD2;  // first forecast row (header 2 + 2 records x 10 bytes): 1234 steps LE16
   blob[23] = 0x04;
 
@@ -494,7 +494,7 @@ static void check_blob(void) {
   uint8_t short_blob[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES];
   memset(short_blob, 0, sizeof(short_blob));
   short_blob[0] = WORKOUT_VERSION;
-  short_blob[1] = 10;  // ten sessions need 2 + 10*8 + 28 = 110 bytes
+  short_blob[1] = 10;  // ten sessions need 2 + 10*10 + 28 = 130 bytes
   CHECK(!workout_apply(short_blob, (uint16_t)sizeof(short_blob)));
   CHECK(!workout_apply(NULL, 0));
   CHECK(!workout_apply(blob, 0));

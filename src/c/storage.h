@@ -142,7 +142,7 @@ int32_t storage_day_index(time_t when);
 /** Sessions in the stored blob, 0 when none arrived yet. */
 uint8_t workout_count(void);
 
-/** Eight bytes for session index, or NULL when the index is out of range. */
+/** Ten bytes for session index, or NULL when the index is out of range. */
 const uint8_t *workout_record(uint8_t index);
 
 /** Seven four-byte rows, oldest first; NULL until a blob arrived. */

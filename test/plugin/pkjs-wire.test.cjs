@@ -712,7 +712,7 @@ function blobHex(bytes) {
 
 test('pkjs: the watch blob from the plugin cache rides along on data', () => {
   const h = harness();
-  const blob = [1, 1, 2, 0, 30, 0, 45, 50, 44, 150, ...new Array(28).fill(0)];
+  const blob = [2, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(28).fill(0)]; // v2: 10-byte record
   h.store.set('gh.watchBlob', blobHex(blob));
   h.start().data(FULL);
   assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), blob);
@@ -720,7 +720,7 @@ test('pkjs: the watch blob from the plugin cache rides along on data', () => {
 
 test('pkjs: an error reply replays the cached watch blob', () => {
   const h = harness();
-  const blob = [1, 1, 2, 0, 30, 0, 45, 50, 44, 150, ...new Array(28).fill(0)];
+  const blob = [2, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(28).fill(0)]; // v2: 10-byte record
   h.store.set('gh.watchBlob', blobHex(blob));
   h.start().data(FULL);
   // The cache, not a fresh localStorage read, answers the error path.
@@ -731,7 +731,7 @@ test('pkjs: an error reply replays the cached watch blob', () => {
 
 test('pkjs: disconnect replaces the watch blob with an empty one', () => {
   const h = harness();
-  const real = [1, 1, 2, 0, 30, 0, 45, 50, 44, 150, ...new Array(28).fill(0)];
+  const real = [2, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(28).fill(0)]; // v2: 10-byte record
   const empty = [2, 0, ...new Array(28).fill(0)]; // WORKOUT_VERSION in src/c/storage.h
   h.store.set('gh.watchBlob', blobHex(real));
   h.start().data(FULL);
