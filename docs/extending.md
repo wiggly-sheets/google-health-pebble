@@ -65,7 +65,8 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
 2. `src/pkjs/index.js` — the same `PAGE_IDS` and `PAGE_LETTER`, because PKJS encodes
    `PageOrder` itself.
 3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O` plus 0 to 5 unique letters
-   (total length 1 to 6) from `T`, `S`, `H`, `B`, `W`. Add the new letter to the allowed set, or the whole order is
+   (total length 1 to 6) from `T`, `S`, `H`, `B`, `W` (on Aplite the allowed set is `OTSHW`:
+   `B` invalid, max length 5). Add the new letter to the allowed set, or the whole order is
    silently rejected and the default is drawn instead.
 4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
    terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today).
@@ -184,11 +185,10 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    API. The host-compiled storage harness in `test/c/` runs after the JS tests, in normal and
    Aplite variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
-3. `pebble doctor` — manifest and resource checks. Seven flexible-binary advisories are
-   expected (`PBL_COLOR`, `PBL_TOUCH`, `PBL_PLATFORM_APLITE`); `pebble-doctor: ignore`
-   comments cover only the two `PBL_PLATFORM_APLITE` sites (`src/c/caps.h`, `src/c/ui.c`),
-   and the remaining advisories are expected too — do not chase them: this app ships one
-   binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
+3. `pebble doctor` — manifest and resource checks. Seven unignored flexible-binary advisories
+   are expected (4× `PBL_COLOR`, 3× `PBL_TOUCH` in `src/c/ui.c`); the two `PBL_PLATFORM_APLITE`
+   sites (`src/c/caps.h`, `src/c/ui.c`) carry `pebble-doctor: ignore` comments and stay silent.
+   Do not chase the seven: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
    `manifestVersion`) while the build already emits manifestVersion 2 in `build/appinfo.json`;
    before committing a manifest change, run `pebble convert-manifest` in a scratch copy and
    diff `build/appinfo.json` first.

@@ -150,12 +150,14 @@ from `UpdatedAt`; the plugin sends `status: stale` when a core metric failed.
 **timestamp** — A property shape: `{value}` in epoch seconds. Used by `updated_at` and
 `battery_sync`.
 
-**touch bridge** — The optional bridge that lets system recognizers (swipe/tap/pan from
-SDK 4.33) drive navigation in layers such as `MenuLayer` and `ScrollLayer`; a window
-attaching its own recognizers opts out of the system set. This app neither enables nor
-disables it: it reads raw `touch_event` swipes via `touch_service_subscribe` and ignores
-non-navigational events, so the first swipe after idle is swallowed; buttons run the same
-handlers, so migration is optional.
+**touch bridge** — The system layer that maps taps and swipes to button events so
+`MenuLayer`/`ScrollLayer` navigation works from touches. Recognizers
+(`window_attach_recognizer`, SDK 4.33) are a separate app-attached API, and a window using
+its own must call `window_set_touch_bridge_disabled(window, true)` itself or the system
+consumes touches first; pan is not bridge-mapped. This app does neither: it reads raw
+`touch_event` swipes via `touch_service_subscribe` and ignores non-navigational events, so
+the first swipe after idle is swallowed; buttons run the same handlers, so migration is
+optional.
 
 **VO2 max** — Cardio fitness estimate in tenths of ml/kg/min, for example 442 for 44.2.
 
