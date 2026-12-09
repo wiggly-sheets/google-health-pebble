@@ -4,15 +4,16 @@
 #include "health.h"
 #include "icons.h"
 
-// Four pages, wrap-around. Every coordinate below comes from the layer bounds: the same code has
+// Five pages, wrap-around. Every coordinate below comes from the layer bounds: the same code has
 // to work from 144x168 up to 260x260, round or square.
-#define PAGE_COUNT 4
+#define PAGE_COUNT 5
 
 typedef enum {
   PAGE_OVERVIEW,
   PAGE_TODAY,
   PAGE_SLEEP,
   PAGE_HEART,
+  PAGE_BATTERY,
 } PageType;
 
 static Window *s_window;
@@ -105,6 +106,8 @@ static PageType page_type_at(int index) {
       return PAGE_SLEEP;
     case 'H':
       return PAGE_HEART;
+    case 'B':
+      return PAGE_BATTERY;
     default:
       return PAGE_OVERVIEW;
   }
@@ -122,6 +125,11 @@ static bool show_battery(void) {
   return (health_summary()->flags & 4) != 0;
 }
 
+/** The heart pulse animates only when the setting is on; the static icon always draws. */
+static bool show_heartbeat(void) {
+  return (health_summary()->flags & 8) != 0;
+}
+
 // ---------------------------------------------------------------- text helpers
 
 static void text_box(GContext *ctx, const char *text, GFont font, GRect box, GColor color) {
@@ -133,6 +141,13 @@ static void text_box(GContext *ctx, const char *text, GFont font, GRect box, GCo
 static void text_wrapped(GContext *ctx, const char *text, GFont font, GRect box, GColor color) {
   graphics_context_set_text_color(ctx, color);
   graphics_draw_text(ctx, text, font, box, GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+}
+
+/** Content size of one line, so a caller can centre a compound headline before drawing it. */
+static GSize measure_text(const char *text, GFont font, int height) {
+  return graphics_text_layout_get_content_size(text, font, GRect(0, 0, 2000, height),
+                                               GTextOverflowModeTrailingEllipsis,
+                                               GTextAlignmentCenter);
 }
 
 static GFont small_font(bool big) {
@@ -795,8 +810,9 @@ static int sleep_cells(MetricCell *cells, bool big) {
       int temp = summary->skin_temp;
       if (imperial_units()) temp = temp * 9 / 5 + 320;
       format_tenths(number, sizeof(number), temp);
-      if (big) snprintf(value, sizeof(value), "%s%s", number, imperial_units() ? "°F" : "°C");
-      else snprintf(value, sizeof(value), "%s", number);
+      // Units stay with the value even in a narrow cell; the grid may step down a font
+      // before it drops the label.
+      snprintf(value, sizeof(value), "%s%s", number, imperial_units() ? "°F" : "°C");
     } else {
       snprintf(value, sizeof(value), "--");
     }
@@ -838,7 +854,7 @@ static int heart_cells(MetricCell *cells, bool big) {
     count = add_cell(cells, count, "HRV", value);
   }
   if (metric_on(METRIC_WEIGHT)) {
-    format_weight(value, sizeof(value), (int)summary->weight_g, big);
+    format_weight(value, sizeof(value), (int)summary->weight_g, true);
     count = add_cell(cells, count, "Wt", value);
   }
   if (metric_on(METRIC_VO2_MAX)) {
@@ -923,6 +939,22 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   return y + row_h;
 }
 
+/** Overview letters that draw, in the configured order; A, U and F follow their metric bit. */
+static int overview_rows_on(char *out) {
+  const char *rows = health_summary()->overview_rows;
+  int count = 0;
+  for (int i = 0; rows[i] && count < 6; i++) {
+    bool on = rows[i] == 'A'   ? metric_on(METRIC_ACTIVE_MINUTES)
+              : rows[i] == 'U' ? metric_on(METRIC_ACTIVE_HOURS)
+              : rows[i] == 'F' ? metric_on(METRIC_FLOORS)
+                               : true;
+    if (on) out[count++] = rows[i];
+  }
+  // Steps is the page's own reading, so a set whose letters are all gated off still has a row.
+  if (count == 0) out[count++] = 'S';
+  return count;
+}
+
 /** Page one: the day so far, one row per detail page behind it. */
 static void draw_overview(GContext *ctx, Layout layout) {
   const Summary *summary = health_summary();
@@ -932,114 +964,156 @@ static void draw_overview(GContext *ctx, Layout layout) {
   int y = inner.origin.y + header_h(layout) + inner.size.h / (layout.tight ? 22 : 14);
   // Keep clear of the page dots, which sit in the right gutter.
   if (show_dots()) w -= layout.big ? 14 : 10;
-  char value[48];
-  char compact[32];
+  char value[56];
+  char compact[40];
 
-  bool hourly = metric_on(METRIC_ACTIVE_HOURS) && summary->active_hours >= 0;
+  char rows[6];
+  int want = overview_rows_on(rows);
   bool have_bar = summary->step_goal > 0 && summary->steps >= 0;
   int bar_h = layout.big ? 6 : (layout.inner.size.h < 140 ? 3 : 4);
-  int rows = 4 + (hourly ? 1 : 0);
+  int bar_gap = layout.big ? 8 : 4;
+  // Compact text needs a 20 px row, so every fit test uses the same floor the row itself
+  // needs. A fixed 16 let the rows run past the footer.
+  int row_min = s_text == 0 ? 20 : 14;
 
-  // Rows share what the footer and the bar leave, so a fifth row cannot push the footer off.
+  // Rows share what the footer and the bar leave, so a sixth row cannot push the footer off.
   char footer_probe[64];
   int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
-  int reserve = have_bar ? bar_h + (layout.big ? 8 : 4) : 0;
-  // Large text on a short screen: give up the bar, then the extra row, before squashing all.
   int available = bottom - y;
-  if (have_bar && available - reserve < rows * 16) {
+  if (available < 1) {
+    draw_footer(ctx, layout, true);
+    return;
+  }
+  int reserve = have_bar ? bar_h + bar_gap : 0;
+  // Large text on a short screen: give up the bar, then whole rows from the end, before
+  // squashing every row past its minimum.
+  if (have_bar && available - reserve < want * row_min) {
     have_bar = false;
     reserve = 0;
   }
-  if (hourly && available - reserve < rows * 16) {
-    hourly = false;
-    rows -= 1;
+  int room = available - reserve;
+  int fits = room / row_min;
+  if (want > fits) want = fits;
+  if (want <= 0) {
+    // Not even one full row fits. A single clipped Steps row beats a blank page, and its box
+    // is exactly the room that is left, so it stops at the footer.
+    rows[0] = 'S';
+    want = 1;
   }
-  int row_h = (available - reserve) / rows;
+  int row_h = room / want;
   int row_cap = layout.big ? 30 : (layout.inner.size.h < 140 ? 20 : 22);
   if (s_text == 0) row_cap = layout.big ? 24 : 20;
   if (s_text == 2) row_cap = layout.big ? 34 : 28;
   if (row_h > row_cap) row_h = row_cap;
-  int row_min = s_text == 0 ? 20 : 14;
-  if (row_h < row_min) row_h = row_min;
 
-  char steps[16];
-  if (summary->steps >= 0) {
-    format_number(steps, sizeof(steps), summary->steps, summary->steps >= 10000);
-  } else {
-    snprintf(steps, sizeof(steps), "--");
-  }
-  char goal[16] = "";
-  if (summary->step_goal > 0) {
-    format_number(goal, sizeof(goal), summary->step_goal, summary->step_goal >= 10000);
-  }
-  if (goal[0]) {
-    snprintf(value, sizeof(value), "%s / %s", steps, goal);
-  } else {
-    snprintf(value, sizeof(value), "%s", steps);
-  }
-  snprintf(compact, sizeof(compact), "%s", steps);
-  if (metric_on(METRIC_DISTANCE) && summary->distance_m >= 0) {
-    char distance[16];
-    // The unit stays even on small screens: "8234 · 3.2" does not say miles or kilometres.
-    format_distance(distance, sizeof(distance), (int)summary->distance_m, true);
-    snprintf(compact, sizeof(compact), "%s \xC2\xB7 %s", steps, distance);
-    if (goal[0]) {
-      snprintf(value, sizeof(value), "%s / %s \xC2\xB7 %s", steps, goal, distance);
-    } else {
-      snprintf(value, sizeof(value), "%s", compact);
+  for (int i = 0; i < want; i++) {
+    switch (rows[i]) {
+      case 'S': {
+        char steps[16];
+        if (summary->steps >= 0) {
+          format_number(steps, sizeof(steps), summary->steps, summary->steps >= 10000);
+        } else {
+          snprintf(steps, sizeof(steps), "--");
+        }
+        char goal[16] = "";
+        if (summary->step_goal > 0) {
+          format_number(goal, sizeof(goal), summary->step_goal, summary->step_goal >= 10000);
+        }
+        if (goal[0]) {
+          snprintf(value, sizeof(value), "%s / %s", steps, goal);
+        } else {
+          snprintf(value, sizeof(value), "%s", steps);
+        }
+        snprintf(compact, sizeof(compact), "%s", steps);
+        if (metric_on(METRIC_DISTANCE) && summary->distance_m >= 0) {
+          char distance[16];
+          // The unit stays even on small screens: "8234 · 3.2" does not say the unit.
+          format_distance(distance, sizeof(distance), (int)summary->distance_m, true);
+          snprintf(compact, sizeof(compact), "%s \xC2\xB7 %s", steps, distance);
+          if (goal[0]) {
+            snprintf(value, sizeof(value), "%s / %s \xC2\xB7 %s", steps, goal, distance);
+          } else {
+            snprintf(value, sizeof(value), "%s", compact);
+          }
+        }
+        y = overview_row(ctx, layout, x, w, y, "Steps", value, compact, ROW_ICON_STEPS, row_h);
+        if (have_bar) {
+          draw_progress(ctx, GRect(x, y + 2, w, bar_h),
+                        (int)(summary->steps * 100 / summary->step_goal));
+          y += bar_h + bar_gap;
+        }
+        break;
+      }
+      case 'L': {
+        char sleep[16];
+        if (summary->sleep_minutes >= 0) {
+          format_duration(sleep, sizeof(sleep), summary->sleep_minutes);
+        } else {
+          snprintf(sleep, sizeof(sleep), "--");
+        }
+        if (summary->sleep_efficiency >= 0) {
+          snprintf(value, sizeof(value), "%s \xC2\xB7 %d%%", sleep, summary->sleep_efficiency);
+        } else {
+          snprintf(value, sizeof(value), "%s", sleep);
+        }
+        y = overview_row(ctx, layout, x, w, y, "Sleep", value, sleep, ROW_ICON_SLEEP, row_h);
+        break;
+      }
+      case 'H': {
+        char heart[16];
+        if (summary->latest_heart_rate > 0) {
+          snprintf(heart, sizeof(heart), "%d bpm", summary->latest_heart_rate);
+          if (summary->resting_heart_rate > 0) {
+            snprintf(value, sizeof(value), "%s \xC2\xB7 %d rest", heart,
+                     summary->resting_heart_rate);
+          } else {
+            snprintf(value, sizeof(value), "%s", heart);
+          }
+        } else {
+          snprintf(heart, sizeof(heart), "--");
+          snprintf(value, sizeof(value), "%s", heart);
+        }
+        y = overview_row(ctx, layout, x, w, y, "Heart", value, heart, ROW_ICON_HEART, row_h);
+        break;
+      }
+      case 'A': {
+        // Plain active minutes read without a glossary; the zone split lives on Today.
+        cell_minutes(value, sizeof(value), summary->active_minutes, layout.big);
+        y = overview_row(ctx, layout, x, w, y, "Active", value, value, ROW_ICON_ACTIVE, row_h);
+        break;
+      }
+      case 'U': {
+        char hours[8];
+        snprintf(hours, sizeof(hours), "%d", (int)summary->active_hours);
+        if (summary->active_hours >= 0 && summary->active_hours_goal > 0) {
+          snprintf(value, sizeof(value), "%d / %d", (int)summary->active_hours,
+                   (int)summary->active_hours_goal);
+          snprintf(compact, sizeof(compact), "%d/%d", (int)summary->active_hours,
+                   (int)summary->active_hours_goal);
+        } else if (summary->active_hours >= 0) {
+          snprintf(value, sizeof(value), "%s", hours);
+          snprintf(compact, sizeof(compact), "%s", hours);
+        } else {
+          snprintf(value, sizeof(value), "--");
+          snprintf(compact, sizeof(compact), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Active hrs", value, compact, ROW_ICON_CLOCK,
+                         row_h);
+        break;
+      }
+      default: {
+        // Floors has no cheap glyph of its own, so the label carries it alone.
+        char floors[8];
+        if (summary->floors >= 0) {
+          snprintf(floors, sizeof(floors), "%d", summary->floors);
+        } else {
+          snprintf(floors, sizeof(floors), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Floors", floors, floors, ROW_ICON_NONE, row_h);
+        break;
+      }
     }
-  }
-  y = overview_row(ctx, layout, x, w, y, "Steps", value, compact, ROW_ICON_STEPS, row_h);
-
-  if (have_bar) {
-    draw_progress(ctx, GRect(x, y + 2, w, bar_h), (int)(summary->steps * 100 / summary->step_goal));
-    y += bar_h + (layout.big ? 8 : 4);
-  }
-
-  char sleep[16];
-  if (summary->sleep_minutes >= 0) {
-    format_duration(sleep, sizeof(sleep), summary->sleep_minutes);
-  } else {
-    snprintf(sleep, sizeof(sleep), "--");
-  }
-  if (summary->sleep_efficiency >= 0) {
-    snprintf(value, sizeof(value), "%s \xC2\xB7 %d%%", sleep, summary->sleep_efficiency);
-  } else {
-    snprintf(value, sizeof(value), "%s", sleep);
-  }
-  y = overview_row(ctx, layout, x, w, y, "Sleep", value, sleep, ROW_ICON_SLEEP, row_h);
-
-  char heart[16];
-  if (summary->latest_heart_rate > 0) {
-    snprintf(heart, sizeof(heart), "%d bpm", summary->latest_heart_rate);
-    if (summary->resting_heart_rate > 0) {
-      snprintf(value, sizeof(value), "%s \xC2\xB7 %d rest", heart, summary->resting_heart_rate);
-    } else {
-      snprintf(value, sizeof(value), "%s", heart);
-    }
-  } else {
-    snprintf(heart, sizeof(heart), "--");
-    snprintf(value, sizeof(value), "%s", heart);
-  }
-  y = overview_row(ctx, layout, x, w, y, "Heart", value, heart, ROW_ICON_HEART, row_h);
-
-  // Plain active minutes read without a glossary; the zone split lives on Today.
-  cell_minutes(value, sizeof(value), summary->active_minutes, layout.big);
-  y = overview_row(ctx, layout, x, w, y, "Active", value, value, ROW_ICON_ACTIVE, row_h);
-
-  if (hourly) {
-    char hours[8];
-    snprintf(hours, sizeof(hours), "%d", summary->active_hours);
-    if (summary->active_hours_goal > 0) {
-      snprintf(value, sizeof(value), "%d / %d", summary->active_hours, summary->active_hours_goal);
-      snprintf(compact, sizeof(compact), "%d/%d", summary->active_hours,
-               summary->active_hours_goal);
-    } else {
-      snprintf(value, sizeof(value), "%s", hours);
-      snprintf(compact, sizeof(compact), "%s", hours);
-    }
-    y = overview_row(ctx, layout, x, w, y, "Active hrs", value, compact, ROW_ICON_CLOCK, row_h);
   }
 
   draw_footer(ctx, layout, true);
@@ -1384,44 +1458,213 @@ static void draw_sleep(GContext *ctx, Layout layout) {
   draw_footer(ctx, layout, false);
 }
 
+// ---------------------------------------------------------------- battery page
+
+// The stored code is the index, so the words live in one table the page and its fallbacks share.
+static const char *const BATTERY_WORDS[] = {"",     "High",  "Medium", "Low",
+                                            "Empty", "Reconnect"};
+
+static const char *battery_status_text(uint8_t status) {
+  return BATTERY_WORDS[status <= BATTERY_STATUS_RECONNECT ? status : 0];
+}
+
+static void draw_battery(GContext *ctx, Layout layout) {
+  const Summary *summary = health_summary();
+  GRect inner = layout.inner;
+  int x = inner.origin.x;
+  int w = inner.size.w;
+  int y = inner.origin.y + header_h(layout) + inner.size.h / 16;
+  GFont small = small_font(layout.big);
+  int level = summary->battery_level;
+  char text[32];
+
+  // This page carries its own status and sync lines, so only a real alert keeps a footer.
+  // That is also what frees the line a round screen needs for the device name.
+  bool alert = status_is_alert();
+  if (alert) {
+    int height = footer_line_h(layout);
+    draw_status_alert(ctx, layout,
+                      GRect(x, inner.origin.y + inner.size.h - height, w, height),
+                      status_line_text(layout));
+  }
+  int bottom = inner.origin.y + inner.size.h - (alert ? footer_line_h(layout) : 0);
+
+  int figure_h = layout.big ? 40 : 32;
+  int body_h = layout.big ? 26 : 18;
+  int gap = layout.big ? 10 : 6;
+  bool show_sync = true;
+  // Everything below the figure must land above the footer, so the tail is measured before
+  // anything is drawn: drop the sync line, then close the gaps, before the name takes a line.
+  int tail_h = figure_h + body_h + gap + layout.line_small * 2;
+  if (bottom - y < tail_h) {
+    show_sync = false;
+    tail_h = figure_h + body_h + gap + layout.line_small;
+  }
+  if (summary->battery_name[0]) {
+    // A short window (a touch watch subtracts its timeline peek) leaves the tail one line
+    // short of the name, so close the gap fully before giving the name up.
+    if (bottom - y - tail_h < layout.line_small && gap > 0) {
+      gap = 0;
+      tail_h = figure_h + body_h + gap + layout.line_small * (show_sync ? 2 : 1);
+    }
+    if (bottom - y - tail_h >= layout.line_small) {
+      text_box(ctx, summary->battery_name, small, GRect(x, y, w, layout.line_small), s_muted);
+      y += layout.line_small;
+    }
+  }
+
+  if (level >= 0) {
+    int digits = format_number(text, sizeof(text) - 1, level, false);
+    text[digits] = '%';
+    text[digits + 1] = '\0';
+  } else {
+    text[0] = '-';
+    text[1] = '-';
+    text[2] = '\0';
+  }
+  text_box(ctx, text, body_font(layout.big, layout.tight), GRect(x, y, w, figure_h), s_ink);
+  y += figure_h;
+
+  // Outline and terminal first, so the body reads as a battery even with no level.
+  int body_w = layout.big ? 120 : 84;
+  if (body_w > w - 6) body_w = w - 6;
+  GRect body = GRect(x + (w - body_w - 3) / 2, y, body_w, body_h);
+  graphics_context_set_stroke_color(ctx, s_ink);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_rect(ctx, body);
+  graphics_context_set_fill_color(ctx, s_ink);
+  graphics_fill_rect(ctx, GRect(body.origin.x + body_w, body.origin.y + body_h / 3, 3,
+                                body_h / 3),
+                     0, GCornerNone);
+  if (level > 0) {
+    if (level > 100) level = 100;
+    int filled = (body_w - 4) * level / 100;
+#if defined(PBL_COLOR)
+    // Colour watches grade the fill; a mono screen lets its length speak instead.
+    graphics_context_set_fill_color(
+        ctx, level <= 20 ? GColorRed : level <= 50 ? GColorOrange : GColorGreen);
+#else
+    graphics_context_set_fill_color(ctx, s_ink);
+#endif
+    if (filled > 0) {
+      graphics_fill_rect(ctx, GRect(body.origin.x + 2, body.origin.y + 2, filled, body_h - 4), 0,
+                         GCornerNone);
+    }
+  }
+  y += body_h + gap;
+
+  // Only the plugin's own word means the device has to be reconnected. A missing level alone
+  // is just no data, and saying "Reconnect" there would send the user to a needless repair.
+  if (summary->battery_status == BATTERY_STATUS_RECONNECT) {
+    // Without the sync line there is only one row left, so shorten the hint rather than
+    // clip it on a 180 or 260 round screen.
+    const char *hint = show_sync ? "Reconnect for battery" : "Reconnect";
+    int icon = layout.big ? 18 : 16;
+    // The glyph needs its own room beside the words, or it would sit on top of them. Narrow
+    // screens drop it and wrap the hint instead, which keeps every word readable.
+    if (w - icon - 6 < 130) {
+      text_wrapped(ctx, hint, small,
+                   GRect(x, y, w, layout.line_small * (show_sync ? 2 : 1)), s_ink);
+    } else {
+      icons_draw_warning(ctx, GPoint(x + 2, y + (layout.line_small - icon) / 2), icon, s_ink,
+                         s_background);
+      text_box(ctx, hint, small, GRect(x + icon + 6, y, w - icon - 6, layout.line_small), s_ink);
+    }
+    return;
+  }
+
+  // A missing level has no word of its own, so the page says so rather than keeping a stale
+  // High or Low beside a dash.
+  const char *status =
+      level < 0 ? "No battery data" : battery_status_text(summary->battery_status);
+  if (!status[0]) {
+    status = battery_status_text(level > 50   ? BATTERY_STATUS_HIGH
+                                 : level > 20 ? BATTERY_STATUS_MEDIUM
+                                 : level > 0  ? BATTERY_STATUS_LOW
+                                              : BATTERY_STATUS_EMPTY);
+  }
+  if (y + layout.line_small > bottom) return;
+  text_box(ctx, status, small, GRect(x, y, w, layout.line_small), s_ink);
+  y += layout.line_small;
+  if (y + layout.line_small > bottom) return;
+
+  if (show_sync) {
+    char sync[24];
+    time_t when = (time_t)summary->battery_sync;
+    struct tm *local = when > 0 ? localtime(&when) : NULL;
+    if (!local) {
+      snprintf(sync, sizeof(sync), "Not synced yet");
+    } else {
+      snprintf(sync, sizeof(sync), "Synced ");
+      // An older day's hour alone would read as today, so only today gets the clock.
+      if (storage_day_index(when) == storage_day_index(time(NULL))) {
+        format_clock(sync + 7, sizeof(sync) - 7, when);
+      } else {
+        strftime(sync + 7, sizeof(sync) - 7, "%Y-%m-%d", local);
+      }
+    }
+    text_box(ctx, sync, small, GRect(x, y, w, layout.line_small), s_muted);
+  }
+}
+
 static void draw_heart(GContext *ctx, Layout layout) {
   const Summary *summary = health_summary();
   GRect inner = layout.inner;
   int x = inner.origin.x;
   int w = inner.size.w;
   int y = inner.origin.y + header_h(layout) + inner.size.h / 16;
-  char text[48];
 
   if (summary->latest_heart_rate > 0) {
     char number[8];
     format_number(number, sizeof(number), summary->latest_heart_rate, false);
     Figure value = number_figure(3, layout.big);
+    GFont unit_font = small_font(layout.big);
     int icon = (layout.big ? 24 : 18) + (s_beat_big ? (layout.big ? 6 : 5) : 0);
     int icon_gap = layout.big ? 6 : 4;
+    int unit_gap = 4;
+    // The figure and its unit are one group, centred as a whole, with the heart beside it.
+    GSize figure_size = measure_text(number, value.font, value.height);
+    GSize unit_size = measure_text("bpm", unit_font, layout.line_small);
+    int group_w = figure_size.w + unit_gap + unit_size.w;
+    int group_x = x + (w - group_w) / 2;
     GPoint icon_at;
-    GRect value_box =
-        figure_layout(number, value, GRect(x, y, w, value.height), icon, icon, icon_gap, &icon_at);
+    icon_at.y = y + (value.height - icon) / 2;
+    if (group_x - icon - icon_gap >= x + 2) {
+      icon_at.x = group_x - icon - icon_gap;
+    } else {
+      // A wide figure needs the whole line, so the group centres in what the icon leaves.
+      icon_at.x = x + 2;
+      group_x = x + icon + icon_gap + (w - icon - icon_gap - group_w) / 2;
+    }
     icons_draw_heart(ctx, icon_at, icon, s_muted, s_background);
-    // The accent belongs to the BPM figure alone; every other line stays ink.
-    text_box(ctx, number, value.font, value_box, accent_reading());
+    // The accent belongs to the BPM figure alone; the unit and every other line stay muted.
+    graphics_context_set_text_color(ctx, accent_reading());
+    graphics_draw_text(ctx, number, value.font, GRect(group_x, y, group_w, value.height),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, s_muted);
+    graphics_draw_text(ctx, "bpm", unit_font,
+                       GRect(group_x + figure_size.w + unit_gap,
+                             y + (value.height - layout.line_small) / 2, unit_size.w + 4,
+                             layout.line_small),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     y += value.height;
 
-    char clock[8];
-    format_clock(clock, sizeof(clock), (time_t)summary->updated_at);
-    snprintf(text, sizeof(text), "bpm, updated %s", clock);
+    // The unit now rides with the figure, so this line carries when the reading arrived.
+    char updated[32];
+    format_updated_ex(updated, sizeof(updated), false);
     GFont line_font = small_font(layout.big);
+    const char *stamp = updated;
+    char tagged[48];
     if (health_status() == HEALTH_STALE) {
       // A partial fetch keeps the old curve, so the fetch time alone would read as fresh.
-      char tagged[48];
-      snprintf(tagged, sizeof(tagged), "bpm, updated %s \xC2\xB7 Stale", clock);
-      GSize fit = graphics_text_layout_get_content_size(
-          tagged, line_font, GRect(0, 0, 2000, layout.line_small),
-          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
-      // Drop the word "updated" before the tag: the tag is the part that carries the warning.
-      if (fit.w > w) snprintf(text, sizeof(text), "bpm, %s \xC2\xB7 Stale", clock);
-      else snprintf(text, sizeof(text), "%s", tagged);
+      snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated);
+      // Drop "Updated" before the tag: the tag is the part that carries the warning.
+      if (measure_text(tagged, line_font, layout.line_small).w > w) {
+        snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated + 8);
+      }
+      stamp = tagged;
     }
-    text_box(ctx, text, line_font, GRect(x, y, w, layout.line_small), s_muted);
+    text_box(ctx, stamp, line_font, GRect(x, y, w, layout.line_small), s_muted);
     y += layout.line_small;
   } else {
     text_wrapped(ctx, "No recent reading", body_font(layout.big, layout.tight),
@@ -1527,6 +1770,9 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     case PAGE_SLEEP:
       draw_sleep(ctx, layout);
       break;
+    case PAGE_BATTERY:
+      draw_battery(ctx, layout);
+      break;
     default:
       draw_heart(ctx, layout);
       break;
@@ -1537,8 +1783,8 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 // ---------------------------------------------------------------- input
 
 static bool heart_beat_active(void) {
-  return s_canvas && health_has_data() && page_type_at(s_page) == PAGE_HEART &&
-         health_summary()->latest_heart_rate > 0;
+  return s_canvas && health_has_data() && show_heartbeat() &&
+         page_type_at(s_page) == PAGE_HEART && health_summary()->latest_heart_rate > 0;
 }
 
 static void beat_stop(void) {

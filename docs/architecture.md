@@ -14,8 +14,10 @@ and which platform constraints shaped the code.
 | Config page | `src/config/index.html` | Settings WebView in the Pebble phone app |
 
 The watchapp never talks to Google. It draws a stored summary and exchanges AppMessages with
-PKJS. PKJS owns no network code and no tokens. The plugin owns OAuth, the Google Health calls
-and the phone cache. The config page only sends config messages to the plugin.
+PKJS. It has five pages, Overview, Today, Sleep, Heart and Battery, drawn in the order stored
+in `Summary.page_order`. PKJS owns no network code and no tokens. The plugin owns OAuth, the
+Google Health calls and the phone cache. The config page sends config messages to the
+plugin and status or cache-clear messages to PKJS.
 
 PKJS and the plugin share one app UUID, `35824d8f-34cc-4aec-baba-dbda9c043abc`. PKJS passes
 it as the `plugin` field so the watchapp forces its own plugin rather than another plugin that
@@ -48,7 +50,7 @@ path.
 Select, or a tap when touch is on and enabled, calls `health_refresh()`: it sets the updating
 flag, sends `{Refresh: 1}`, and redraws. PKJS `refresh()` invokes the plugin action
 `refresh` and ignores repeat presses while one is pending. The action handler never reads the
-cache: it fetches, writes the cache when nothing failed, and calls
+cache: it fetches, writes the cache (a partial fetch is stored with its stale flag), and calls
 `Pebble.refreshSources([SOURCE])` so subscribers get the new readings immediately. The watch
 shows "Updating" until a message arrives; the flag expires on its own after 30 seconds.
 
@@ -81,7 +83,8 @@ writes them to `build/appinfo.json`; the C code uses `MESSAGE_KEY_<Name>`.
 | Time and status | `UpdatedAt` (int seconds), `Status`, `StatusDetail` (string) |
 | Provenance | `Source`, `RestingSource` (string) |
 | Series | `HeartSeries` (24 bytes, today's average bpm per local hour) |
-| Settings | `PageOrder` (4 letters), `Flags`, `Theme`, `Accent`, `TextSize`, `Font`, `Swipe`, `Tap`, `Units`, `EnabledMask` |
+| Settings | `PageOrder` (5 letters), `OverviewRows` (row letters), `Flags`, `Theme`, `Accent`, `TextSize`, `Font`, `Swipe`, `Tap`, `Units`, `EnabledMask` |
+| Battery | `BatteryLevel`, `BatteryStatus`, `BatterySync`, `BatteryName` |
 
 Rules:
 
@@ -96,11 +99,18 @@ Rules:
   three from its own error mapping.
 - Settings keys ride with every payload, so a watch restart restores the layout before any
   reading arrives. PKJS sends them alone when it has no cached data.
+- `PageOrder` is always all five letters, for example `OTSHB`. `Flags` packs the display
+  choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
+- `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
+  empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
+  `settings.readonly` scope reaches the watch.
+- The Battery page colours its fill by level on colour watches: red at 20% or below, orange at
+  50% or below, green above 50%. Monochrome watches draw the same bar in ink.
 
 ## Storage on the watch
 
 `src/c/storage.h` defines one `Summary` struct: the readings, the source names, the 24-hour
-heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 14.
+heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 16.
 
 - `storage_load()` returns false when the record is absent, the wrong size, written by a
   different `STORE_VERSION`, or failing its integrity check. The caller then keeps defaults from
@@ -119,10 +129,15 @@ heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 14.
   page draws the curve only when the accepted day is today, so yesterday's line never appears
   under today's hour labels.
 - `storage_load()` sanitizes every field: readings clamp into their ranges, a below-range skin
-  temperature reads as unknown, and an invalid `page_order` falls back to `OTSH`, because a
-  corrupt order of four `O`s would strand every other page.
+  temperature reads as unknown, an invalid `overview_rows` falls back to `SLHAUF`, and an
+  invalid `page_order` falls back to `OTSHB`, because a corrupt order would strand every other
+  page.
 - `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 192, ...)`, which fails the build
   when the record outgrows the small persistent slot.
+- `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user
+  kept and in their order: `S` steps, `L` sleep, `H` heart, `A` active minutes, `U` active
+  hours, `F` floors. The Battery page adds `battery_level`, `battery_status`, `battery_sync`
+  and a 21-byte `battery_name` to the same record.
 - Settings fields are stored as the encoded values the watch uses (letters, small integers),
   not as the config page's strings.
 
@@ -148,16 +163,22 @@ Consequences:
 threw. `errorCodeFor()` maps 401 to `AUTH_REQUIRED`, 429 to `RATE_LIMITED`, 0 to `OFFLINE`,
 and anything else to `UNKNOWN`.
 
-In `loadSummary()`, the first five requests are the summary; a failure there marks the result
-stale. Any 401 among them raises `AUTH_REQUIRED` for the whole request. If none of them
-answered, the request fails with that mapped code. A 403 is a refused metric, not an auth
-abort: it counts as a failed core request and leaves the rest usable. SpO2 and skin temperature
-are extras; their failure never marks the summary stale.
+In `loadSummary()`, five requests form the core summary: steps, active-zone minutes, sleep,
+heart rate, and resting heart rate. Active-zone minutes and resting heart rate are skipped when
+their metric toggle is off. A failure in a core request that ran marks the result stale. Any 401
+among them raises `AUTH_REQUIRED` for the whole request. If none of them answered, the request
+fails with that mapped code. A 403 is a refused metric, not an auth abort: on a core request it
+leaves the other core readings usable and its own metric unavailable. The remaining requests
+are optional: a failure there, including a 401, never marks the summary stale and never
+revokes the grant. The paired-devices request is optional too: a
+403 there means the `settings.readonly` scope was not granted, so the plugin sends the
+`Reconnect` status and the Battery page shows its hint, never a stale level.
 
-PKJS maps the code to the watch vocabulary: `AUTH_REQUIRED` and `PERMISSION_DENIED` become
+PKJS maps the code to the watch vocabulary: `AUTH_REQUIRED` and `DISCONNECTED` become
 `auth`; a code matching `NETWORK`, `OFFLINE` or `CONNECTION` becomes `offline`; everything
-else, including `RATE_LIMITED`, becomes `error` with the code as detail. `PLUGIN_UNAVAILABLE`
-gets a readable detail line.
+else, including `PERMISSION_DENIED` and `RATE_LIMITED`, becomes `error`.
+`PERMISSION_DENIED` gets a friendly allow-Internet detail, other codes use the code as
+detail, and `PLUGIN_UNAVAILABLE` gets a readable detail line.
 
 The watch then derives its own status: `auth`, `offline` and `error` override everything;
 otherwise a missing or older-than-15-minute `UpdatedAt` reads as stale, and only a recent
@@ -165,8 +186,9 @@ timestamp reads as up to date.
 
 ## Known limits
 
-- One refresh issues 18 Google Health requests at once through `Promise.allSettled`. Partial
-  results are kept; nothing is retried automatically.
+- One refresh can issue up to 19 Google Health requests through `Promise.allSettled`: 5 core
+  and up to 14 optional enabled metrics; disabled optional metrics are skipped. Partial results
+  are kept; nothing is retried automatically.
 - No background sync. Data moves only while the watchapp is open or when the user refreshes.
 - The Google app is still in Testing, so broker refresh tokens expire after 7 days and the user
   must reconnect. Moving the OAuth app to Production fixes that.

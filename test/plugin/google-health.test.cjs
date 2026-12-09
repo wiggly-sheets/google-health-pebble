@@ -1151,6 +1151,7 @@ test('detection: a transient optional failure stays pending, the rest still dete
 
     assert.strictEqual(summary.detectionReady, true);
     assert.strictEqual(summary.pendingMetrics.spo2, true);
+    assert.strictEqual(summary.stale, false, 'an optional failure never makes the summary stale');
     health.detectOnCore(settings, summary);
 
     const metrics = health.readSettings().metrics;
@@ -1313,19 +1314,22 @@ test('requests: a disabled optional metric is not requested once availability is
     const settings = health.normalizeSettings({ metrics: { spo2: true } });
     await health.loadSummary('token', now, settings);
 
-    // The five core requests always run; the heart line is not gated by a metric.
+    // The core requests run, except active-zone minutes and resting heart rate when off.
     assert.strictEqual(calls.filter((url) => url.includes('/steps/dataPoints:dailyRollUp')).length, 1);
-    assert.strictEqual(calls.filter((url) => url.includes('/active-zone-minutes/')).length, 1);
+    assert.strictEqual(calls.filter((url) => url.includes('/active-zone-minutes/')).length, 0);
     assert.strictEqual(calls.filter((url) => url.includes('/sleep/')).length, 1);
+    assert.strictEqual(calls.filter((url) => url.includes('daily_resting_heart_rate')).length, 0);
     assert.strictEqual(calls.filter((url) => url.includes('daily-oxygen-saturation')).length, 1);
     assert.strictEqual(calls.filter((url) => url.includes('pageSize=1000')).length, 1);
+    // The battery request is optional too, and is not gated by a metric.
+    assert.strictEqual(calls.filter((url) => url.includes('/pairedDevices')).length, 1);
 
     for (const part of ['/distance/', '/floors/', '/active-minutes/', '/total-calories/',
       '/respiratory-rate-sleep-summary', '/daily-heart-rate-variability', '/weight/',
       '/vo2-max/']) {
       assert.strictEqual(calls.filter((url) => url.includes(part)).length, 0, part);
     }
-    assert.strictEqual(calls.length, 7);
+    assert.strictEqual(calls.length, 6);
   } finally {
     clearApi();
   }
@@ -1451,6 +1455,17 @@ test('requests: every summary body reaches its own parser', async () => {
     if (url.includes('/exercise/')) {
       return { dataPoints: [{ exercise: { interval: { startTime: at(8) } } }] };
     }
+    if (url.includes('/pairedDevices')) {
+      return {
+        pairedDevices: [{
+          deviceType: 'TRACKER',
+          batteryLevel: 63,
+          batteryStatus: 'Medium',
+          lastSyncTime: '2026-12-08T11:30:00Z',
+          deviceVersion: 'Fitbit Air',
+        }],
+      };
+    }
     return {};
   });
   try {
@@ -1476,6 +1491,10 @@ test('requests: every summary body reaches its own parser', async () => {
     assert.strictEqual(values.activeHours, 1);
     assert.ok(values.heartSeries.some((bpm) => bpm === 71));
     assert.ok(values.exerciseDays > 0);
+    assert.strictEqual(values.batteryLevel, 63);
+    assert.strictEqual(values.batteryStatus, 'Medium');
+    assert.strictEqual(values.batterySync, Date.parse('2026-12-08T11:30:00Z') / 1000);
+    assert.strictEqual(values.batteryName, 'Fitbit Air');
   } finally {
     clearApi();
   }
@@ -1645,5 +1664,213 @@ test('heart series: NaN and undefined hours become zero in both forms', () => {
 
   assert.ok(properties.heart_series.series.numericValue.values.every((value) => value === 0));
   assert.strictEqual(properties.heart_series.longText.text, '0'.repeat(48));
+});
+
+// ------------------------------------------------------------------ battery
+
+const NO_BATTERY = { level: -1, status: '', sync: 0, name: '' };
+
+test('battery: the query is the v4 paired-devices endpoint', () => {
+  assert.strictEqual(health.pairedDevicesQuery(), '/v4/users/me/pairedDevices');
+});
+
+test('battery: a tracker with a level wins over another paired device', () => {
+  const body = {
+    pairedDevices: [
+      {
+        deviceType: 'SCALE',
+        batteryLevel: 80,
+        batteryStatus: 'High',
+        lastSyncTime: '2026-12-08T10:00:00Z',
+        deviceVersion: 'Aria 2',
+      },
+      {
+        deviceType: 'TRACKER',
+        batteryLevel: 63,
+        batteryStatus: 'Medium',
+        lastSyncTime: '2026-12-08T11:30:00Z',
+        deviceVersion: '  Fitbit Air  ',
+      },
+    ],
+  };
+  assert.deepStrictEqual(health.parsePairedDevices(body), {
+    level: 63,
+    status: 'Medium',
+    sync: Math.floor(Date.parse('2026-12-08T11:30:00Z') / 1000),
+    name: 'Fitbit Air',
+  });
+});
+
+test('battery: without a tracker the first device with a level wins', () => {
+  const body = {
+    pairedDevices: [
+      { deviceType: 'SCALE', deviceVersion: 'Aria 2' },
+      { deviceType: 'WATCH', batteryLevel: '41', batteryStatus: 'Low', deviceVersion: 'Watch' },
+      { deviceType: 'PHONE', batteryLevel: 99, batteryStatus: 'High', deviceVersion: 'Phone' },
+    ],
+  };
+  const parsed = health.parsePairedDevices(body);
+  assert.strictEqual(parsed.level, 41);
+  assert.strictEqual(parsed.status, 'Low');
+  assert.strictEqual(parsed.name, 'Watch');
+});
+
+test('battery: the level clamps to 0..100 and an unknown status is blank', () => {
+  assert.strictEqual(
+    health.parsePairedDevices({ pairedDevices: [{ batteryLevel: 140, batteryStatus: 'Dead' }] }).level,
+    100);
+  assert.strictEqual(
+    health.parsePairedDevices({ pairedDevices: [{ batteryLevel: -5 }] }).level, 0);
+  assert.strictEqual(
+    health.parsePairedDevices({ pairedDevices: [{ batteryLevel: 55.6 }] }).level, 56);
+  assert.strictEqual(
+    health.parsePairedDevices({ pairedDevices: [{ batteryLevel: 55, batteryStatus: 'dead' }] }).status,
+    '');
+});
+
+test('battery: sync is epoch seconds and the name takes a 20-character cap', () => {
+  const name = 'Fitbit Charge 7 Super Long Device Model';
+  const parsed = health.parsePairedDevices({
+    pairedDevices: [{
+      batteryLevel: 55,
+      lastSyncTime: '2026-12-08T09:20:00Z',
+      deviceVersion: name,
+    }],
+  });
+  assert.strictEqual(parsed.sync, Math.floor(Date.parse('2026-12-08T09:20:00Z') / 1000));
+  assert.strictEqual(parsed.name, name.slice(0, 20));
+
+  const badTime = health.parsePairedDevices({
+    pairedDevices: [{ batteryLevel: 55, lastSyncTime: 'not a time' }],
+  });
+  assert.strictEqual(badTime.sync, 0);
+  assert.strictEqual(health.parsePairedDevices({
+    pairedDevices: [{ batteryLevel: 55 }],
+  }).name, '');
+});
+
+test('battery: an empty list, a bad body and a missing body are no battery', () => {
+  for (const body of [
+    null,
+    {},
+    { pairedDevices: [] },
+    { pairedDevices: 'nope' },
+    { pairedDevices: [{ deviceType: 'TRACKER' }] },
+  ]) {
+    assert.deepStrictEqual(health.parsePairedDevices(body), NO_BATTERY, JSON.stringify(body));
+  }
+});
+
+test('battery: a 403 asks for a reconnect, other failures read as no battery', () => {
+  assert.deepStrictEqual(
+    health.parseBatteryResult({ status: 'fulfilled', value: { ok: false, status: 403 } }),
+    { level: -1, status: 'Reconnect', sync: 0, name: '' });
+  for (const result of [
+    { status: 'fulfilled', value: { ok: false, status: 500 } },
+    { status: 'fulfilled', value: { ok: false, status: 0 } },
+    { status: 'rejected', reason: new Error('timed out') },
+    { status: 'skipped' },
+    null,
+  ]) {
+    assert.deepStrictEqual(health.parseBatteryResult(result), NO_BATTERY);
+  }
+  assert.deepStrictEqual(
+    health.parseBatteryResult({
+      status: 'fulfilled',
+      value: { ok: true, status: 200, json: { pairedDevices: [] } },
+    }),
+    NO_BATTERY);
+});
+
+test('battery: a failed request never marks the summary stale or blocks the metrics', async () => {
+  global.localStorage = fakeStorage();
+  mockApi((url) => (url.includes('/pairedDevices') ? 500 : 0));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}));
+
+    assert.strictEqual(summary.stale, false, 'a battery failure is not a partial summary');
+    assert.strictEqual(summary.coreOk, true);
+    assert.strictEqual(summary.detectionReady, true);
+    assert.deepStrictEqual({
+      level: summary.values.batteryLevel,
+      status: summary.values.batteryStatus,
+      sync: summary.values.batterySync,
+      name: summary.values.batteryName,
+    }, NO_BATTERY);
+  } finally {
+    clearApi();
+  }
+});
+
+test('battery: a 403 scope refusal also leaves the summary stale-free and says Reconnect', async () => {
+  global.localStorage = fakeStorage();
+  mockApi((url) => (url.includes('/pairedDevices') ? 403 : 0),
+    (url) => (url.includes('/steps/dataPoints:dailyRollUp')
+      ? { rollupDataPoints: [{ steps: { countSum: '111' } }] }
+      : {}));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}));
+
+    assert.strictEqual(summary.values.steps, 111);
+    assert.strictEqual(summary.values.batteryLevel, -1);
+    assert.strictEqual(summary.values.batteryStatus, 'Reconnect');
+    assert.strictEqual(summary.stale, false);
+    const properties = health.buildProperties(summary.values, 10000, 'ok', now, 9, 0);
+    assert.strictEqual(properties.battery_status.shortText.text, 'Reconnect');
+  } finally {
+    clearApi();
+  }
+});
+
+test('battery: the four properties emit from the summary values', () => {
+  const properties = health.buildProperties({
+    batteryLevel: 63,
+    batteryStatus: 'Medium',
+    batterySync: 1765193400,
+    batteryName: 'Fitbit Air',
+  }, 10000, 'ok', Date.now());
+  assert.strictEqual(properties.battery_level.numericValue.value, 63);
+  assert.strictEqual(properties.battery_level.shortText.text, '63%');
+  assert.strictEqual(properties.battery_status.shortText.text, 'Medium');
+  assert.strictEqual(properties.battery_sync.timestamp.value, 1765193400);
+  const at = new Date(1765193400 * 1000);
+  assert.strictEqual(properties.battery_sync.shortText.text,
+    String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0'));
+  assert.strictEqual(properties.battery_name.shortText.text, 'Fitbit Air');
+});
+
+test('battery: the properties emit with no battery reading at all', () => {
+  const properties = health.buildProperties({}, 10000, 'ok', Date.now());
+  assert.strictEqual(properties.battery_level.numericValue.value, -1);
+  assert.strictEqual(properties.battery_level.shortText.text, '');
+  assert.strictEqual(properties.battery_status.shortText.text, '');
+  assert.strictEqual(properties.battery_sync.timestamp.value, 0);
+  assert.strictEqual(properties.battery_sync.shortText.text, '');
+  assert.strictEqual(properties.battery_name.shortText.text, '');
+});
+
+test('battery: the cached summary keeps the battery reading', () => {
+  global.localStorage = fakeStorage();
+  try {
+    const now = Date.now();
+    const values = {
+      steps: 5,
+      batteryLevel: 77,
+      batteryStatus: 'High',
+      batterySync: 1765193400,
+      batteryName: 'Fitbit Air',
+    };
+    health.cacheWrite(health.cacheKey(now), { values, updatedAtMs: now }, now, false);
+    const cached = health.getCached(health.cacheKey(now), now + 1000, false);
+    assert.deepStrictEqual(cached.value.values, values);
+    const properties = health.buildProperties(cached.value.values, 10000, 'ok',
+      cached.value.updatedAtMs);
+    assert.strictEqual(properties.battery_level.numericValue.value, 77);
+    assert.strictEqual(properties.battery_name.shortText.text, 'Fitbit Air');
+  } finally {
+    delete global.localStorage;
+  }
 });
 

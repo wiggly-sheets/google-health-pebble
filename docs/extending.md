@@ -18,8 +18,9 @@ Files, in order:
 1. `src/plugin/index.js` — add the query builder, the parser, one entry in the
    `Promise.allSettled` list in `loadSummary()`, one value in the returned `values`, one
    property in `buildProperties()`, one key in `detectMetrics()`, and export the parser.
-   Decide whether a failure is core or optional: only the first five requests mark the summary
-   stale.
+   Decide whether a failure is core or optional. Only the five core requests mark the summary
+   stale; a failure of an optional request, including a 401, leaves the rest of the summary
+   usable. A 403 on a core request is a refused metric, and a core 401 aborts the grant.
 2. `package.json` — append the message key to the END of `messageKeys`, and add the property to
    `plugin.sources[0].properties` with the shapes PKJS reads (`numericValue` + `shortText`, or
    `longText` for a hex series).
@@ -27,7 +28,7 @@ Files, in order:
    `THOUSANDS`, and add the property name to the `subscribe()` property list. A property missing
    from that list never arrives.
 4. `src/c/storage.h` — add the field, add a `METRIC_*` bit if the reading is optional, and
-   bump `STORE_VERSION`. Then add `H(field)` to `checksum_of()` in `src/c/storage.c`, or the
+   bump `STORE_VERSION`. Then add `F(field)` to `checksum_of()` in `src/c/storage.c`, or the
    new field is stored but never validated.
 5. `src/c/health.c` — set the sentinel in `reset_summary()`, and add an `inbox_received()`
    branch that accepts only its valid range and leaves the stored value alone otherwise.
@@ -54,25 +55,32 @@ Pitfalls:
 
 ## Add a page
 
+The pages are Overview, Today, Sleep, Heart and Battery, so `PageOrder` is five letters and
+`page_order` is `OTSHB` unless the user reorders it. Steps, in order:
+
 1. `src/plugin/index.js` — add the id to `PAGE_IDS` and its letter to `PAGE_LETTER`
-   (`validPages()` and `pageOrderText()` follow automatically).
+   (`pageList()` and `pageOrderText()` follow automatically), and to `LEGACY_PAGE_IDS` only if
+   the old order should still upgrade.
 2. `src/pkjs/index.js` — the same `PAGE_IDS` and `PAGE_LETTER`, because PKJS encodes
    `PageOrder` itself.
-3. `src/c/storage.c` — `storage_valid_page_order()` currently accepts exactly four distinct
-   letters. Make it accept the new count and letter, or the whole order is silently rejected.
-4. `src/c/storage.h` — `page_order` is a fixed char array; size it for the new count plus the
-   terminator and bump `STORE_VERSION`.
+3. `src/c/storage.c` — `storage_valid_page_order()` currently accepts exactly the five
+   letters `O`, `T`, `S`, `H`, `B`, each once. Make it accept the new count and letter, or the
+   whole order is silently rejected and the default is drawn instead.
+4. `src/c/storage.h` — `page_order` is `char[6]`; size it for the new count plus the terminator
+   and bump `STORE_VERSION` (16 today).
 5. `src/c/ui.c` — add the `PageType` enum value, `PAGE_COUNT`, the case in `page_type_at()`,
    the draw function, and the case in `canvas_update()`. Page dots read `PAGE_COUNT`.
-6. `src/config/index.html` — `PAGE_IDS` and `PAGE_LABELS`, and the "All four pages stay on"
-   hint if the count changed.
-7. Tests — the settings tests assert the exact four-id list, so they fail until they are updated.
+6. `src/config/index.html` — `PAGE_IDS`, `PAGE_LETTER` and `PAGE_LABELS`, and the "All five
+   pages stay on" hint if the count changed.
+7. Tests — the settings tests assert the exact five-id list, so they fail until they are updated.
 
 Pitfalls:
 
 - Four independent `PAGE_IDS` lists exist. All of them, and both `PAGE_LETTER` maps, must
-  agree or the watch draws the default order.
+  agree or the watch draws the default order. A five-letter order is `OTSHB`.
 - A page persists in `Summary.page_order`, so forgetting the version bump reads old letters.
+- Overview is not a page you add: it is the first `PAGE_IDS` entry and draws the row string in
+  `Summary.overview_rows`, which is `SLHAUF` by default. Its rows are a separate setting.
 
 ## Add a setting
 
@@ -101,6 +109,10 @@ Pitfalls:
   send.
 - `gh.settings` is shared through `localStorage`, so the plugin's normaliser is the contract,
   not a copy.
+- Overview rows are a setting of their own: a letter string such as `SLHAUF`, normalised in the
+  plugin and the config page and validated in `overview_rows_on()` and `draw_overview()`. The
+  battery page and the overview rows both ship in 1.0.0, so a new install gets `OTSHB` and
+  `SLHAUF` without a migration.
 
 ## Add a procedural icon
 
@@ -132,11 +144,32 @@ Pitfalls:
 - Give icons their space through `figure_layout()`, which tucks the icon against the figure and
   widens the text box only when the figure would collide.
 - In `draw_grid()`, capacity is `rows * 2` and one slot becomes "+N" when the cells do not fit.
-  `CELL_MAX` is 8 and `s_cells` is static because the app stack cannot hold it per draw.
+  `CELL_MAX` is 10 and `s_cells` is static because the app stack cannot hold it per draw.
 - Large text drops features in a fixed order: the progress bar, then the hourly row on
   Overview, then the goal line on Today, before a stat is hidden behind +N.
 - Render and check 144x168 (flint, aplite, basalt, diorite), 180x180 (chalk), 200x228 (emery) and
   260x260 (gabbro).
+
+## Storage record
+
+`STORE_VERSION` is 16. `Summary` lives under key `0x4748`, is capped at 192 bytes by the
+`_Static_assert` in `src/c/storage.c`, and ends with `checksum` and `version`. Any change to
+the struct bumps `STORE_VERSION`, which discards old records instead of reading them.
+
+`checksum_of()` runs the 16-bit FNV-1a hash over every named field in declaration order. The
+table lists what must stay covered:
+
+| Group | Fields |
+| --- | --- |
+| Counts and time | `steps`, `step_goal`, `updated_at`, `series_day` |
+| Readings | sleep minutes, stages, heart rates, SpO2, skin temperature and delta, floors, active minutes, calories, respiratory rate, HRV, VO2 max, weight, distance, exercise days, active hours and goal |
+| Battery | `battery_level`, `battery_status`, `battery_sync`, `battery_name` |
+| Layout | `page_order`, `overview_rows`, `heart_series`, `enabled_mask` |
+| Display | `flags`, `theme`, `accent`, `text_size`, `font`, `swipe`, `tap`, `units` |
+| Provenance | `source`, `resting_source` |
+
+A field added to the struct but not to the table is stored but never validated, so a torn
+record can keep a corrupt value. Add `F(field)` in the same commit.
 
 ## Verification and release checklist
 
@@ -151,8 +184,8 @@ Pitfalls:
    (`pebble send-app-message --emulator flint --int 10002=8234 10003=10000`), and all strings
    in ONE `--string` flag (`--string 10010=ok "10012=Fitbit Air"`). Repeating the same flag
    silently drops all but the last group, and an empty string value drops the whole string send.
-   `HeartSeries` needs `--bytes 10014=<48 hex characters>`, and `PageOrder` is a string
-   (`--string 10015=OTSH`), not an int.
+   `HeartSeries` needs `--bytes 10014=<48 hex characters>`, and `PageOrder` is a string of all
+   five letters (`--string 10015=OTSHB`), not an int.
 5. `pebble screenshot --no-open` for each platform, then compare against `docs/screenshots`.
 6. Bump the version in both places: `package.json` `version` and `package.json`
    `pebble.version`.

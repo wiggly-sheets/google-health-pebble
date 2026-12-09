@@ -6,20 +6,13 @@ Architecture, glossary, and extension recipes are in [docs/architecture.md](docs
 
 ## What it shows
 
-Always shown:
+Five pages, all always on and all reorderable: Overview, Today, Sleep, Heart, Battery.
 
-- **Overview** (first page by default) — steps against your goal with a progress bar, sleep duration and efficiency, latest and resting heart rate, active minutes, and the last-updated line
-- Steps today and your step goal (progress bar), with a footprint beside the count
-- Sleep duration and efficiency for the last sleep
-- Latest heart rate
-
-Chosen in the Stats settings, drawn as a compact two-column grid on each page:
-
-- **Today** — distance, floors, active minutes, calories, active zone minutes broken into the total plus fat-burn, cardio and peak, hourly activity (hours today with 250+ steps against a goal), and exercise days (days this week with a workout)
-- **Sleep** — a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, skin temperature
-- **Heart** — resting heart rate, heart-rate variability, weight, VO2 max
-
-The Heart page also draws a line of today's hourly average heart rate, taken from the same Google Health account. Hours with no reading leave a gap.
+- **Overview** — six configurable rows: Steps (with distance when distance is enabled), Sleep, Heart, Active minutes, Active hours, and Floors. Choose which rows appear and in what order in settings. The progress bar follows the Steps row only.
+- **Today** — steps against your goal with a progress bar, plus distance, floors, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout).
+- **Sleep** — duration and efficiency, a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, and skin temperature.
+- **Heart** — latest heart rate as one line, such as `72 bpm`, plus a line of today's hourly average heart rate. Hours with no reading leave a gap. Resting heart rate, heart-rate variability, weight and VO2 max sit below when enabled.
+- **Battery** — the paired tracker's name, charge percent, a High, Medium, Low or Empty status, and the last sync time. On colour watches the fill is red at 20% or below, orange at 50% or below, and green above 50%. When the Google account has not granted the settings scope the page shows a reconnect hint instead of a stale level.
 
 Skin temperature is the nightly value relative to your own baseline, so the delta matters more than the absolute number. Blood oxygen is a sleep average, and respiratory rate is measured while asleep. The watch app does not read any sensor itself.
 
@@ -29,8 +22,10 @@ Data is labelled as coming from Google Health, not from a watch sensor. Fitbit t
 
 The settings page (Pebble app → Google Health) controls:
 
-- **Pages** — order of Overview, Today, Sleep, and Heart, by drag or the up/down buttons. All four stay on.
-- **Display** — page dots, header clock, and header battery, each independent.
+- **Pages** — order of Overview, Today, Sleep, Heart, and Battery, by drag or the up/down buttons. All five stay on; there is no page toggle.
+- **Overview rows** — which of Steps, Sleep, Heart, Active minutes, Active hours, and Floors appear on Overview, and their order. One row always stays on.
+- **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle; the Battery page itself is always available.
+- **Heartbeat animation** — on by default. Turn it off to keep the heart icon still.
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
 - **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables only the metrics your account actually returned; after that your choice is kept. *Use detected values* restores that detected set.
 - **Text size** — Compact fits more on screen (small watches), Regular is the default, Large is easier to read and shows less.
@@ -43,27 +38,27 @@ The settings page (Pebble app → Google Health) controls:
 - **Daily step goal** — also used to colour the progress bar: red under 34%, orange under 67%, green at or above, on colour watches.
 - **Hourly activity goal** — hours today with 250+ steps to reach, 1 to 24, 9 by default.
 
-Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A settings change drops the cached summary so the new device filter applies immediately.
+Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A change to what the plugin fetches, the heart-rate device or the enabled metrics, drops the cached summary; a display-only change only refreshes the watch.
 
 ## Screenshots
 
 Flint (144×168), Chalk (180×180), Emery (200×228), and Gabbro (260×260). All seven platforms are in [docs/screenshots](docs/screenshots).
 
-| Platform | Today | Sleep | Heart |
-| --- | --- | --- | --- |
-| Flint | ![](docs/screenshots/flint-today.png) | ![](docs/screenshots/flint-sleep.png) | ![](docs/screenshots/flint-heart.png) |
-| Chalk | ![](docs/screenshots/chalk-today.png) | ![](docs/screenshots/chalk-sleep.png) | ![](docs/screenshots/chalk-heart.png) |
-| Emery | ![](docs/screenshots/emery-today.png) | ![](docs/screenshots/emery-sleep.png) | ![](docs/screenshots/emery-heart.png) |
-| Gabbro | ![](docs/screenshots/gabbro-today.png) | ![](docs/screenshots/gabbro-sleep.png) | ![](docs/screenshots/gabbro-heart.png) |
+| Platform | Overview | Today | Sleep | Heart | Battery |
+| --- | --- | --- | --- | --- | --- |
+| Flint | ![](docs/screenshots/flint-overview.png) | ![](docs/screenshots/flint-today.png) | ![](docs/screenshots/flint-sleep.png) | ![](docs/screenshots/flint-heart.png) | ![](docs/screenshots/flint-battery.png) |
+| Chalk | ![](docs/screenshots/chalk-overview.png) | ![](docs/screenshots/chalk-today.png) | ![](docs/screenshots/chalk-sleep.png) | ![](docs/screenshots/chalk-heart.png) | ![](docs/screenshots/chalk-battery.png) |
+| Emery | ![](docs/screenshots/emery-overview.png) | ![](docs/screenshots/emery-today.png) | ![](docs/screenshots/emery-sleep.png) | ![](docs/screenshots/emery-heart.png) | ![](docs/screenshots/emery-battery.png) |
+| Gabbro | ![](docs/screenshots/gabbro-overview.png) | ![](docs/screenshots/gabbro-today.png) | ![](docs/screenshots/gabbro-sleep.png) | ![](docs/screenshots/gabbro-heart.png) | ![](docs/screenshots/gabbro-battery.png) |
 
 ## Architecture
 
 One PBW with four parts:
 
-1. **C watchapp** (`src/c`) renders four pages, stores the last summary in persistent storage, and sends AppMessages.
+1. **C watchapp** (`src/c`) renders five pages, stores the last summary in persistent storage, and sends AppMessages.
 2. **Pebble plugin** (`src/plugin/index.js`) owns OAuth tokens, calls the Google Health API, caches results, and publishes the `googlehealth/summary` source and a `refresh` action.
 3. **PebbleKit JS** (`src/pkjs/index.js`) subscribes to that source and maps it to AppMessages.
-4. **Config page** (`src/config/index.html`) handles connect, disconnect, the step goal, and the display and heart-device settings. It never hosts Google's consent screen; sign-in happens through the plugin OAuth broker in your browser.
+4. **Config page** (`src/config/index.html`) handles connect, disconnect, page order, overview rows, display, heartbeat, gestures, heart device, goals, and stats. It never hosts Google's consent screen; sign-in happens through the plugin OAuth broker in your browser.
 
 Tokens live in `Pebble.secureStorage` inside the plugin. PKJS and the watch cannot read them.
 
@@ -95,10 +90,11 @@ pebble install --emulator emery
 ## Google Cloud setup
 
 1. Create a project in Google Cloud and enable the **Google Health API**.
-2. Configure the OAuth consent screen. Add these read-only scopes:
-   - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness`
-   - `https://www.googleapis.com/auth/googlehealth.sleep`
-   - `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements`
+2. Configure the OAuth consent screen. Add these four read-only scopes:
+   - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
+   - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
+   - `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly`
+   - `https://www.googleapis.com/auth/googlehealth.settings.readonly`
 3. Create an OAuth client of type **Web application** with this redirect URI:
    `https://appstore-api.rebble.com/api/oauth/broker/callback`
 4. Register the client secret with the Pebble OAuth connector:
@@ -110,19 +106,22 @@ pebble install --emulator emery
    The plugin manifest already declares `"oauth": {"google-health": {}}`. The secret never ships in the PBW.
 5. While the consent screen is in **Testing**, only listed test users can sign in, and broker refresh tokens expire after 7 days. Publish the app to keep refresh tokens valid.
 
+The `settings.readonly` scope is what reads the paired tracker's battery. A user who connected before 1.0.0 must reconnect once to grant it; until then the Battery page shows the reconnect hint.
+
 ## Refresh and offline behaviour
 
-- The phone caches each metric for 5 minutes, keyed by date and heart-rate device; opening or refreshing bypasses the cache.
+- One summary blob is cached on the phone for 5 minutes, keyed by local date and heart-rate device. There is no per-metric cache.
+- Opening the app or subscribing to the source uses the cache when it is inside the TTL. A manual refresh ignores the cache and always fetches.
 - The watch shows stored data immediately on launch and marks it stale after 15 minutes.
 - Select (or a tap on the status line) requests a fresh summary.
 - On failure the watch keeps the last good summary and shows `Offline`, `Reconnect in settings`, or `Error`.
 - Missing readings show `--` or `No recent reading`, never `0`.
-- An optional metric that fails or returns nothing is dropped on its own; it never discards the rest of the summary.
+- A failure in an optional request outside the core five never discards a core reading or marks the summary stale. Active zone minutes and resting heart rate are part of the core summary; turning either off stops its request.
 - The phone sends every reading it has, so enabling a metric the watch has never shown appears after the next refresh or from the cached summary.
 
 ## Live API check
 
-After obtaining an access token, `GOOGLE_HEALTH_TOKEN=... node tools/spike.mjs` calls the five
+After obtaining an access token, `GOOGLE_HEALTH_TOKEN=... node tools/spike.mjs` calls the
 endpoints and prints only field paths and status codes, so its output is safe to share.
 
 ## Tests
@@ -131,8 +130,14 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-Unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, and token-expiry decisions against recorded fixtures. They never call the live API.
+303 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 
-0.7.0 is published unlisted on all seven platforms. Sign-in through the Pebble OAuth broker is verified on iPhone. Google's app remains in Testing with one test user, so refresh tokens expire after seven days until the OAuth app is moved to Production.
+1.0.0 is the release candidate: version metadata and docs are set for it, the build is green, and all 303 tests pass. It is not published yet; 0.7.0 remains the last published unlisted build.
+
+Known limits:
+
+- Google's app is still in Testing with one test user, so broker refresh tokens expire after seven days until the OAuth app moves to Production.
+- Battery needs the new `settings.readonly` scope, so an existing user must reconnect once.
+- Touch gestures cannot be injected into the emulator, so they are verified by code inspection only. The settings WebView has not been run on a phone; its script and element IDs are statically checked.

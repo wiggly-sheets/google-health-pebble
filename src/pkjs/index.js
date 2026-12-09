@@ -12,8 +12,10 @@ var DEDUPE_MS = 2000;
 var ACTION_TIMEOUT_MS = 20000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
-var PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
-var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H' };
+var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery'];
+var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B' };
+var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
+var OVERVIEW_ROWS = 'SLHAUF';
 var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
@@ -57,6 +59,7 @@ var NUMERIC = {
   active_hours: 'ActiveHours',
   active_hours_goal: 'ActiveHoursGoal',
   exercise_days: 'ExerciseDays',
+  battery_level: 'BatteryLevel',
 };
 
 // Property name -> AppMessage key for a value the watch wants in tenths.
@@ -77,6 +80,8 @@ var THOUSANDTHS = {
 var STRINGS = {
   source: 'Source',
   resting_source: 'RestingSource',
+  battery_status: 'BatteryStatus',
+  battery_name: 'BatteryName',
 };
 
 var last = load();
@@ -135,14 +140,39 @@ function isNumber(value) {
   return typeof value === 'number' && isFinite(value);
 }
 
-function validPages(pages) {
-  if (!Array.isArray(pages) || pages.length !== PAGE_IDS.length) return false;
+/** An order saved before the Battery page existed gets it appended, not reset. */
+function upgradePages(pages) {
+  if (!Array.isArray(pages) || pages.length !== LEGACY_PAGE_IDS.length) return pages;
   var seen = {};
   for (var i = 0; i < pages.length; i += 1) {
-    if (PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return false;
+    if (LEGACY_PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
     seen[pages[i]] = true;
   }
-  return true;
+  return pages.concat(['battery']);
+}
+
+/** The stored page order upgraded, or the default when it is not every page exactly once. */
+function pageList(pages) {
+  var upgraded = upgradePages(pages);
+  if (!Array.isArray(upgraded) || upgraded.length !== PAGE_IDS.length) return PAGE_IDS;
+  var seen = {};
+  for (var i = 0; i < upgraded.length; i += 1) {
+    if (PAGE_IDS.indexOf(upgraded[i]) < 0 || seen[upgraded[i]]) return PAGE_IDS;
+    seen[upgraded[i]] = true;
+  }
+  return upgraded;
+}
+
+/** Unique Overview-row letters in the order given; unknown or empty input takes the default. */
+function overviewRowsText(raw) {
+  if (typeof raw !== 'string') return OVERVIEW_ROWS;
+  var rows = '';
+  for (var i = 0; i < raw.length; i += 1) {
+    var letter = raw.charAt(i).toUpperCase();
+    if (OVERVIEW_ROWS.indexOf(letter) < 0 || rows.indexOf(letter) >= 0) continue;
+    rows += letter;
+  }
+  return rows || OVERVIEW_ROWS;
 }
 
 function readSettings() {
@@ -154,10 +184,11 @@ function readSettings() {
   }
   if (!raw || typeof raw !== 'object') raw = {};
   return {
-    pages: validPages(raw.pages) ? raw.pages : PAGE_IDS,
+    pages: pageList(raw.pages),
     dots: typeof raw.dots === 'boolean' ? raw.dots : true,
     time: typeof raw.time === 'boolean' ? raw.time : true,
     battery: typeof raw.battery === 'boolean' ? raw.battery : true,
+    heartbeat: typeof raw.heartbeat === 'boolean' ? raw.heartbeat : true,
     theme: THEMES.indexOf(raw.theme) >= 0 ? raw.theme : 'auto',
     accent: ACCENTS.indexOf(raw.accent) >= 0 ? raw.accent : 'auto',
     textSize: TEXTS.indexOf(raw.textSize) >= 0 ? raw.textSize : 'regular',
@@ -165,6 +196,7 @@ function readSettings() {
     swipe: SWIPES.indexOf(raw.swipe) >= 0 ? raw.swipe : 'horizontal',
     tap: TAPS.indexOf(raw.tap) >= 0 ? raw.tap : 'bottom',
     units: UNITS.indexOf(raw.units) >= 0 ? raw.units : 'auto',
+    overviewRows: overviewRowsText(raw.overviewRows),
     metrics: normalizeMetrics(raw.metrics),
   };
 }
@@ -197,7 +229,8 @@ function settingsPayload() {
   for (var i = 0; i < settings.pages.length; i += 1) order += PAGE_LETTER[settings.pages[i]];
   var payload = {
     PageOrder: order,
-    Flags: (settings.dots ? 1 : 0) | (settings.time ? 2 : 0) | (settings.battery ? 4 : 0),
+    Flags: (settings.dots ? 1 : 0) | (settings.time ? 2 : 0) | (settings.battery ? 4 : 0) |
+      (settings.heartbeat ? 8 : 0),
     Theme: THEMES.indexOf(settings.theme),
     Accent: ACCENTS.indexOf(settings.accent),
     TextSize: TEXTS.indexOf(settings.textSize),
@@ -205,6 +238,7 @@ function settingsPayload() {
     Swipe: SWIPES.indexOf(settings.swipe),
     Tap: TAPS.indexOf(settings.tap),
     Units: UNITS.indexOf(settings.units),
+    OverviewRows: settings.overviewRows,
   };
   // An unknown metrics choice must not read as "no optional rows": leaving the key out keeps
   // the mask the watch already stored.
@@ -310,6 +344,9 @@ function dataPayload(properties) {
     var short = (properties[name] || {}).shortText;
     payload[STRINGS[name]] = short && typeof short.text === 'string' ? short.text : '';
   });
+  // A timestamp, not a numeric reading: 0 means the device never reported a sync.
+  var sync = (properties.battery_sync || {}).timestamp;
+  payload.BatterySync = sync && isNumber(sync.value) ? Math.round(sync.value) : 0;
   var status = (properties.status || {}).shortText;
   var text = status && status.text;
   payload.Status = text === 'ok' || text === 'stale' ? text : 'stale';
@@ -349,6 +386,7 @@ function errorPayload(err) {
   var cached = last || {};
   var payload = {
     UpdatedAt: cached.UpdatedAt || 0,
+    BatterySync: isNumber(cached.BatterySync) ? cached.BatterySync : 0,
     Status: statusFor(code),
     StatusDetail: detailFor(code),
   };
@@ -524,6 +562,10 @@ function subscribe() {
       'source',
       'resting_source',
       'units',
+      'battery_level',
+      'battery_status',
+      'battery_sync',
+      'battery_name',
     ],
     onData: onData,
     onError: onError,
@@ -598,7 +640,7 @@ Pebble.addEventListener('appmessage', function (e) {
 
 /** Every reading unavailable, empty strings and a zero series: the shape that clears the watch. */
 function emptyPayload() {
-  var payload = { UpdatedAt: 0 };
+  var payload = { UpdatedAt: 0, BatterySync: 0 };
   Object.keys(NUMERIC).forEach(function (name) {
     payload[NUMERIC[name]] = -1;
   });

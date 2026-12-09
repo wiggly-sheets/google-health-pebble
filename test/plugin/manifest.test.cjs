@@ -48,7 +48,20 @@ const FULL_VALUES = {
 test('manifest: every emitted property is declared in the source schema', () => {
   const properties = health.buildProperties(
     FULL_VALUES, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32), 9, 2);
+  // Exact equality both ways, and the count pinned so a dropped or extra key is visible.
+  assert.strictEqual(declared.length, 38);
+  assert.strictEqual(Object.keys(properties).length, 38);
   assert.deepStrictEqual(Object.keys(properties).sort(), declared);
+});
+
+test('manifest: the battery and overview properties are declared', () => {
+  for (const name of ['battery_level', 'battery_status', 'battery_sync', 'battery_name']) {
+    assert.ok(source.properties[name], name + ' is missing from the source schema');
+  }
+  assert.deepStrictEqual(source.properties.battery_level, ['numericValue', 'shortText']);
+  assert.deepStrictEqual(source.properties.battery_status, ['shortText']);
+  assert.deepStrictEqual(source.properties.battery_sync, ['timestamp', 'shortText']);
+  assert.deepStrictEqual(source.properties.battery_name, ['shortText']);
 });
 
 test('manifest: the PKJS subscription matches the declared properties exactly', () => {
@@ -108,12 +121,23 @@ test('manifest: every AppMessage key PKJS sends is declared in messageKeys', () 
   // Keys PKJS sends outside the numeric maps: the settings envelope and the status line.
   // A watch app key missing here is dropped by the build, so every one is named.
   const sent = ['PageOrder', 'Flags', 'Theme', 'Accent', 'Swipe', 'Tap', 'TextSize', 'Font',
-    'Status', 'StatusDetail', 'UpdatedAt'];
+    'Status', 'StatusDetail', 'UpdatedAt', 'BatterySync', 'OverviewRows'];
   for (const name of sent) {
     assert.ok(declaredKeys.has(name), name + ' is missing from messageKeys');
     assert.match(code, new RegExp('\\b' + name + ':'), name + ' is never sent by PKJS');
   }
-  for (const name of ['Request', 'Refresh', 'HeartSeries', 'Units', 'EnabledMask']) {
+  for (const name of ['Request', 'Refresh', 'HeartSeries', 'Units', 'EnabledMask',
+    'BatteryLevel', 'BatteryStatus', 'BatteryName']) {
     assert.ok(declaredKeys.has(name), name + ' is missing from messageKeys');
   }
+});
+
+test('manifest: message key IDs stay where the watch expects them', () => {
+  // The build assigns IDs in list order, so a key inserted before these renumbers them and
+  // silently corrupts the wire contract. Pin the ones the app depends on positionally.
+  const keys = manifest.pebble.messageKeys;
+  assert.strictEqual(keys[15], 'PageOrder');
+  assert.deepStrictEqual(keys.slice(46, 51),
+    ['BatteryLevel', 'BatteryStatus', 'BatterySync', 'BatteryName', 'OverviewRows']);
+  assert.strictEqual(keys.length, 51);
 });

@@ -50,6 +50,11 @@ static void reset_summary(void) {
       .active_hours = -1,
       .active_hours_goal = STORE_DEFAULT_ACTIVE_HOURS_GOAL,
       .exercise_days = -1,
+      .battery_level = -1,
+      .battery_sync = 0,
+      .battery_status = BATTERY_STATUS_UNKNOWN,
+      .battery_name = "",
+      .overview_rows = STORE_DEFAULT_OVERVIEW,
       .page_order = STORE_DEFAULT_ORDER,
       .enabled_mask = 0,
       .flags = STORE_DEFAULT_FLAGS,
@@ -120,6 +125,17 @@ static bool read_number(DictionaryIterator *iter, uint32_t key, int32_t low, int
   return true;
 }
 
+/** The phone's word as the stored code, or -1 when it is not one of the six. */
+static int battery_status_code(const char *text) {
+  if (!text || !text[0]) return BATTERY_STATUS_UNKNOWN;
+  if (strcmp(text, "High") == 0) return BATTERY_STATUS_HIGH;
+  if (strcmp(text, "Medium") == 0) return BATTERY_STATUS_MEDIUM;
+  if (strcmp(text, "Low") == 0) return BATTERY_STATUS_LOW;
+  if (strcmp(text, "Empty") == 0) return BATTERY_STATUS_EMPTY;
+  if (strcmp(text, "Reconnect") == 0) return BATTERY_STATUS_RECONNECT;
+  return -1;
+}
+
 static HealthStatus status_from_text(const char *text) {
   if (text) {
     if (strcmp(text, "auth") == 0) return HEALTH_AUTH;
@@ -173,12 +189,12 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_ActiveHours, 0, LIMIT_ACTIVE_HOURS, true, &value)) {
-    s_summary.active_hours = (int16_t)value;
+    s_summary.active_hours = (int8_t)value;
     touched = true;
   }
   // Only a real 1..24 is a goal; a value outside it falls back to the default, as storage does.
   if (read_number(iter, MESSAGE_KEY_ActiveHoursGoal, 1, LIMIT_ACTIVE_HOURS, false, &value)) {
-    s_summary.active_hours_goal = (int16_t)value;
+    s_summary.active_hours_goal = (int8_t)value;
     touched = true;
   } else if (dict_find(iter, MESSAGE_KEY_ActiveHoursGoal)) {
     s_summary.active_hours_goal = STORE_DEFAULT_ACTIVE_HOURS_GOAL;
@@ -193,7 +209,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_SleepEfficiency, 0, LIMIT_PERCENT, true, &value)) {
-    s_summary.sleep_efficiency = (int16_t)value;
+    s_summary.sleep_efficiency = (int8_t)value;
     touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_LatestHeartRate, 0, LIMIT_HEART_RATE, true, &value)) {
@@ -217,7 +233,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_Calories, 0, LIMIT_CALORIES, true, &value)) {
-    s_summary.calories = value;
+    s_summary.calories = (int16_t)value;
     touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_SleepLight, 0, LIMIT_MINUTES, true, &value)) {
@@ -268,6 +284,15 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.vo2_max = (int16_t)value;
     touched = true;
   }
+  if (read_number(iter, MESSAGE_KEY_BatteryLevel, 0, LIMIT_BATTERY_LEVEL, true, &value)) {
+    s_summary.battery_level = (int8_t)value;
+    touched = true;
+  }
+  // 0 means the device never synced; the store and this check share one epoch window.
+  if (read_number(iter, MESSAGE_KEY_BatterySync, 0, LIMIT_BATTERY_SYNC, false, &value)) {
+    s_summary.battery_sync = value;
+    touched = true;
+  }
   if (read_number(iter, MESSAGE_KEY_EnabledMask, 0, 0x7FFFFFFF, false, &value)) {
     s_summary.enabled_mask = (uint32_t)value & ((1u << METRIC_COUNT) - 1u);
     touched = true;
@@ -297,6 +322,26 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
              tuple->value->cstring);
     touched = true;
   }
+  // A word outside the six the plugin sends is not a battery state, so it is dropped.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_BatteryStatus)) && tuple->type == TUPLE_CSTRING) {
+    int code = battery_status_code(tuple->value->cstring);
+    if (code >= 0) {
+      s_summary.battery_status = (uint8_t)code;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_BatteryName)) && tuple->type == TUPLE_CSTRING &&
+      strlen(tuple->value->cstring) <= 20) {
+    snprintf(s_summary.battery_name, sizeof(s_summary.battery_name), "%s",
+             tuple->value->cstring);
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_OverviewRows)) && tuple->type == TUPLE_CSTRING &&
+      strlen(tuple->value->cstring) <= 7 && storage_valid_overview_rows(tuple->value->cstring)) {
+    snprintf(s_summary.overview_rows, sizeof(s_summary.overview_rows), "%s",
+             tuple->value->cstring);
+    touched = true;
+  }
   if ((tuple = dict_find(iter, MESSAGE_KEY_HeartSeries)) && tuple->type == TUPLE_BYTE_ARRAY) {
     uint16_t length = tuple->length;
     if (length > sizeof(s_summary.heart_series)) length = sizeof(s_summary.heart_series);
@@ -310,7 +355,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     snprintf(s_summary.page_order, sizeof(s_summary.page_order), "%s", tuple->value->cstring);
     touched = true;
   }
-  if (read_number(iter, MESSAGE_KEY_Flags, 0, 0x7, false, &value)) {
+  if (read_number(iter, MESSAGE_KEY_Flags, 0, 0x0F, false, &value)) {
     s_summary.flags = (uint8_t)value;
     touched = true;
   }
@@ -378,7 +423,7 @@ void health_init(void) {
   s_series_day = s_summary.series_day;
   app_message_register_inbox_received(inbox_received);
   app_message_register_outbox_failed(outbox_failed);
-  // 46 keys ride together: the old 512-byte inbox was close to the limit once the metric
+  // 51 keys ride together: the old 512-byte inbox was close to the limit once the metric
   // values and their status text were added.
   app_message_open(1024, 128);
 }

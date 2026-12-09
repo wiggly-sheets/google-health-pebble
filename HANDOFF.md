@@ -127,7 +127,7 @@ This is a starting layout, not a hard rule. Keep the C watchapp, PKJS, plugin, a
 
 ### Screens
 
-Use three pages with wrap-around navigation. Every watch must work with buttons alone. Touch is an optional shortcut on Round 2 and Time 2.
+Use five pages with wrap-around navigation: Overview, Today, Sleep, Heart, and Battery. Every watch must work with buttons alone. Touch is an optional shortcut on Round 2 and Time 2.
 
 **Today**
 
@@ -151,7 +151,7 @@ Use three pages with wrap-around navigation. Every watch must work with buttons 
 - A clear "from Fitbit Air via Google Health" label, not "measured by this watch".
 - If the API has no heart-rate value, show "No recent reading" rather than zero.
 
-Page switching: Up and Down move between pages. Select refreshes. Back exits. On touch devices, horizontal swipe changes page and a tap on the status line refreshes.
+Page switching: Up and Down move between pages. Select refreshes. Back exits. On touch devices, a swipe changes page and a tap refreshes (bottom quarter by default, configurable).
 
 ### Layout rules
 
@@ -415,13 +415,14 @@ Use -1 for missing numeric values so zero remains a valid measurement. The watch
 1. Create a Google Cloud project.
 2. Enable the Google Health API.
 3. Configure the OAuth consent screen.
-4. Add the three read-only scopes:
+4. Add the four read-only scopes:
    - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
    - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
    - `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly`
+   - `https://www.googleapis.com/auth/googlehealth.settings.readonly`
 5. Create an OAuth client of type **Web server**.
 6. Set the authorized redirect URI to the app-store broker callback:
-   `https://appstore-api.rebble.com/api/oauth/broker/callback`
+   `https://appstore-api.repebble.com/api/oauth/broker/callback`
 7. Add test users while the app is in Testing.
 8. Move the app to In production when ready. Testing-mode refresh tokens expire after seven days, which would force weekly reconnection.
 
@@ -642,12 +643,12 @@ Flexible app notes:
 
 ### Milestone 0 — Google Health access spike
 
-Status: complete. Real Fitbit Air data returned for all approved metrics (steps, active zone minutes, sleep, heart rate, resting heart rate); exact field paths and units recorded in docs/API-NOTES.md and tools/spike.mjs.
+Status: complete. Real Fitbit Air data returned for all approved metrics (steps, active zone minutes, sleep, heart rate, resting heart rate); exact field paths and units recorded in tools/spike.mjs and docs/architecture.md.
 
 Goal: prove that a Google Cloud project can read the approved metrics for the Fitbit Air account.
 
 - Create the project and OAuth client.
-- Complete consent with the three scopes.
+- Complete consent with the four scopes, including `googlehealth.settings.readonly`.
 - Fetch steps, sleep, heart rate, and resting heart rate with curl.
 - Save sanitized fixtures.
 - Confirm the exact JSON field paths and units.
@@ -721,7 +722,7 @@ Gate: no crashes, no runaway battery drain, and all controls usable without touc
 
 ### Milestone 5 — Legacy platforms and release
 
-Status: 0.7.0 published unlisted on all seven platforms with the Overview page first, today's heart-rate line graph, exercise-days strip, metric grid with per-stat detection and toggles, text size (compact/regular/large), figure font choice (Bitham default, LECO, Roboto), always-visible page icons, warning pill for auth/offline/error, hour-and-minute data age, and refreshed store screenshots. Google app still in Testing with the developer as the only test user.
+Status: 1.0.0 is the release candidate, publish pending. It adds the Battery page (paired tracker name, percent, High/Medium/Low/Empty, last sync, colour-graded fill, reconnect hint until the settings scope is granted), five pages (Overview, Today, Sleep, Heart, Battery) all always on and reorderable, configurable Overview rows, a heartbeat animation toggle, the Heart BPM figure and its unit on one line, and a unit audit across every page. Storage is at version 16. Google app still in Testing with the developer as the only test user.
 
 - Add aplite, basalt, chalk, and diorite only if the build and plugin path work.
 - Run layout checks at 144x168 and 180x180.
@@ -837,7 +838,7 @@ The project is ready for a first release when:
 
 ## 19. First Actions
 
-1. Create the Google Cloud project and confirm the three scopes against a real Fitbit Air account.
+1. Create the Google Cloud project and confirm the four scopes against a real Fitbit Air account.
 2. Record sanitized fixtures for steps, active zone minutes, sleep, heart rate, and resting heart rate.
 3. Build a plugin-only spike with the Google OAuth connector. Do not build the watch UI yet.
 4. If the broker passes, scaffold the combined watchapp and plugin project from the `plugin-test` template.

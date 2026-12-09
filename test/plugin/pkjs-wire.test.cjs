@@ -171,8 +171,9 @@ function harness(options = {}) {
 
 function settings(values) {
   return {
-    pages: ['overview', 'today', 'sleep', 'heart'],
-    dots: true, time: true, battery: true,
+    pages: ['overview', 'today', 'sleep', 'heart', 'battery'],
+    dots: true, time: true, battery: true, heartbeat: true,
+    overviewRows: 'SLHAUF',
     theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham',
     swipe: 'horizontal', tap: 'bottom', units: 'auto',
     metrics: {},
@@ -322,8 +323,9 @@ test('pkjs: settings ride with every payload', () => {
   })));
   h.start().data({ updated_at: { timestamp: { value: 10 } }, status: { shortText: { text: 'ok' } } });
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'HSTO');
-  assert.strictEqual(payload.Flags, 2);
+  assert.strictEqual(payload.PageOrder, 'HSTOB');
+  assert.strictEqual(payload.Flags, 10);
+  assert.strictEqual(payload.OverviewRows, 'SLHAUF');
   assert.strictEqual(payload.Theme, 2);
   assert.strictEqual(payload.Accent, 4);
   assert.strictEqual(payload.TextSize, 2);
@@ -687,7 +689,7 @@ test('pkjs: a connect clear drops only the phone copy and tells the watch nothin
   const payload = h.lastSent();
   assert.strictEqual(payload.Steps, undefined);
   assert.strictEqual(payload.Status, undefined);
-  assert.strictEqual(payload.PageOrder, 'OTSH');
+  assert.strictEqual(payload.PageOrder, 'OTSHB');
 
   // With no cache at all the clear is still a success, so the page shows no warning.
   assert.strictEqual(
@@ -962,8 +964,8 @@ test('pkjs: the gap payload keeps the layout and the stored mask', () => {
 
   h.request();
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'HSTO');
-  assert.strictEqual(payload.Flags, 2);
+  assert.strictEqual(payload.PageOrder, 'HSTOB');
+  assert.strictEqual(payload.Flags, 10);
   assert.strictEqual(payload.EnabledMask, 1 << 8, 'the optional rows are not zeroed');
   assert.strictEqual(payload.Steps, undefined);
 
@@ -974,7 +976,7 @@ test('pkjs: the gap payload keeps the layout and the stored mask', () => {
   bare.sent.length = 0;
   bare.request();
   assert.strictEqual('EnabledMask' in bare.lastSent(), false);
-  assert.strictEqual(bare.lastSent().PageOrder, 'OTSH');
+  assert.strictEqual(bare.lastSent().PageOrder, 'OTSHB');
 });
 
 test('pkjs: a Request never replays a cache the plugin removed', () => {
@@ -990,7 +992,7 @@ test('pkjs: a Request never replays a cache the plugin removed', () => {
   const payload = h.lastSent();
   assert.strictEqual(payload.Steps, undefined, 'the removed readings stay removed');
   assert.strictEqual(payload.Status, undefined);
-  assert.strictEqual(payload.PageOrder, 'OTSH');
+  assert.strictEqual(payload.PageOrder, 'OTSHB');
 });
 
 test('pkjs: an error after the plugin removed the key does not revive old readings', () => {
@@ -1085,4 +1087,168 @@ test('pkjs: a refresh that never answers times out after twenty seconds', () => 
 
   h.refresh();
   assert.strictEqual(calls, 2, 'the stuck refresh was cleared, so a new one can start');
+});
+
+// ------------------------------------------------------------------ pages and heartbeat
+
+test('pkjs: five page letters reach the watch, and a four-letter order upgrades', () => {
+  const legacy = harness();
+  legacy.store.set(SETTINGS_KEY, JSON.stringify(settings({
+    pages: ['sleep', 'heart', 'overview', 'today'],
+    heartbeat: false,
+  })));
+  legacy.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(legacy.lastSent().PageOrder, 'SHOTB', 'battery is appended, not reset');
+  assert.strictEqual(legacy.lastSent().Flags, 7, 'dots, time and battery stay on, heartbeat off');
+
+  const full = harness();
+  full.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(full.lastSent().PageOrder, 'OTSHB');
+  assert.strictEqual(full.lastSent().Flags, 15, 'dots 1, time 2, battery 4, heartbeat 8');
+});
+
+test('pkjs: heartbeat defaults on and rides in Flags bit 8', () => {
+  const bare = harness();
+  bare.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(bare.lastSent().Flags & 8, 8, 'default on');
+
+  const off = harness();
+  off.store.set(SETTINGS_KEY, JSON.stringify(settings({ heartbeat: false })));
+  off.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(off.lastSent().Flags & 8, 0);
+  assert.strictEqual(off.lastSent().Flags, 7, 'the other three bits are untouched');
+});
+
+// ------------------------------------------------------------------ overview rows
+
+test('pkjs: OverviewRows is validated, deduped and defaults when unusable', () => {
+  const cases = [
+    ['SLHAUF', 'SLHAUF'],
+    ['FUALHS', 'FUALHS'],
+    ['SSHH', 'SH'],
+    ['sh', 'SH'],
+    ['SHX', 'SH'],
+    ['', 'SLHAUF'],
+    ['XYZ', 'SLHAUF'],
+    [undefined, 'SLHAUF'],
+  ];
+  for (const [value, expected] of cases) {
+    const h = harness();
+    h.store.set(SETTINGS_KEY, JSON.stringify(settings({ overviewRows: value })));
+    h.start().data({ status: { shortText: { text: 'ok' } } });
+    assert.strictEqual(h.lastSent().OverviewRows, expected, String(value));
+  }
+});
+
+test('pkjs: a settings-only payload carries OverviewRows and the page order', () => {
+  const h = harness();
+  h.store.set(SETTINGS_KEY, JSON.stringify(settings({
+    pages: ['today', 'overview', 'sleep', 'heart', 'battery'],
+    overviewRows: 'HUS',
+    heartbeat: false,
+  })));
+  // No cached summary at all, so the settings travel alone.
+  h.start().request();
+  const payload = h.lastSent();
+  assert.strictEqual(payload.PageOrder, 'TOSHB');
+  assert.strictEqual(payload.OverviewRows, 'HUS');
+  assert.strictEqual(payload.Flags, 7);
+  assert.strictEqual(payload.Steps, undefined);
+});
+
+// ------------------------------------------------------------------ battery
+
+const BATTERY_PROPERTIES = {
+  battery_level: { numericValue: { value: 63 }, shortText: { text: '63%' } },
+  battery_status: { shortText: { text: 'Medium' } },
+  battery_sync: { timestamp: { value: 1733700600 }, shortText: { text: '11:30' } },
+  battery_name: { shortText: { text: 'Fitbit Air' } },
+};
+
+test('pkjs: the four battery properties reach their AppMessage keys', () => {
+  const h = harness();
+  h.start().data({
+    ...BATTERY_PROPERTIES,
+    updated_at: { timestamp: { value: 1733700000 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.BatteryLevel, 63);
+  assert.strictEqual(payload.BatteryStatus, 'Medium');
+  assert.strictEqual(payload.BatterySync, 1733700600);
+  assert.strictEqual(payload.BatteryName, 'Fitbit Air');
+
+  // The cache keeps them too, so a resend carries the same battery.
+  const cached = JSON.parse(h.store.get(CACHE_KEY));
+  assert.strictEqual(cached.BatteryLevel, 63);
+  assert.strictEqual(cached.BatteryStatus, 'Medium');
+  assert.strictEqual(cached.BatterySync, 1733700600);
+  assert.strictEqual(cached.BatteryName, 'Fitbit Air');
+});
+
+test('pkjs: a missing battery property reads as unavailable, never zero', () => {
+  const h = harness();
+  h.start().data({
+    battery_level: { numericValue: { value: 0 } },
+    battery_sync: { timestamp: { value: 0 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.BatteryLevel, 0, 'an empty battery is a real level');
+  assert.strictEqual(payload.BatterySync, 0);
+  assert.strictEqual(payload.BatteryStatus, '');
+  assert.strictEqual(payload.BatteryName, '');
+
+  const blank = harness();
+  blank.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(blank.lastSent().BatteryLevel, -1);
+  assert.strictEqual(blank.lastSent().BatterySync, 0);
+});
+
+test('pkjs: the reconnect hint survives an error payload', () => {
+  const h = harness();
+  h.start().data({
+    ...BATTERY_PROPERTIES,
+    battery_level: { numericValue: { value: -1 }, shortText: { text: '' } },
+    battery_status: { shortText: { text: 'Reconnect' } },
+    battery_name: { shortText: { text: '' } },
+    status: { shortText: { text: 'ok' } },
+  });
+  assert.strictEqual(h.lastSent().BatteryStatus, 'Reconnect');
+
+  h.error({ code: 'OFFLINE' });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'offline');
+  assert.strictEqual(payload.BatteryLevel, -1);
+  assert.strictEqual(payload.BatteryStatus, 'Reconnect', 'the hint outlives a failed fetch');
+  assert.strictEqual(payload.BatterySync, 1733700600);
+  assert.strictEqual(payload.BatteryName, '', 'a reconnect has no model name yet');
+});
+
+test('pkjs: a disconnect clear zeroes the battery keys', () => {
+  const h = harness();
+  h.start().data({
+    ...BATTERY_PROPERTIES,
+    updated_at: { timestamp: { value: 10 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  assert.strictEqual(h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 }).ok, true);
+  const payload = h.lastSent();
+  assert.strictEqual(payload.BatteryLevel, -1);
+  assert.strictEqual(payload.BatteryStatus, '');
+  assert.strictEqual(payload.BatterySync, 0);
+  assert.strictEqual(payload.BatteryName, '');
+  assert.strictEqual(payload.Status, 'auth');
+});
+
+test('pkjs: a battery-only payload leaves the other readings unavailable', () => {
+  const h = harness();
+  h.start().data({
+    ...BATTERY_PROPERTIES,
+    status: { shortText: { text: 'ok' } },
+  });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.BatteryLevel, 63);
+  assert.strictEqual(payload.Steps, -1);
+  assert.strictEqual(payload.UpdatedAt, 0);
 });

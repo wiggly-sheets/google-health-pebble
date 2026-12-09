@@ -4,89 +4,74 @@ static GPoint at(GPoint origin, int size, int x, int y) {
   return GPoint(origin.x + size * x / 100, origin.y + size * y / 100);
 }
 
+// Masks are 14 px wide, one bit per pixel, so a glyph costs 2 bytes a row instead of 15. The
+// leftmost column is the top bit; the comment on each row is the art it encodes.
+#define ICON_WIDTH 14
+
+/** One mask renderer shared by the pixel-art glyphs. */
+static void draw_mask(GContext *ctx, GPoint origin, int size, const uint16_t *rows, int rows_count,
+                      int scale) {
+  int ox = origin.x;
+  int oy = origin.y + (size - rows_count * scale) / 2;
+  for (int y = 0; y < rows_count; y++) {
+    int x = 0;
+    while (x < ICON_WIDTH) {
+      if ((rows[y] >> (ICON_WIDTH - 1 - x)) & 1u) {
+        int run = 1;
+        while (x + run < ICON_WIDTH && ((rows[y] >> (ICON_WIDTH - 1 - x - run)) & 1u)) run++;
+        graphics_fill_rect(ctx, GRect(ox + x * scale, oy + y * scale, run * scale, scale), 0,
+                           GCornerNone);
+        x += run;
+      } else {
+        x++;
+      }
+    }
+  }
+}
+
 // Pixel art, because scaled circles and rects turn into beans or a mushroom at watch
 // sizes. Rows: four toes, wide ball, arch on the inner edge, round heel.
-static const char *const FOOT_ROWS[] = {
-    ".XX..XX..XX.XX",
-    ".XX..XX..XX.XX",
-    ".XX..XX..XX.XX",
-    "..XXXXXXXXXX..",
-    ".XXXXXXXXXXXX.",
-    ".XXXXXXXXXXXX.",
-    ".XXXXXXXXXXXX.",
-    "..XXXXXXXXXX..",
-    "...XXXXXXXX...",
-    "....XXXXXXX...",
-    "...XXXXXXXX...",
-    "..XXXXXXXXXX..",
-    "..XXXXXXXXXX..",
-    "...XXXXXXXX...",
-    "...XXXXXXXX...",
-    "....XXXXXX....",
+static const uint16_t FOOT_ROWS[] = {
+    0x199b,  // .XX..XX..XX.XX
+    0x199b,  // .XX..XX..XX.XX
+    0x199b,  // .XX..XX..XX.XX
+    0x0ffc,  // ..XXXXXXXXXX..
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x0ffc,  // ..XXXXXXXXXX..
+    0x07f8,  // ...XXXXXXXX...
+    0x03f8,  // ....XXXXXXX...
+    0x07f8,  // ...XXXXXXXX...
+    0x0ffc,  // ..XXXXXXXXXX..
+    0x0ffc,  // ..XXXXXXXXXX..
+    0x07f8,  // ...XXXXXXXX...
+    0x07f8,  // ...XXXXXXXX...
+    0x03f0,  // ....XXXXXX....
 };
 
 /** One footprint. size is the glyph height; the mask scales by whole pixels only. */
 void icons_draw_steps(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
   (void)background;
   graphics_context_set_fill_color(ctx, colour);
-
   int rows = sizeof(FOOT_ROWS) / sizeof(FOOT_ROWS[0]);
-  int scale = size >= rows * 2 ? 2 : 1;
-  int ox = origin.x;
-  int oy = origin.y + (size - rows * scale) / 2;
-  for (int y = 0; y < rows; y++) {
-    const char *row = FOOT_ROWS[y];
-    int x = 0;
-    while (row[x]) {
-      if (row[x] == 'X') {
-        int run = 1;
-        while (row[x + run] == 'X') run++;
-        graphics_fill_rect(ctx, GRect(ox + x * scale, oy + y * scale, run * scale, scale), 0,
-                           GCornerNone);
-        x += run;
-      } else {
-        x++;
-      }
-    }
-  }
+  draw_mask(ctx, origin, size, FOOT_ROWS, rows, size >= rows * 2 ? 2 : 1);
 }
 
 // A barbell reads as activity at 16 px where a walking figure turns to mush: two plates, a bar.
-static const char *const CLOCK_ROWS[] = {
-    "....XXXXXX....",
-    "..XX......XX..",
-    ".X..........X.",
-    "X......X.....X",
-    "X......X.....X",
-    "X......XXX...X",
-    "X............X",
-    "X............X",
-    ".X..........X.",
-    "..XX......XX..",
-    "....XXXXXX....",
+static const uint16_t CLOCK_ROWS[] = {
+    0x03f0,  // ....XXXXXX....
+    0x0c0c,  // ..XX......XX..
+    0x1002,  // .X..........X.
+    0x2041,  // X......X.....X
+    0x2041,  // X......X.....X
+    0x2071,  // X......XXX...X
+    0x2001,  // X............X
+    0x2001,  // X............X
+    0x1002,  // .X..........X.
+    0x0c0c,  // ..XX......XX..
+    0x03f0,  // ....XXXXXX....
 };
-
-/** One mask renderer shared by the pixel-art glyphs. */
-static void draw_mask(GContext *ctx, GPoint origin, int size, const char *const *rows, int rows_count,
-                      int scale) {
-  int ox = origin.x;
-  int oy = origin.y + (size - rows_count * scale) / 2;
-  for (int y = 0; y < rows_count; y++) {
-    const char *row = rows[y];
-    int x = 0;
-    while (row[x]) {
-      if (row[x] == 'X') {
-        int run = 1;
-        while (row[x + run] == 'X') run++;
-        graphics_fill_rect(ctx, GRect(ox + x * scale, oy + y * scale, run * scale, scale), 0,
-                           GCornerNone);
-        x += run;
-      } else {
-        x++;
-      }
-    }
-  }
-}
 
 void icons_draw_clock(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
   (void)background;
@@ -96,19 +81,19 @@ void icons_draw_clock(GContext *ctx, GPoint origin, int size, GColor colour, GCo
   draw_mask(ctx, origin, size, CLOCK_ROWS, rows, scale);
 }
 
-static const char *const WARNING_ROWS[] = {
-    "..............",
-    "......XX......",
-    ".....XXXX.....",
-    ".....XXXX.....",
-    "....XXXXXX....",
-    "....XXXXXX....",
-    "...XXXXXXXX...",
-    "...XXXXXXXX...",
-    "..XXXXXXXXXX..",
-    "..XXXXXXXXXX..",
-    ".XXXXXXXXXXXX.",
-    "..............",
+static const uint16_t WARNING_ROWS[] = {
+    0x0000,  // ..............
+    0x00c0,  // ......XX......
+    0x01e0,  // .....XXXX.....
+    0x01e0,  // .....XXXX.....
+    0x03f0,  // ....XXXXXX....
+    0x03f0,  // ....XXXXXX....
+    0x07f8,  // ...XXXXXXXX...
+    0x07f8,  // ...XXXXXXXX...
+    0x0ffc,  // ..XXXXXXXXXX..
+    0x0ffc,  // ..XXXXXXXXXX..
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x0000,  // ..............
 };
 
 /** Solid triangle with the exclamation cut out in the background colour. */
@@ -125,40 +110,22 @@ void icons_draw_warning(GContext *ctx, GPoint origin, int size, GColor colour, G
                      GCornerNone);
 }
 
-static const char *const BARBELL_ROWS[] = {
-    "..............",
-    ".XXX......XXX.",
-    ".XXX......XXX.",
-    "XXXXXXXXXXXXXX",
-    "XXXXXXXXXXXXXX",
-    ".XXX......XXX.",
-    ".XXX......XXX.",
-    "..............",
+static const uint16_t BARBELL_ROWS[] = {
+    0x0000,  // ..............
+    0x1c0e,  // .XXX......XXX.
+    0x1c0e,  // .XXX......XXX.
+    0x3fff,  // XXXXXXXXXXXXXX
+    0x3fff,  // XXXXXXXXXXXXXX
+    0x1c0e,  // .XXX......XXX.
+    0x1c0e,  // .XXX......XXX.
+    0x0000,  // ..............
 };
 
 void icons_draw_active(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
   (void)background;
   graphics_context_set_fill_color(ctx, colour);
-
   int rows = sizeof(BARBELL_ROWS) / sizeof(BARBELL_ROWS[0]);
-  int scale = size >= rows * 2 + 8 ? 2 : 1;
-  int ox = origin.x;
-  int oy = origin.y + (size - rows * scale) / 2;
-  for (int y = 0; y < rows; y++) {
-    const char *row = BARBELL_ROWS[y];
-    int x = 0;
-    while (row[x]) {
-      if (row[x] == 'X') {
-        int run = 1;
-        while (row[x + run] == 'X') run++;
-        graphics_fill_rect(ctx, GRect(ox + x * scale, oy + y * scale, run * scale, scale), 0,
-                           GCornerNone);
-        x += run;
-      } else {
-        x++;
-      }
-    }
-  }
+  draw_mask(ctx, origin, size, BARBELL_ROWS, rows, size >= rows * 2 + 8 ? 2 : 1);
 }
 
 void icons_draw_sleep(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {

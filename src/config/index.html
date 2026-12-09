@@ -68,6 +68,7 @@
   }
   .page-item.dragging { opacity: .5; }
   .page-item .name { flex: 1; font-weight: 600; font-size: 15px; }
+  .page-item input[type=checkbox] { width: 22px; height: 22px; flex: none; }
   .page-item button {
     min-width: 44px; min-height: 44px; padding: 6px 8px; font-size: 16px;
     background: transparent; color: var(--fg); border-color: var(--line);
@@ -104,8 +105,14 @@
 
   <section class="card" aria-labelledby="pagesTitle">
     <h2 id="pagesTitle">Pages</h2>
-    <p class="hint">Drag a page, or use the arrows, to change the order. All four pages stay on.</p>
+    <p class="hint">Drag a page, or use the arrows, to change the order. All five pages stay on.</p>
     <ul id="pageList" class="pages"></ul>
+  </section>
+
+  <section class="card" aria-labelledby="overviewTitle">
+    <h2 id="overviewTitle">Overview rows</h2>
+    <p class="hint">Choose the readings on Overview and their order. One row always stays on.</p>
+    <div id="overviewRows"></div>
   </section>
 
   <section class="card" aria-labelledby="displayTitle">
@@ -121,6 +128,10 @@
     <div class="row">
       <label for="battery">Battery in header</label>
       <input id="battery" class="settings-input" type="checkbox">
+    </div>
+    <div class="row">
+      <label for="heartbeat">Heartbeat animation</label>
+      <input id="heartbeat" class="settings-input" type="checkbox">
     </div>
     <label for="theme">Theme</label>
     <select id="theme" class="settings-input">
@@ -217,17 +228,20 @@
   <section class="card" aria-labelledby="shownTitle">
     <h2 id="shownTitle">What your watch shows</h2>
     <ul>
-      <li>Steps today and your step goal</li>
-      <li>Active zone minutes</li>
+      <li>Steps, distance, floors, active minutes, and active hours</li>
+      <li>Active zone minutes, sleep stages, and exercise days</li>
       <li>Last sleep duration and efficiency</li>
-      <li>Latest heart rate and resting heart rate</li>
+      <li>Latest and resting heart rate, plus a day heart-rate graph</li>
+      <li>Blood oxygen, skin temperature, respiratory rate, weight, and VO2 max when available</li>
+      <li>Paired-device battery, status, and last sync</li>
+      <li>Last-updated time and connection status</li>
     </ul>
     <p class="hint">Data comes from the connected Google Health account, whichever device or app writes to it. It is cached on your phone and watch, and updates about every 5 minutes while the watch app is open.</p>
   </section>
 
   <section class="card" aria-labelledby="privacyTitle">
     <h2 id="privacyTitle">Privacy</h2>
-    <p class="detail">Google Health is asked for read-only access to daily activity, sleep, and heart-rate data. Your tokens are stored in the Pebble app secure storage. No data is sent anywhere else.</p>
+    <p class="detail">Google Health is asked for read-only access to activity and fitness, sleep, health metrics and measurements (including blood oxygen, skin temperature, weight, VO2 max, respiratory rate, and HRV), and paired-device settings. The Pebble OAuth broker at appstore-api.rebble.com exchanges sign-in tokens with Google; readings go directly to health.googleapis.com. Tokens stay in the Pebble app secure storage until you disconnect. No health data is sent anywhere else.</p>
     <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Manage Google access</a>
     <p id="accessHint" class="hint" hidden></p>
   </section>
@@ -241,14 +255,22 @@
 
   // Not injected by the build: bump this with package.json on every release (test/plugin/
   // config-static.test.cjs fails when the two disagree).
-  var VERSION = '0.7.0';
+  var VERSION = '1.0.0';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
   var CONNECT_LABEL = 'Connect with Google';
 
-  var PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
-  var PAGE_LABELS = { overview: 'Overview', today: 'Today', sleep: 'Sleep', heart: 'Heart' };
+  var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery'];
+  var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B' };
+  var PAGE_LABELS = {
+    overview: 'Overview', today: 'Today', sleep: 'Sleep', heart: 'Heart', battery: 'Battery'
+  };
+  var OVERVIEW_LETTERS = ['S', 'L', 'H', 'A', 'U', 'F'];
+  var OVERVIEW_LABELS = {
+    S: 'Steps', L: 'Sleep', H: 'Heart', A: 'Active minutes', U: 'Active hours', F: 'Floors'
+  };
+  var OVERVIEW_ROW_DEFAULT = 'SLHAUF';
   var THEMES = ['auto', 'dark', 'light'];
   var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
   var TEXTS = ['compact', 'regular', 'large'];
@@ -281,7 +303,8 @@
       keys: ['resting_heart_rate', 'hrv', 'weight', 'vo2_max'] }
   ];
   var DEFAULT_SETTINGS = {
-    pages: PAGE_IDS.slice(), dots: true, time: true, battery: true,
+    pages: PAGE_IDS.slice(), dots: true, time: true, battery: true, heartbeat: true,
+    overviewRows: OVERVIEW_ROW_DEFAULT,
     theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham', heartDevice: '',
     swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined
   };
@@ -306,6 +329,8 @@
   var dotsEl = $('dots');
   var clockEl = $('clock');
   var batteryEl = $('battery');
+  var heartbeatEl = $('heartbeat');
+  var overviewRowsEl = $('overviewRows');
   var themeEl = $('theme');
   var textSizeEl = $('textSize');
   var fontEl = $('font');
@@ -347,6 +372,7 @@
   function cloneSettings(value) {
     return {
       pages: value.pages.slice(), dots: value.dots, time: value.time, battery: value.battery,
+      heartbeat: value.heartbeat, overviewRows: value.overviewRows,
       theme: value.theme, accent: value.accent, textSize: value.textSize, font: value.font,
       heartDevice: value.heartDevice,
       swipe: value.swipe, tap: value.tap, units: value.units,
@@ -365,13 +391,22 @@
     return true;
   }
 
+  /** A stored four-page order predates Battery, so Battery joins at the end. */
+  function normalisePages(pages) {
+    var list = Array.isArray(pages) ? pages.slice() : [];
+    if (list.length === PAGE_IDS.length - 1) list.push('battery');
+    return validPages(list) ? list : PAGE_IDS.slice();
+  }
+
   function normalise(raw) {
     var source = raw && typeof raw === 'object' ? raw : {};
     return {
-      pages: validPages(source.pages) ? source.pages.slice() : PAGE_IDS.slice(),
+      pages: normalisePages(source.pages),
       dots: typeof source.dots === 'boolean' ? source.dots : true,
       time: typeof source.time === 'boolean' ? source.time : true,
       battery: typeof source.battery === 'boolean' ? source.battery : true,
+      heartbeat: typeof source.heartbeat === 'boolean' ? source.heartbeat : true,
+      overviewRows: normaliseOverviewRows(source.overviewRows),
       theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
       accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
       textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
@@ -388,6 +423,36 @@
   function wholeInRange(value, min, max, fallback) {
     var number = Number(value);
     return number === Math.floor(number) && number >= min && number <= max ? number : fallback;
+  }
+
+  /** The rows string lists only the enabled rows, in draw order. */
+  function normaliseOverviewRows(raw) {
+    if (typeof raw !== 'string') return OVERVIEW_ROW_DEFAULT;
+    var rows = '';
+    for (var i = 0; i < raw.length; i += 1) {
+      var letter = raw.charAt(i).toUpperCase();
+      if (OVERVIEW_LETTERS.indexOf(letter) >= 0 && rows.indexOf(letter) < 0) rows += letter;
+    }
+    return rows || OVERVIEW_ROW_DEFAULT;
+  }
+
+  /** Turning on appends the row last; turning off the only row leaves it on. */
+  function overviewRowsWith(rows, letter, on) {
+    if (OVERVIEW_LETTERS.indexOf(letter) < 0) return rows;
+    var has = rows.indexOf(letter) >= 0;
+    if (on) return has ? rows : rows + letter;
+    if (!has || rows.length === 1) return rows;
+    return rows.replace(letter, '');
+  }
+
+  function moveOverviewRow(rows, letter, delta) {
+    var from = rows.indexOf(letter);
+    var to = from + delta;
+    if (from < 0 || to < 0 || to >= rows.length) return rows;
+    var list = rows.split('');
+    list.splice(from, 1);
+    list.splice(to, 0, letter);
+    return list.join('');
   }
 
   /** Undefined means "not chosen yet"; the plugin then detects on its next refresh. */
@@ -450,7 +515,7 @@
     var focus = null;
     var active = document.activeElement;
     var activeItem = active && active.closest ? active.closest('.page-item') : null;
-    if (activeItem && active.dataset && active.dataset.move) {
+    if (activeItem && active && active.dataset && active.dataset.move) {
       focus = { page: activeItem.dataset.page, move: active.dataset.move };
     }
 
@@ -499,6 +564,63 @@
     }
   }
 
+  function renderOverviewRows() {
+    // Saved order first, then the disabled rows in the canonical order.
+    var hidden = OVERVIEW_LETTERS.filter(function (letter) {
+      return settings.overviewRows.indexOf(letter) < 0;
+    });
+    var order = settings.overviewRows.split('').concat(hidden);
+    var active = document.activeElement;
+    var focus = null;
+    if (active && active.dataset && active.dataset.row) {
+      // A moved row or a toggled box is rebuilt, so put focus back on the same control.
+      focus = { row: active.dataset.row, move: active.dataset.move || '', box: !active.dataset.move };
+    }
+
+    overviewRowsEl.textContent = '';
+    order.forEach(function (letter, index) {
+      var on = settings.overviewRows.indexOf(letter) >= 0;
+      var row = document.createElement('div');
+      row.className = 'page-item';
+      row.dataset.row = letter;
+
+      var box = document.createElement('input');
+      box.type = 'checkbox';
+      box.id = 'overview-' + letter;
+      box.className = 'settings-input';
+      box.dataset.row = letter;
+      box.checked = on;
+      box.disabled = !settingsReady;
+
+      var name = document.createElement('label');
+      name.className = 'name';
+      name.setAttribute('for', box.id);
+      name.textContent = OVERVIEW_LABELS[letter] || letter;
+
+      row.appendChild(box);
+      row.appendChild(name);
+      ['up', 'down'].forEach(function (move) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.row = letter;
+        button.dataset.move = move;
+        button.setAttribute('aria-label', 'Move ' + name.textContent + ' ' + move);
+        button.textContent = move === 'up' ? '\u25B2' : '\u25BC';
+        var edge = move === 'up' ? 0 : settings.overviewRows.length - 1;
+        button.disabled = !settingsReady || !on || index === edge;
+        row.appendChild(button);
+      });
+      overviewRowsEl.appendChild(row);
+    });
+
+    if (focus) {
+      var restored = overviewRowsEl.querySelector(focus.box ?
+        'input[data-row="' + focus.row + '"]' :
+        'button[data-row="' + focus.row + '"][data-move="' + focus.move + '"]');
+      if (restored) restored.focus();
+    }
+  }
+
   function renderDevices() {
     var current = settings.heartDevice;
     var names = devices.slice();
@@ -520,9 +642,11 @@
 
   function renderSettings() {
     renderPageList();
+    renderOverviewRows();
     dotsEl.checked = settings.dots;
     clockEl.checked = settings.time;
     batteryEl.checked = settings.battery;
+    heartbeatEl.checked = settings.heartbeat;
     themeEl.value = settings.theme;
     accentEl.value = settings.accent;
     textSizeEl.value = settings.textSize;
@@ -649,6 +773,32 @@
     movePage(from, to);
   });
 
+  overviewRowsEl.addEventListener('click', function (event) {
+    var button = event.target && event.target.closest ? event.target.closest('button[data-move]') : null;
+    if (!button) return;
+    var rows = moveOverviewRow(settings.overviewRows, button.dataset.row,
+      button.dataset.move === 'up' ? -1 : 1);
+    if (rows === settings.overviewRows) return;
+    settings.overviewRows = rows;
+    renderOverviewRows();
+    queueSettingsSave();
+  });
+
+  overviewRowsEl.addEventListener('change', function (event) {
+    var box = event.target;
+    if (!box || !box.dataset || !box.dataset.row) return;
+    var rows = overviewRowsWith(settings.overviewRows, box.dataset.row, box.checked === true);
+    if (rows === settings.overviewRows) {
+      // The last enabled row stays on, so the box goes back to its saved state.
+      box.checked = settings.overviewRows.indexOf(box.dataset.row) >= 0;
+      showSettingsMsg('Keep at least one Overview row.');
+      return;
+    }
+    settings.overviewRows = rows;
+    renderOverviewRows();
+    queueSettingsSave();
+  });
+
   dotsEl.addEventListener('change', function () {
     settings.dots = dotsEl.checked;
     queueSettingsSave();
@@ -659,6 +809,10 @@
   });
   batteryEl.addEventListener('change', function () {
     settings.battery = batteryEl.checked;
+    queueSettingsSave();
+  });
+  heartbeatEl.addEventListener('change', function () {
+    settings.heartbeat = heartbeatEl.checked;
     queueSettingsSave();
   });
   themeEl.addEventListener('change', function () {

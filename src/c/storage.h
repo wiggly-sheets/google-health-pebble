@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 14
+#define STORE_VERSION 16
 
 // Accepted ranges for the numeric readings. health.c drops an AppMessage value outside its
 // range; storage_load() clamps a stored one into the same range, so both layers agree.
@@ -24,10 +24,13 @@
 #define LIMIT_EXERCISE_MASK 127
 #define LIMIT_UPDATED_AT 2000000000  // 2033; a later stamp is a torn record, not a reading
 #define LIMIT_SERIES_DAY 50000  // day_index() of LIMIT_UPDATED_AT stays under this
+#define LIMIT_BATTERY_LEVEL 100
+#define LIMIT_BATTERY_SYNC LIMIT_UPDATED_AT  // an epoch stamp, so the same window applies
 
 // Settings defaults, also used when an old-version record is discarded.
-#define STORE_DEFAULT_ORDER "OTSH"
-#define STORE_DEFAULT_FLAGS 0x7
+#define STORE_DEFAULT_ORDER "OTSHB"
+#define STORE_DEFAULT_FLAGS 0x0F
+#define STORE_DEFAULT_OVERVIEW "SLHAUF"
 #define STORE_DEFAULT_ACTIVE_HOURS_GOAL 9
 
 // EnabledMask bits, in the same order as the keys of gh.settings.metrics.
@@ -49,6 +52,15 @@
 #define METRIC_EXERCISE_DAYS 15
 #define METRIC_COUNT 16
 
+// Battery state as the phone words it. The stored form is this code, so a corrupt record can be
+// narrowed to "unknown" and the UI turns a code back into the word it draws.
+#define BATTERY_STATUS_UNKNOWN 0
+#define BATTERY_STATUS_HIGH 1
+#define BATTERY_STATUS_MEDIUM 2
+#define BATTERY_STATUS_LOW 3
+#define BATTERY_STATUS_EMPTY 4
+#define BATTERY_STATUS_RECONNECT 5
+
 // Unknown values are -1, except skin_temp_delta: -1 is a real reading there, so it uses
 // INT16_MIN instead. Same convention as the AppMessage payload.
 typedef struct {
@@ -57,14 +69,13 @@ typedef struct {
   int32_t updated_at;
   int32_t series_day;       // day_index() of the accepted heart curve, -1 when there is none
   int32_t distance_m;       // metres today, -1 when unknown
-  int32_t calories;         // kcal today, -1 when unknown
   int32_t weight_g;         // grams, -1 when unknown
+  int32_t battery_sync;     // epoch seconds of the last device sync, 0 when unknown
   int16_t active_zone_minutes;
   int16_t zone_fat_burn;   // active-zone minutes per intensity, -1 when unknown
   int16_t zone_cardio;
   int16_t zone_peak;
   int16_t sleep_minutes;
-  int16_t sleep_efficiency;
   int16_t latest_heart_rate;
   int16_t resting_heart_rate;
   int16_t sleep_light;     // sleep stage minutes, -1 when unknown
@@ -79,15 +90,20 @@ typedef struct {
   int16_t respiratory_rate; // tenths of a breath per minute, e.g. 145; -1 unknown
   int16_t hrv;              // milliseconds, -1 unknown
   int16_t vo2_max;          // tenths of ml/kg/min, e.g. 442; -1 unknown
-  int16_t active_hours;     // local hours today with 250+ steps, -1 unknown
-  int16_t active_hours_goal;  // hours to reach, 9 by default
   int16_t exercise_days;    // Mon-first bitmask of days with exercise this week, -1 unknown
+  int16_t calories;         // kcal today, -1 when unknown
   char source[21];        // 20 characters plus the terminator
   char resting_source[21];
+  char battery_name[21];   // 20 characters plus the terminator, as the plugin sends it
+  uint8_t battery_status;  // BATTERY_STATUS_* code, 0 when unknown
+  char overview_rows[7];    // Overview row letters, e.g. "SLHAUF", six plus the terminator
+  char page_order[6];  // 'O', 'T', 'S', 'H', 'B' in the chosen order, always all five
   uint8_t heart_series[24];  // today's average bpm per local hour, 0 = no reading that hour
-  char page_order[5];  // 'O', 'T', 'S', 'H' in the chosen order, always all four
-  uint32_t enabled_mask;  // METRIC_* bits from gh.settings.metrics
-  uint8_t flags;       // bit 1 dots, bit 2 time, bit 4 battery
+  uint16_t enabled_mask;  // METRIC_* bits from gh.settings.metrics, one per bit
+  int8_t sleep_efficiency;  // percent, -1 when unknown
+  int8_t active_hours;      // local hours today with 250+ steps, -1 unknown
+  int8_t active_hours_goal;  // hours to reach, 9 by default
+  uint8_t flags;       // bit 1 dots, bit 2 time, bit 4 battery, bit 8 heartbeat
   uint8_t theme;       // 0 auto, 1 dark, 2 light
   uint8_t text_size;   // 0 compact, 1 regular, 2 large
   uint8_t font;        // 0 LECO, 1 Bitham, 2 Roboto
@@ -95,12 +111,19 @@ typedef struct {
   uint8_t swipe;       // 0 horizontal, 1 vertical, 2 both
   uint8_t tap;         // 0 bottom quarter, 1 anywhere, 2 off
   uint8_t units;       // 0 auto (system locale), 1 metric, 2 imperial
+  int8_t battery_level;  // percent, -1 when unknown
   uint16_t checksum;   // integrity hash over every other field, written by storage_save()
   uint8_t version;
 } Summary;
 
-/** PageOrder must be all four letters, each exactly once; anything else is not a page order. */
+/** PageOrder must be all five letters, each exactly once; anything else is not an order. */
 bool storage_valid_page_order(const char *text);
+
+/**
+ * OverviewRows must be 1..6 distinct letters of S, L, H, A, U, F: a row that repeats or names
+ * nothing would draw the page twice or not at all.
+ */
+bool storage_valid_overview_rows(const char *text);
 
 /** Local calendar day as a comparable number, -1 when the stamp is missing. */
 int32_t storage_day_index(time_t when);

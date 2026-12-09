@@ -30,8 +30,12 @@ var ACCOUNT_KEY = 'gh.accountEpoch';
 // so the plugin clears it too: a lost config-side clear would leave old readings.
 var LAST_MESSAGE_KEY = 'gh.lastAppMessage';
 
-var PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
-var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H' };
+var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery'];
+var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B' };
+// A stored order saved before the Battery page existed, or one naming an unknown page.
+var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
+// Overview rows, in default order: Steps, Sleep, Heart, Active minutes, Active hours, Floors.
+var OVERVIEW_ROWS = 'SLHAUF';
 var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
@@ -49,9 +53,13 @@ var METRIC_KEYS = [
 var DEVICE_MAX = 64;
 var DEVICE_DISPLAY_MAX = 20;
 var DEVICES_MAX = 32;
+var BATTERY_NAME_MAX = 20;
+var BATTERY_STATUSES = ['High', 'Medium', 'Low', 'Empty'];
 
 // The five summary requests in loadSummary(); everything after them is optional.
 var CORE = 5;
+// The paired-devices request is optional too, and never decides the summary's state.
+var BATTERY_INDEX = 18;
 // Request index -> the gh.settings.metrics keys it produces. An empty list always runs: the
 // hourly heart line feeds the Heart page, which always draws.
 var REQUEST_METRICS = [
@@ -73,12 +81,16 @@ var REQUEST_METRICS = [
   [],
   ['active_hours'],
   ['exercise_days'],
+  [],
 ];
 // Only these metrics change what the plugin fetches. The core-backed ones change nothing but
 // the EnabledMask, so a change to them must not throw the cache away.
 var REQUEST_GATING = [];
+// Active-zone minutes and resting heart rate are core requests, but optional readings:
+// turning either off skips its request, so its toggle must drop the cached summary.
+var GATED_CORE = [1, 4];
 REQUEST_METRICS.forEach(function (keys, index) {
-  if (index < CORE) return;
+  if (index < CORE && GATED_CORE.indexOf(index) < 0) return;
   keys.forEach(function (key) {
     if (REQUEST_GATING.indexOf(key) < 0) REQUEST_GATING.push(key);
   });
@@ -179,24 +191,50 @@ function saneDate(year, month, day) {
 
 // ---------------------------------------------------------------- settings
 
-function validPages(pages) {
-  if (!Array.isArray(pages) || pages.length !== PAGE_IDS.length) return false;
+/** An order saved before the Battery page existed gets it appended, not reset. */
+function upgradePages(pages) {
+  if (!Array.isArray(pages) || pages.length !== LEGACY_PAGE_IDS.length) return pages;
   var seen = {};
   for (var i = 0; i < pages.length; i += 1) {
-    if (PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return false;
+    if (LEGACY_PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
     seen[pages[i]] = true;
   }
-  return true;
+  return pages.concat(['battery']);
+}
+
+/** The stored page order upgraded, or the default when it is not every page exactly once. */
+function pageList(pages) {
+  var upgraded = upgradePages(pages);
+  if (!Array.isArray(upgraded) || upgraded.length !== PAGE_IDS.length) return PAGE_IDS.slice();
+  var seen = {};
+  for (var i = 0; i < upgraded.length; i += 1) {
+    if (PAGE_IDS.indexOf(upgraded[i]) < 0 || seen[upgraded[i]]) return PAGE_IDS.slice();
+    seen[upgraded[i]] = true;
+  }
+  return upgraded.slice();
+}
+
+/** Unique Overview-row letters in the order given; unknown or empty input takes the default. */
+function overviewRowsText(raw) {
+  if (typeof raw !== 'string') return OVERVIEW_ROWS;
+  var rows = '';
+  for (var i = 0; i < raw.length; i += 1) {
+    var letter = raw.charAt(i).toUpperCase();
+    if (OVERVIEW_ROWS.indexOf(letter) < 0 || rows.indexOf(letter) >= 0) continue;
+    rows += letter;
+  }
+  return rows || OVERVIEW_ROWS;
 }
 
 /** Every field falls back on its own, so one bad value never resets the rest. */
 function normalizeSettings(raw) {
   var source = raw && typeof raw === 'object' ? raw : {};
   return {
-    pages: validPages(source.pages) ? source.pages.slice() : PAGE_IDS.slice(),
+    pages: pageList(source.pages),
     dots: typeof source.dots === 'boolean' ? source.dots : true,
     time: typeof source.time === 'boolean' ? source.time : true,
     battery: typeof source.battery === 'boolean' ? source.battery : true,
+    heartbeat: typeof source.heartbeat === 'boolean' ? source.heartbeat : true,
     theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
     accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
     textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
@@ -209,6 +247,7 @@ function normalizeSettings(raw) {
     units: UNITS.indexOf(source.units) >= 0 ? source.units : 'auto',
     activeHoursGoal: wholeInRange(source.activeHoursGoal,
       MIN_ACTIVE_HOURS, MAX_ACTIVE_HOURS, DEFAULT_ACTIVE_HOURS_GOAL),
+    overviewRows: overviewRowsText(source.overviewRows),
     metrics: normalizeMetrics(source.metrics),
   };
 }
@@ -227,18 +266,18 @@ function writeSettings(settings) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(settings)));
 }
 
-/** "TSH" for the chosen order; always all three letters. */
+/** "OTSHB" for the chosen order; always every page letter. */
 function pageOrderText(settings) {
-  var pages = validPages(settings.pages) ? settings.pages : PAGE_IDS;
-  return pages.map(function (id) { return PAGE_LETTER[id]; }).join('');
+  return pageList(settings.pages).map(function (id) { return PAGE_LETTER[id]; }).join('');
 }
 
-/** Bit 1 dots, bit 2 time, bit 4 battery. */
+/** Bit 1 dots, bit 2 time, bit 4 battery, bit 8 heartbeat. */
 function flagsValue(settings) {
   var flags = 0;
   if (settings.dots) flags |= 1;
   if (settings.time) flags |= 2;
   if (settings.battery) flags |= 4;
+  if (settings.heartbeat) flags |= 8;
   return flags;
 }
 
@@ -763,6 +802,11 @@ function exerciseDaysQuery(now) {
     encodeURIComponent(filter) + '&pageSize=100';
 }
 
+/** The paired wearables; the only reading that carries their battery. */
+function pairedDevicesQuery() {
+  return '/v4/users/me/pairedDevices';
+}
+
 // ---------------------------------------------------------------- parsing
 
 /** Today's step total from the daily rollup. */
@@ -1074,6 +1118,48 @@ function parseExerciseDays(body, now) {
   return { mask: mask, count: popcount(mask) };
 }
 
+/** A paired device's battery level 0..100, or null when it reports none. */
+function batteryLevel(device) {
+  var level = roundValue(device && device.batteryLevel);
+  if (level === null) return null;
+  return Math.max(0, Math.min(100, level));
+}
+
+/** The device the battery comes from: a tracker first, then anything with a level. */
+function batteryDevice(body) {
+  var devices = body && Array.isArray(body.pairedDevices) ? body.pairedDevices : [];
+  var usable = devices.filter(function (device) { return batteryLevel(device) !== null; });
+  for (var i = 0; i < usable.length; i += 1) {
+    if (usable[i].deviceType === 'TRACKER') return usable[i];
+  }
+  return usable[0] || null;
+}
+
+/** Battery level, status, last sync in epoch seconds and model name from the reply. */
+function parsePairedDevices(body) {
+  var device = batteryDevice(body);
+  if (!device) return { level: -1, status: '', sync: 0, name: '' };
+  var status = BATTERY_STATUSES.indexOf(device.batteryStatus) >= 0 ? device.batteryStatus : '';
+  var at = typeof device.lastSyncTime === 'string' ? Date.parse(device.lastSyncTime) : NaN;
+  var sync = isFinite(at) && at > 0 ? Math.floor(at / 1000) : 0;
+  var name = typeof device.deviceVersion === 'string'
+    ? device.deviceVersion.trim().slice(0, BATTERY_NAME_MAX)
+    : '';
+  return { level: batteryLevel(device), status: status, sync: sync, name: name };
+}
+
+/**
+ * Battery from one settled request. A 403 means the user has not granted the new
+ * settings.readonly scope, so the watch Battery page shows the reconnect hint; any other
+ * failure and an empty list read as no battery. Neither marks the summary stale.
+ */
+function parseBatteryResult(result) {
+  var value = result && result.status === 'fulfilled' ? result.value : null;
+  if (value && value.status === 403) return { level: -1, status: 'Reconnect', sync: 0, name: '' };
+  if (!value || !value.ok) return { level: -1, status: '', sync: 0, name: '' };
+  return parsePairedDevices(value.json);
+}
+
 /** Full device name, trimmed; empty when the point names no device. */
 function pointDevice(point) {
   var device = point && point.dataSource && point.dataSource.device;
@@ -1201,6 +1287,7 @@ async function loadSummary(token, now, settings, epoch) {
     ['GET', heartSeriesQuery(now)],
     ['POST', hourly.path, hourly.body],
     ['GET', exerciseDaysQuery(now)],
+    ['GET', pairedDevicesQuery()],
   ];
   // Once availability is known, a metric the user turned off is not requested at all. An
   // undefined metrics object is the first run, which fetches everything so detection works.
@@ -1208,7 +1295,8 @@ async function loadSummary(token, now, settings, epoch) {
   var wanted = [];
   plan.forEach(function (request, index) {
     var gates = REQUEST_METRICS[index];
-    if (index >= CORE && gates.length && metrics &&
+    var gated = index >= CORE || GATED_CORE.indexOf(index) >= 0;
+    if (gated && gates.length && metrics &&
       !gates.some(function (key) { return metrics[key] === true; })) return;
     wanted.push(index);
   });
@@ -1232,6 +1320,8 @@ async function loadSummary(token, now, settings, epoch) {
   var code = '';
   var status = 0;
   var bodies = results.map(function (result, index) {
+    // The battery request never decides the summary's state: no staleness, no auth abort.
+    if (index === BATTERY_INDEX) return null;
     if (!result || result.status === 'skipped') {
       return null;
     }
@@ -1250,7 +1340,9 @@ async function loadSummary(token, now, settings, epoch) {
       return null;
     }
     if (!value || !value.ok) {
-      failed = true;
+      // Only a core failure makes the published summary stale. A missing optional metric
+      // leaves the rest of the summary current and is retried on the next refresh.
+      if (index < CORE) failed = true;
       if (index < CORE) coreOk = false;
       // A network failure or timeout proves nothing about the metric, so it stays unknown.
       REQUEST_METRICS[index].forEach(function (key) { pending[key] = true; });
@@ -1284,6 +1376,7 @@ async function loadSummary(token, now, settings, epoch) {
 
   var zones = parseActiveZoneParts(bodies[1]);
   var sleep = parseSleep(bodies[2]);
+  var battery = parseBatteryResult(results[BATTERY_INDEX]);
   var temperature = parseSleepTemperature(bodies[6]);
   var spo2 = parseDailySpo2(bodies[5]);
   var exercise = parseExerciseDays(bodies[17], now);
@@ -1337,6 +1430,11 @@ async function loadSummary(token, now, settings, epoch) {
       // Extras: a missing reading is null and never fails the summary.
       activeHours: parseHourlySteps(bodies[16], now),
       exerciseDays: exercise ? exercise.mask : null,
+      // Always present, so PKJS can show the reconnect hint when the scope is missing.
+      batteryLevel: battery.level,
+      batteryStatus: battery.status,
+      batterySync: battery.sync,
+      batteryName: battery.name,
     },
   };
 }
@@ -1587,6 +1685,19 @@ function buildProperties(values, goal, status, updatedAtMs, hoursGoal, units) {
   if (values.restingSource) {
     properties.resting_source = { shortText: { text: values.restingSource } };
   }
+  // Always emitted, so PKJS reads an unavailable battery and a missing scope distinctly.
+  var batteryLevel = known(values.batteryLevel) ? values.batteryLevel : -1;
+  var batterySync = known(values.batterySync) ? values.batterySync : 0;
+  properties.battery_level = {
+    numericValue: { value: batteryLevel, unit: 'percent', min: -1, max: 100 },
+    shortText: { text: batteryLevel >= 0 ? batteryLevel + '%' : '' },
+  };
+  properties.battery_status = { shortText: { text: values.batteryStatus || '' } };
+  properties.battery_sync = {
+    timestamp: { value: batterySync },
+    shortText: { text: batterySync > 0 ? localTime(batterySync * 1000) : '' },
+  };
+  properties.battery_name = { shortText: { text: values.batteryName || '' } };
   properties.updated_at = {
     timestamp: { value: Math.floor(updatedAtMs / 1000) },
     shortText: { text: localTime(updatedAtMs) },
@@ -1905,6 +2016,7 @@ if (typeof module !== 'undefined' && module.exports) {
     readSettings: readSettings,
     writeSettings: writeSettings,
     pageOrderText: pageOrderText,
+    overviewRowsText: overviewRowsText,
     flagsValue: flagsValue,
     themeValue: themeValue,
     textSizeValue: textSizeValue,
@@ -1963,6 +2075,9 @@ if (typeof module !== 'undefined' && module.exports) {
     parseExerciseDays: parseExerciseDays,
     hourlyStepsQuery: hourlyStepsQuery,
     exerciseDaysQuery: exerciseDaysQuery,
+    pairedDevicesQuery: pairedDevicesQuery,
+    parsePairedDevices: parsePairedDevices,
+    parseBatteryResult: parseBatteryResult,
     detectMetrics: detectMetrics,
     detectOnCore: detectOnCore,
     ensureMetrics: ensureMetrics,

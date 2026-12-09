@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "0.7.0",
+  "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "keywords": [
@@ -76,7 +76,12 @@
       "ActiveHoursGoal",
       "ExerciseDays",
       "TextSize",
-      "Font"
+      "Font",
+      "BatteryLevel",
+      "BatteryStatus",
+      "BatterySync",
+      "BatteryName",
+      "OverviewRows"
     ],
     "resources": {
       "media": [
@@ -244,6 +249,20 @@
             "units": [
               "numericValue",
               "shortText"
+            ],
+            "battery_level": [
+              "numericValue",
+              "shortText"
+            ],
+            "battery_status": [
+              "shortText"
+            ],
+            "battery_sync": [
+              "timestamp",
+              "shortText"
+            ],
+            "battery_name": [
+              "shortText"
             ]
           },
           "supportsMultiple": false,
@@ -272,6 +291,6 @@
         "google-health": {}
       }
     },
-    "version": "0.7.0"
+    "version": "1.0.0"
   }
 }

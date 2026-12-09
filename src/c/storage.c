@@ -1,5 +1,6 @@
 #include "storage.h"
 
+#include <stddef.h>
 #include <string.h>
 
 _Static_assert(sizeof(Summary) <= 192, "the summary record must stay small");
@@ -11,6 +12,68 @@ static void hash_bytes(uint32_t *hash, const void *data, size_t length) {
   }
 }
 
+typedef struct {
+  uint16_t offset;
+  uint16_t size;
+} FieldSpan;
+
+#define F(member) {offsetof(Summary, member), sizeof(((Summary *)0)->member)},
+
+/** Every stored field in declaration order: the checksum walks this list. */
+static const FieldSpan FIELDS[] = {
+    F(steps)
+    F(step_goal)
+    F(updated_at)
+    F(series_day)
+    F(distance_m)
+    F(weight_g)
+    F(battery_sync)
+    F(active_zone_minutes)
+    F(zone_fat_burn)
+    F(zone_cardio)
+    F(zone_peak)
+    F(sleep_minutes)
+    F(latest_heart_rate)
+    F(resting_heart_rate)
+    F(sleep_light)
+    F(sleep_deep)
+    F(sleep_rem)
+    F(sleep_awake)
+    F(spo2)
+    F(skin_temp)
+    F(skin_temp_delta)
+    F(floors)
+    F(active_minutes)
+    F(respiratory_rate)
+    F(hrv)
+    F(vo2_max)
+    F(exercise_days)
+    F(calories)
+    F(source)
+    F(resting_source)
+    F(battery_name)
+    F(battery_status)
+    F(overview_rows)
+    F(page_order)
+    F(heart_series)
+    F(enabled_mask)
+    F(sleep_efficiency)
+    F(active_hours)
+    F(active_hours_goal)
+    F(flags)
+    F(theme)
+    F(text_size)
+    F(font)
+    F(accent)
+    F(swipe)
+    F(tap)
+    F(units)
+    F(battery_level)
+    F(version)
+};
+
+#undef F
+
 /**
  * FNV-1a over each named field in declaration order, never the struct's bytes: padding has an
  * undefined value, so a whole-record hash could reject its own save after a build change.
@@ -18,52 +81,10 @@ static void hash_bytes(uint32_t *hash, const void *data, size_t length) {
  */
 static uint16_t checksum_of(const Summary *record) {
   uint32_t hash = 2166136261u;
-#define H(member) hash_bytes(&hash, &record->member, sizeof(record->member))
-  H(steps);
-  H(step_goal);
-  H(updated_at);
-  H(series_day);
-  H(distance_m);
-  H(calories);
-  H(weight_g);
-  H(active_zone_minutes);
-  H(zone_fat_burn);
-  H(zone_cardio);
-  H(zone_peak);
-  H(sleep_minutes);
-  H(sleep_efficiency);
-  H(latest_heart_rate);
-  H(resting_heart_rate);
-  H(sleep_light);
-  H(sleep_deep);
-  H(sleep_rem);
-  H(sleep_awake);
-  H(spo2);
-  H(skin_temp);
-  H(skin_temp_delta);
-  H(floors);
-  H(active_minutes);
-  H(respiratory_rate);
-  H(hrv);
-  H(vo2_max);
-  H(active_hours);
-  H(active_hours_goal);
-  H(exercise_days);
-  H(source);
-  H(resting_source);
-  H(heart_series);
-  H(page_order);
-  H(enabled_mask);
-  H(flags);
-  H(theme);
-  H(text_size);
-  H(font);
-  H(accent);
-  H(swipe);
-  H(tap);
-  H(units);
-  H(version);
-#undef H
+  const uint8_t *base = (const uint8_t *)record;
+  for (size_t i = 0; i < sizeof(FIELDS) / sizeof(FIELDS[0]); i++) {
+    hash_bytes(&hash, base + FIELDS[i].offset, FIELDS[i].size);
+  }
   return (uint16_t)((hash >> 16) ^ hash);
 }
 
@@ -74,16 +95,25 @@ int32_t storage_day_index(time_t when) {
   return (int32_t)local->tm_year * 366 + local->tm_yday;
 }
 
-bool storage_valid_page_order(const char *text) {
-  if (!text || strlen(text) != 4) return false;
-  bool seen[4] = {false, false, false, false};
-  for (int i = 0; i < 4; i++) {
-    int index = text[i] == 'O' ? 0 : (text[i] == 'T' ? 1 : (text[i] == 'S' ? 2 :
-                (text[i] == 'H' ? 3 : -1)));
-    if (index < 0 || seen[index]) return false;
-    seen[index] = true;
+/** Each of the count letters appears once in allowed; a repeat or a stranger is not a set. */
+static bool distinct_letters(const char *text, size_t count, const char *allowed) {
+  bool seen[6] = {false, false, false, false, false, false};
+  for (size_t i = 0; i < count; i++) {
+    const char *found = text[i] ? strchr(allowed, text[i]) : NULL;
+    if (!found || seen[found - allowed]) return false;
+    seen[found - allowed] = true;
   }
   return true;
+}
+
+bool storage_valid_page_order(const char *text) {
+  return text && strlen(text) == 5 && distinct_letters(text, 5, "OTSHB");
+}
+
+bool storage_valid_overview_rows(const char *text) {
+  if (!text) return false;
+  size_t length = strlen(text);
+  return length >= 1 && length <= 6 && distinct_letters(text, length, "SLHAUF");
 }
 
 static int32_t clamped(int32_t value, int32_t low, int32_t high) {
@@ -94,6 +124,7 @@ static int32_t clamped(int32_t value, int32_t low, int32_t high) {
 
 /** Every reading with the -1 sentinel clamps the same way, so the list stays one line each. */
 #define CLAMP16(member, high) record->member = (int16_t)clamped(record->member, -1, (high))
+#define CLAMP8(member, high) record->member = (int8_t)clamped(record->member, -1, (high))
 
 /**
  * A record can be torn by a reset mid-write or come from a different build, so every value the
@@ -107,14 +138,14 @@ static void sanitize(Summary *record) {
   // next ok payload is free to clear whatever curve survived.
   if (record->series_day < -1 || record->series_day > LIMIT_SERIES_DAY) record->series_day = -1;
   record->distance_m = clamped(record->distance_m, -1, LIMIT_DISTANCE_M);
-  record->calories = clamped(record->calories, -1, LIMIT_CALORIES);
+  record->calories = (int16_t)clamped(record->calories, -1, LIMIT_CALORIES);
   record->weight_g = clamped(record->weight_g, -1, LIMIT_WEIGHT_G);
   CLAMP16(active_zone_minutes, LIMIT_MINUTES);
   CLAMP16(zone_fat_burn, LIMIT_MINUTES);
   CLAMP16(zone_cardio, LIMIT_MINUTES);
   CLAMP16(zone_peak, LIMIT_MINUTES);
   CLAMP16(sleep_minutes, LIMIT_MINUTES);
-  CLAMP16(sleep_efficiency, LIMIT_PERCENT);
+  CLAMP8(sleep_efficiency, LIMIT_PERCENT);
   CLAMP16(latest_heart_rate, LIMIT_HEART_RATE);
   CLAMP16(resting_heart_rate, LIMIT_HEART_RATE);
   CLAMP16(sleep_light, LIMIT_MINUTES);
@@ -130,7 +161,7 @@ static void sanitize(Summary *record) {
   CLAMP16(respiratory_rate, LIMIT_TENTHS);
   CLAMP16(hrv, LIMIT_TENTHS);
   CLAMP16(vo2_max, LIMIT_TENTHS);
-  CLAMP16(active_hours, LIMIT_ACTIVE_HOURS);
+  CLAMP8(active_hours, LIMIT_ACTIVE_HOURS);
   CLAMP16(exercise_days, LIMIT_EXERCISE_MASK);
   // A goal outside 1..24 is not a real hour goal, so a bad stored one falls back to the default.
   if (record->active_hours_goal < 1 || record->active_hours_goal > LIMIT_ACTIVE_HOURS) {
@@ -142,8 +173,18 @@ static void sanitize(Summary *record) {
        record->skin_temp_delta > LIMIT_SKIN_DELTA)) {
     record->skin_temp_delta = INT16_MIN;
   }
-  record->enabled_mask &= (1u << METRIC_COUNT) - 1u;
-  record->flags &= 0x7;
+  record->enabled_mask &= (uint16_t)((1u << METRIC_COUNT) - 1u);
+  record->flags &= 0x0F;
+  record->battery_level = (int8_t)clamped(record->battery_level, -1, LIMIT_BATTERY_LEVEL);
+  record->battery_sync = clamped(record->battery_sync, 0, LIMIT_BATTERY_SYNC);
+  // A status code past the last word would sit on the Battery page as if it meant something.
+  if (record->battery_status > BATTERY_STATUS_RECONNECT) {
+    record->battery_status = BATTERY_STATUS_UNKNOWN;
+  }
+  // An empty or repeating row set would blank the Overview, so a bad one falls back.
+  if (!storage_valid_overview_rows(record->overview_rows)) {
+    memcpy(record->overview_rows, STORE_DEFAULT_OVERVIEW, sizeof(STORE_DEFAULT_OVERVIEW));
+  }
   if (record->theme > 2) record->theme = 0;
   if (record->text_size > 2) record->text_size = 1;
   if (record->font > 2) record->font = 1;
@@ -170,6 +211,8 @@ bool storage_load(Summary *out) {
   if (!memchr(record.source, '\0', sizeof(record.source))) return false;
   if (!memchr(record.resting_source, '\0', sizeof(record.resting_source))) return false;
   if (!memchr(record.page_order, '\0', sizeof(record.page_order))) return false;
+  if (!memchr(record.battery_name, '\0', sizeof(record.battery_name))) return false;
+  if (!memchr(record.overview_rows, '\0', sizeof(record.overview_rows))) return false;
   sanitize(&record);
   *out = record;
   return true;

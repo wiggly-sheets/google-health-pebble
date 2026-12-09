@@ -623,3 +623,152 @@ test('config: a link click opens through the phone app only when it can', () => 
   assert.strictEqual(linkAction(allowed, true), 'hint', 'a phone app without openUrl');
   assert.strictEqual(linkAction(allowed, false), 'hint', 'no Pebble bridge in the page');
 });
+
+/** Like loadHelpers, plus constants the page helpers close over. */
+function loadWith(prelude, ...names) {
+  const source = prelude + names.map(helperSource).join('\n');
+  return new Function(source + '; return { ' + names.join(', ') + ' };')();
+}
+
+function defaultOverviewRows() {
+  const match = SCRIPT.match(/var OVERVIEW_ROW_DEFAULT = '([^']+)'/);
+  assert.ok(match, 'OVERVIEW_ROW_DEFAULT is missing from the config script');
+  return match[1];
+}
+
+function overviewPrelude() {
+  return 'var OVERVIEW_LETTERS = ' + JSON.stringify(arrayIn(SCRIPT, 'OVERVIEW_LETTERS')) + ';\n' +
+    "var OVERVIEW_ROW_DEFAULT = '" + defaultOverviewRows() + "';\n";
+}
+
+function letterMap(source) {
+  const match = source.match(/var PAGE_LETTER = \{([\s\S]*?)\};/);
+  assert.ok(match, 'PAGE_LETTER is missing');
+  const map = {};
+  for (const item of match[1].matchAll(/(\w+): '([A-Z])'/g)) map[item[1]] = item[2];
+  return map;
+}
+
+test('config: five pages with Battery last, and a stored four-page order gains it', () => {
+  const ids = arrayIn(SCRIPT, 'PAGE_IDS');
+  assert.deepStrictEqual(ids, ['overview', 'today', 'sleep', 'heart', 'battery']);
+  assert.match(SCRIPT, /pages: PAGE_IDS\.slice\(\), dots: true, time: true, battery: true,/,
+    'the default order is the full page list');
+  assert.match(PAGE, /All five pages stay on\./);
+
+  const { normalisePages } = loadWith(
+    'var PAGE_IDS = ' + JSON.stringify(ids) + ';\n', 'validPages', 'normalisePages');
+
+  assert.deepStrictEqual(normalisePages(['heart', 'sleep', 'today', 'overview']),
+    ['heart', 'sleep', 'today', 'overview', 'battery'],
+    'a legacy four-page order keeps its order and gains Battery');
+  assert.deepStrictEqual(normalisePages(['overview', 'today', 'sleep', 'heart', 'battery']),
+    ['overview', 'today', 'sleep', 'heart', 'battery'], 'a five-page order is kept');
+  assert.deepStrictEqual(normalisePages(['battery', 'overview', 'today', 'sleep', 'heart']),
+    ['battery', 'overview', 'today', 'sleep', 'heart'], 'any valid five-page order is kept');
+
+  assert.deepStrictEqual(normalisePages(['heart', 'heart', 'today', 'overview', 'battery']), ids,
+    'a duplicate falls back to the default');
+  assert.deepStrictEqual(normalisePages(['heart', 'sleep', 'today', 'overview', 'battery', 'x']),
+    ids, 'an over-long list falls back to the default');
+  assert.deepStrictEqual(normalisePages(['bogus']), ids);
+  assert.deepStrictEqual(normalisePages(undefined), ids);
+  assert.deepStrictEqual(normalisePages('overview'), ids);
+});
+
+test('config: the default page order is OTSHB', () => {
+  const letters = arrayIn(SCRIPT, 'PAGE_IDS').map((id) => letterMap(SCRIPT)[id]);
+  assert.deepStrictEqual(letters, ['O', 'T', 'S', 'H', 'B']);
+  assert.strictEqual(letters.join(''), 'OTSHB', 'the default PageOrder is five letters');
+  assert.strictEqual(arrayIn(SCRIPT, 'PAGE_IDS').length, 5);
+});
+
+test('config: the page letters and labels agree with PKJS', () => {
+  const ids = arrayIn(SCRIPT, 'PAGE_IDS');
+  assert.deepStrictEqual(letterMap(SCRIPT), letterMap(PKJS),
+    'each page keeps the same letter in both places');
+
+  const labels = SCRIPT.match(/var PAGE_LABELS = \{([\s\S]*?)\n  \};/);
+  assert.ok(labels, 'PAGE_LABELS is missing from the config script');
+  const keys = Array.from(labels[1].matchAll(/(\w+): '/g), (match) => match[1]);
+  assert.deepStrictEqual(keys, ids, 'PAGE_LABELS covers every page and nothing else');
+});
+
+test('config: overview rows default to the six letters in draw order', () => {
+  assert.deepStrictEqual(arrayIn(SCRIPT, 'OVERVIEW_LETTERS'), ['S', 'L', 'H', 'A', 'U', 'F']);
+  assert.strictEqual(defaultOverviewRows(), 'SLHAUF');
+
+  const labels = SCRIPT.match(/var OVERVIEW_LABELS = \{([\s\S]*?)\n  \};/);
+  assert.ok(labels, 'OVERVIEW_LABELS is missing from the config script');
+  const parsed = {};
+  for (const item of labels[1].matchAll(/(\w): '([^']+)'/g)) parsed[item[1]] = item[2];
+  assert.deepStrictEqual(parsed, {
+    S: 'Steps', L: 'Sleep', H: 'Heart', A: 'Active minutes', U: 'Active hours', F: 'Floors',
+  });
+
+  const { normaliseOverviewRows } = loadWith(overviewPrelude(), 'normaliseOverviewRows');
+  assert.strictEqual(normaliseOverviewRows('SLHAUF'), 'SLHAUF');
+  assert.strictEqual(normaliseOverviewRows('HLS'), 'HLS', 'a saved order is kept as written');
+  assert.strictEqual(normaliseOverviewRows('SSLLHH'), 'SLH', 'a letter counts once');
+  assert.strictEqual(normaliseOverviewRows('SLHAUFL'), 'SLHAUF');
+  assert.strictEqual(normaliseOverviewRows(''), 'SLHAUF', 'an empty string is not a choice');
+  assert.strictEqual(normaliseOverviewRows('XYZ'), 'SLHAUF', 'unknown letters are dropped');
+  assert.strictEqual(normaliseOverviewRows('slhauf'), 'SLHAUF', 'letters are case-insensitive');
+  assert.strictEqual(normaliseOverviewRows('sLhAuf'), 'SLHAUF');
+  assert.strictEqual(normaliseOverviewRows(undefined), 'SLHAUF');
+  assert.strictEqual(normaliseOverviewRows(['S', 'L']), 'SLHAUF');
+
+  assert.match(SCRIPT, /overviewRows: normaliseOverviewRows\(source\.overviewRows\),/,
+    'the normaliser owns the setting');
+});
+
+test('config: an overview row can be reordered and the last one cannot be removed', () => {
+  const { overviewRowsWith, moveOverviewRow } = loadWith(
+    overviewPrelude(), 'overviewRowsWith', 'moveOverviewRow');
+
+  assert.strictEqual(overviewRowsWith('SLHAUF', 'F', true), 'SLHAUF', 'already on');
+  assert.strictEqual(overviewRowsWith('SLH', 'F', true), 'SLHF', 'a new row joins last');
+  assert.strictEqual(overviewRowsWith('SLHAUF', 'S', false), 'LHAUF');
+  assert.strictEqual(overviewRowsWith('SLHAUF', 'Z', true), 'SLHAUF', 'unknown letter ignored');
+  assert.strictEqual(overviewRowsWith('S', 'S', false), 'S', 'the last row stays on');
+
+  assert.strictEqual(moveOverviewRow('SLHAUF', 'S', 1), 'LSHAUF');
+  assert.strictEqual(moveOverviewRow('SLHAUF', 'S', -1), 'SLHAUF', 'the first row stays first');
+  assert.strictEqual(moveOverviewRow('SLHAUF', 'F', 1), 'SLHAUF', 'the last row stays last');
+  assert.strictEqual(moveOverviewRow('SLHAUF', 'F', -1), 'SLHAFU');
+
+  const click = SCRIPT.match(/overviewRowsEl\.addEventListener\('click'[\s\S]*?\n  \}\);/)[0];
+  assert.match(click, /moveOverviewRow\(settings\.overviewRows/);
+  assert.match(click, /queueSettingsSave\(\);/);
+
+  const change = SCRIPT.match(/overviewRowsEl\.addEventListener\('change'[\s\S]*?\n  \}\);/)[0];
+  assert.match(change, /overviewRowsWith\(settings\.overviewRows/);
+  assert.match(change, /box\.checked = settings\.overviewRows\.indexOf\(box\.dataset\.row\) >= 0;/,
+    'the refused uncheck is put back');
+  assert.match(change, /queueSettingsSave\(\);/);
+});
+
+test('config: the overview rows editor waits for the form and saves through the queue', () => {
+  assert.match(PAGE, /<div id="overviewRows"><\/div>/);
+  assert.match(SCRIPT, /var overviewRowsEl = \$\('overviewRows'\);/);
+  assert.match(SCRIPT, /renderPageList\(\);\n    renderOverviewRows\(\);/);
+  assert.match(SCRIPT, /box\.disabled = !settingsReady;/);
+  assert.match(SCRIPT, /button\.disabled = !settingsReady \|\| !on \|\| index === edge;/);
+});
+
+test('config: heartbeat animation is on by default', () => {
+  assert.match(SCRIPT, /battery: true, heartbeat: true,/);
+  assert.match(SCRIPT, /heartbeat: typeof source\.heartbeat === 'boolean' \? source\.heartbeat : true,/);
+  assert.match(SCRIPT, /var DEFAULT_SETTINGS = \{[\s\S]*?heartbeat: true/);
+});
+
+test('config: the heartbeat checkbox is rendered and saved', () => {
+  assert.match(PAGE, /<label for="heartbeat">Heartbeat animation<\/label>/);
+  assert.match(PAGE, /<input id="heartbeat" class="settings-input" type="checkbox">/);
+  assert.match(SCRIPT, /var heartbeatEl = \$\('heartbeat'\);/);
+  assert.match(SCRIPT, /heartbeatEl\.checked = settings\.heartbeat;/);
+
+  const handler = SCRIPT.match(/heartbeatEl\.addEventListener\('change'[\s\S]*?\n  \}\);/)[0];
+  assert.match(handler, /settings\.heartbeat = heartbeatEl\.checked;/);
+  assert.match(handler, /queueSettingsSave\(\);/);
+});

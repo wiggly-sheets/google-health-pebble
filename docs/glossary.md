@@ -13,6 +13,11 @@ the three zone fields into a total and also publishes the split.
 
 **AppMessage** — The watch-to-phone message channel. Both sides use declared keys, not JSON.
 
+**battery page** — The fifth watch page: paired tracker name, charge percent, a High, Medium,
+Low, Empty or Reconnect word, the last sync time, and a fill coloured red at 20% or below,
+orange at 50% or below, green above. It reads `GET /v4/users/me/pairedDevices`, an optional
+request that never marks the summary stale.
+
 **cache TTL** — 5 minutes. The phone cache key `gh.summary:<local date>[:<device>]` is served
 only inside that window; a manual refresh ignores it.
 
@@ -51,6 +56,9 @@ draws it as a MTWTFSS strip.
 **fat burn / cardio / peak** — The three active-zone intensities, read from
 `sumInFatBurnHeartZone`, `sumInCardioHeartZone` and `sumInPeakHeartZone`.
 
+**heartbeat flag** — Bit 8 of `Flags`. Set when the heartbeat animation is on, which is the
+default; the settings page exposes it as one checkbox.
+
 **HRV** — Heart-rate variability, the daily average in whole milliseconds.
 
 **instance** — One entry in `instances`. This plugin sends a single one with `instanceId`
@@ -68,6 +76,10 @@ so new keys are appended, never inserted.
 
 **numericValue** — A property shape: `{value, unit, min, max}`. PKJS reads `value` and rounds
 it; `unit` and the bounds are metadata.
+
+**overview rows** — The six readings Overview can show, as a letter string in the order chosen:
+`S` steps, `L` sleep, `H` heart, `A` active minutes, `U` active hours, `F` floors. Default
+`SLHAUF`; the Steps row also carries the progress bar.
 
 **PBW** — The Pebble app package: watch binaries for every target platform, PKJS, plugin code and
 the config page.
@@ -96,6 +108,10 @@ separate `gh.accessToken`, `gh.brokerRefresh` and `gh.expiresAt` keys; on first 
 current epoch those values are migrated into that epoch's bundle and the legacy keys are
 removed. Nothing outside the plugin can read any of it.
 
+**settings.readonly** — `https://www.googleapis.com/auth/googlehealth.settings.readonly`.
+The scope that lets the plugin read paired devices and their battery. Missing it makes the
+paired-devices request return 403, which the plugin reports as `Reconnect`.
+
 **shortText** — A property shape: `{text}`. The display string the watch generally uses.
 
 **skin temperature delta** — Nightly skin temperature minus the wearer's baseline, in tenths of
@@ -116,7 +132,8 @@ an error code, and this is where the cache and the API calls live.
 **stale** — Older than 15 minutes, or a fetch where a core request failed. The watch derives it
 from `UpdatedAt`; the plugin sends `status: stale` when a core metric failed.
 
-**timestamp** — A property shape: `{value}` in epoch seconds. Used by `updated_at`.
+**timestamp** — A property shape: `{value}` in epoch seconds. Used by `updated_at` and
+`battery_sync`.
 
 **VO2 max** — Cardio fitness estimate in tenths of ml/kg/min, for example 442 for 44.2.
 
