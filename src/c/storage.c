@@ -115,7 +115,6 @@ static bool distinct_letters(const char *text, size_t count, const char *allowed
   return true;
 }
 
-// Aplite compiles the Battery page out, so its letter is not a page there.
 #if CAP_BATTERY
 #define PAGE_LETTERS "OTSHBW"
 #else
@@ -142,8 +141,31 @@ static int32_t clamped(int32_t value, int32_t low, int32_t high) {
   return value;
 }
 
-/** Every reading with the -1 sentinel clamps the same way, so the list stays one line each. */
-#define CLAMP16(member, high) record->member = (int16_t)clamped(record->member, -1, (high))
+/** Every 16-bit reading with the -1 sentinel clamps the same way, so one table and one loop
+ * cover them all; a row here must name a real Summary member or the loop writes nowhere. */
+static const struct {
+  uint8_t offset;
+  int16_t high;
+} CLAMP16_FIELDS[] = {
+    {offsetof(Summary, active_zone_minutes), LIMIT_MINUTES},
+    {offsetof(Summary, zone_fat_burn), LIMIT_MINUTES},
+    {offsetof(Summary, zone_cardio), LIMIT_MINUTES},
+    {offsetof(Summary, zone_peak), LIMIT_MINUTES},
+    {offsetof(Summary, sleep_minutes), LIMIT_MINUTES},
+    {offsetof(Summary, latest_heart_rate), LIMIT_HEART_RATE},
+    {offsetof(Summary, resting_heart_rate), LIMIT_HEART_RATE},
+    {offsetof(Summary, sleep_light), LIMIT_MINUTES},
+    {offsetof(Summary, sleep_deep), LIMIT_MINUTES},
+    {offsetof(Summary, sleep_rem), LIMIT_MINUTES},
+    {offsetof(Summary, sleep_awake), LIMIT_MINUTES},
+    {offsetof(Summary, spo2), LIMIT_TENTHS},
+    {offsetof(Summary, floors), LIMIT_FLOORS},
+    {offsetof(Summary, active_minutes), LIMIT_MINUTES},
+    {offsetof(Summary, respiratory_rate), LIMIT_TENTHS},
+    {offsetof(Summary, hrv), LIMIT_TENTHS},
+    {offsetof(Summary, vo2_max), LIMIT_TENTHS},
+    {offsetof(Summary, exercise_days), LIMIT_EXERCISE_MASK},
+};
 #define CLAMP8(member, high) record->member = (int8_t)clamped(record->member, -1, (high))
 
 /**
@@ -160,29 +182,15 @@ void storage_sanitize(Summary *record) {
   record->distance_m = clamped(record->distance_m, -1, LIMIT_DISTANCE_M);
   record->calories = (int16_t)clamped(record->calories, -1, LIMIT_CALORIES);
   record->weight_g = clamped(record->weight_g, -1, LIMIT_WEIGHT_G);
-  CLAMP16(active_zone_minutes, LIMIT_MINUTES);
-  CLAMP16(zone_fat_burn, LIMIT_MINUTES);
-  CLAMP16(zone_cardio, LIMIT_MINUTES);
-  CLAMP16(zone_peak, LIMIT_MINUTES);
-  CLAMP16(sleep_minutes, LIMIT_MINUTES);
+  for (size_t i = 0; i < sizeof(CLAMP16_FIELDS) / sizeof(CLAMP16_FIELDS[0]); i++) {
+    int16_t *field = (int16_t *)((char *)record + CLAMP16_FIELDS[i].offset);
+    *field = (int16_t)clamped(*field, -1, CLAMP16_FIELDS[i].high);
+  }
   CLAMP8(sleep_efficiency, LIMIT_PERCENT);
-  CLAMP16(latest_heart_rate, LIMIT_HEART_RATE);
-  CLAMP16(resting_heart_rate, LIMIT_HEART_RATE);
-  CLAMP16(sleep_light, LIMIT_MINUTES);
-  CLAMP16(sleep_deep, LIMIT_MINUTES);
-  CLAMP16(sleep_rem, LIMIT_MINUTES);
-  CLAMP16(sleep_awake, LIMIT_MINUTES);
-  CLAMP16(spo2, LIMIT_TENTHS);
   // Below the range is not a reading at all, so it reads as unknown; a high value only clamps.
   if (record->skin_temp < LIMIT_SKIN_TEMP_LOW) record->skin_temp = -1;
   else if (record->skin_temp > LIMIT_SKIN_TEMP) record->skin_temp = LIMIT_SKIN_TEMP;
-  CLAMP16(floors, LIMIT_FLOORS);
-  CLAMP16(active_minutes, LIMIT_MINUTES);
-  CLAMP16(respiratory_rate, LIMIT_TENTHS);
-  CLAMP16(hrv, LIMIT_TENTHS);
-  CLAMP16(vo2_max, LIMIT_TENTHS);
   CLAMP8(active_hours, LIMIT_ACTIVE_HOURS);
-  CLAMP16(exercise_days, LIMIT_EXERCISE_MASK);
   // A goal outside 1..24 is not a real hour goal, so a bad stored one falls back to the default.
   if (record->active_hours_goal < 1 || record->active_hours_goal > LIMIT_ACTIVE_HOURS) {
     record->active_hours_goal = STORE_DEFAULT_ACTIVE_HOURS_GOAL;
@@ -231,7 +239,6 @@ void storage_sanitize(Summary *record) {
   }
 }
 
-#undef CLAMP16
 
 bool storage_load(Summary *out) {
   if (!persist_exists(STORE_KEY)) return false;

@@ -246,15 +246,6 @@ function metricsMask(metrics) {
 
 /** PageOrder, Flags, Theme, Accent, Swipe and Tap go with every message, so a restart
  *  restores them. */
-function watchPlatform() {
-  try {
-    var watch = Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
-    return watch && watch.platform ? watch.platform : '';
-  } catch (e) {
-    return '';
-  }
-}
-
 function settingsPayload() {
   var settings = readSettings();
   var order = 'O';

@@ -65,8 +65,8 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
 2. `src/pkjs/index.js` — the same `PAGE_IDS` and `PAGE_LETTER`, because PKJS encodes
    `PageOrder` itself.
 3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O` plus 0 to 5 unique letters
-   (total length 1 to 6) from `T`, `S`, `H`, `B`, `W` (on Aplite the allowed set is `OTSHW`:
-   `B` invalid, max length 5). Add the new letter to the allowed set, or the whole order is
+   (total length 1 to 6) from `T`, `S`, `H`, `B`, `W`. Add the new letter to the allowed
+   set, or the whole order is
    silently rejected and the default is drawn instead.
 4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
    terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today).

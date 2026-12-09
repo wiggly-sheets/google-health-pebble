@@ -96,18 +96,23 @@ static const uint16_t WARNING_ROWS[] = {
     0x0000,  // ..............
 };
 
-/** Solid triangle with the exclamation cut out in the background colour. */
+/** Solid triangle with the exclamation cut out in the background colour. On Aplite the cut-out
+ * rectangles (and their branches) stay compiled out; the solid triangle carries the warning. */
 void icons_draw_warning(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
   graphics_context_set_fill_color(ctx, colour);
   int rows = sizeof(WARNING_ROWS) / sizeof(WARNING_ROWS[0]);
   int scale = size >= rows * 2 ? 2 : 1;
   draw_mask(ctx, origin, size, WARNING_ROWS, rows, scale);
+#if !defined(PBL_PLATFORM_APLITE)
   int oy = origin.y + (size - rows * scale) / 2;
   graphics_context_set_fill_color(ctx, background);
   graphics_fill_rect(ctx, GRect(origin.x + 6 * scale, oy + 2 * scale, 2 * scale, 4 * scale), 0,
                      GCornerNone);
   graphics_fill_rect(ctx, GRect(origin.x + 6 * scale, oy + 7 * scale, 2 * scale, scale), 0,
                      GCornerNone);
+#else
+  (void)background;
+#endif
 }
 
 static const uint16_t BARBELL_ROWS[] = {
@@ -128,7 +133,30 @@ void icons_draw_active(GContext *ctx, GPoint origin, int size, GColor colour, GC
   draw_mask(ctx, origin, size, BARBELL_ROWS, rows, size >= rows * 2 + 8 ? 2 : 1);
 }
 
+#if defined(PBL_PLATFORM_APLITE)
+// Aplite draws the moon and stars as one mask; the shared mask renderer is already linked for
+// the footprint, so this costs the segment a few dozen bytes instead of four circle calls.
+static const uint16_t MOON_ROWS[] = {
+    0x0780,  // ....XXXXX.XX..
+    0x0ffc,  // ..XXXXXXXXXX..
+    0x1ffc,  // .XXXXXXXXXXX..
+    0x1780,  // .XX.XXXXX.....
+    0x0f00,  // .XXXX.........
+    0x0f00,  // .XXXX.........
+    0x1780,  // .XX.XXXXX..X..
+    0x1ffc,  // .XXXXXXXXXXX..
+    0x0ffc,  // ..XXXXXXXXXX..
+    0x0780,  // ....XXXXX.....
+};
+#endif
+
 void icons_draw_sleep(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
+#if defined(PBL_PLATFORM_APLITE)
+  (void)background;
+  graphics_context_set_fill_color(ctx, colour);
+  int rows = sizeof(MOON_ROWS) / sizeof(MOON_ROWS[0]);
+  draw_mask(ctx, origin, size, MOON_ROWS, rows, size >= rows * 2 ? 2 : 1);
+#else
   graphics_context_set_fill_color(ctx, colour);
   graphics_fill_circle(ctx, at(origin, size, 44, 46), size * 38 / 100);
   graphics_context_set_fill_color(ctx, background);
@@ -136,9 +164,32 @@ void icons_draw_sleep(GContext *ctx, GPoint origin, int size, GColor colour, GCo
   graphics_context_set_fill_color(ctx, colour);
   graphics_fill_circle(ctx, at(origin, size, 78, 68), size / 14);
   graphics_fill_circle(ctx, at(origin, size, 88, 50), size / 18);
+#endif
 }
 
+#if defined(PBL_PLATFORM_APLITE)
+// The same trade as the moon: one mask through the shared renderer instead of circle and
+// scanline code the segment cannot spare.
+static const uint16_t HEART_ROWS[] = {
+    0x0660,  // ..XX......XX..
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x0ff8,  // ..XXXXXXXX....
+    0x07f0,  // ...XXXXXX.....
+    0x03f0,  // ....XXXX......
+    0x03c0,  // .....XX.......
+    0x0180,  // ......X.......
+};
+#endif
+
 void icons_draw_heart(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
+#if defined(PBL_PLATFORM_APLITE)
+  graphics_context_set_fill_color(ctx, colour);
+  int rows = sizeof(HEART_ROWS) / sizeof(HEART_ROWS[0]);
+  draw_mask(ctx, origin, size, HEART_ROWS, rows, size >= rows * 2 ? 2 : 1);
+  (void)background;
+#else
   (void)background;
   graphics_context_set_fill_color(ctx, colour);
   int lobe = size * 21 / 100;
@@ -153,4 +204,5 @@ void icons_draw_heart(GContext *ctx, GPoint origin, int size, GColor colour, GCo
     graphics_fill_rect(ctx, GRect(origin.x + size / 2 - half, origin.y + y, half * 2, 1), 0,
                        GCornerNone);
   }
+#endif
 }
