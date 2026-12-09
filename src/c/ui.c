@@ -274,28 +274,15 @@ static const char *status_line_text(Layout layout) {
   return text;
 }
 
-/** Fills one footer line when it fits, dropping 'Updated' or the time before stacking. */
+/** Fills one footer line when it fits; otherwise the caller stacks the two halves. */
 static bool footer_line_text(Layout layout, char *out, size_t size) {
   char updated[32];
   format_updated(updated, sizeof(updated));
-  snprintf(out, size, "%s %s", updated, status_line_text(layout));
+  snprintf(out, size, "%s \xC2\xB7 %s", updated, status_line_text(layout));
   GFont font = small_font(layout.big);
   GRect measure = GRect(0, 0, 2000, layout.line_small);
   GSize fit = graphics_text_layout_get_content_size(
       out, font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
-  if (fit.w <= layout.inner.size.w) return true;
-
-  const Summary *summary = health_summary();
-  char clock[8];
-  if (summary->updated_at > 0) {
-    format_clock(clock, sizeof(clock), (time_t)summary->updated_at);
-  } else {
-    snprintf(clock, sizeof(clock), "--:--");
-  }
-  snprintf(out, size, "%s %s", clock, status_line_text(layout));
-  fit = graphics_text_layout_get_content_size(out, font, measure,
-                                              GTextOverflowModeTrailingEllipsis,
-                                              GTextAlignmentCenter);
   return fit.w <= layout.inner.size.w;
 }
 
@@ -696,12 +683,17 @@ static void draw_today(GContext *ctx, Layout layout) {
     snprintf(number, sizeof(number), "--");
   }
   Figure steps = number_figure(digits, layout.big);
-  int icon = layout.big ? 24 : 18;
+  // 14 mask columns; the bigger screens draw it at 2x.
+  int icon_h = layout.big ? 32 : 16;
+  int icon_w = layout.big ? 28 : 14;
   GRect figure_box = GRect(x, y, w, steps.height);
-  if (!icon_fits(number, steps, figure_box, icon)) icon = layout.big ? 16 : 12;
-  if (icon_fits(number, steps, figure_box, icon)) {
-    icons_draw_steps(ctx, GPoint(x + (layout.big ? 4 : 2), y + (steps.height - icon) / 2), icon,
-                     s_muted, s_background);
+  if (!icon_fits(number, steps, figure_box, icon_w)) {
+    icon_h = 16;
+    icon_w = 14;
+  }
+  if (icon_fits(number, steps, figure_box, icon_w)) {
+    icons_draw_steps(ctx, GPoint(x + (layout.big ? 4 : 2), y + (steps.height - icon_h) / 2),
+                     icon_h, s_muted, s_background);
   }
   text_box(ctx, number, steps.font, GRect(x, y, w, steps.height), s_ink);
   y += steps.height;

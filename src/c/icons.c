@@ -4,26 +4,51 @@ static GPoint at(GPoint origin, int size, int x, int y) {
   return GPoint(origin.x + size * x / 100, origin.y + size * y / 100);
 }
 
-static void draw_foot(GContext *ctx, GPoint origin, int size, int cx, int cy, bool left) {
-  int w = size * 16 / 100;
-  int h = size * 26 / 100;
-  if (w < 2) w = 2;
-  if (h < 3) h = 3;
-  graphics_fill_rect(ctx, GRect(origin.x + size * cx / 100 - w / 2,
-                                origin.y + size * cy / 100 - h / 2, w, h),
-                     w / 2, GCornersAll);
-  if (size >= 16) {
-    int toe = size / 16;
-    graphics_fill_circle(ctx, at(origin, size, cx + (left ? 6 : -6), cy - 15), toe);
-  }
-}
+// Pixel art, because scaled circles and rects turn into beans or a mushroom at watch
+// sizes. Rows: four toes, wide ball, arch on the inner edge, round heel.
+static const char *const FOOT_ROWS[] = {
+    "...X..X..X..X.",
+    "..XXX.XX.XX.XX",
+    ".XXXXXXXXXXXXX",
+    ".XXXXXXXXXXXXX",
+    ".XXXXXXXXXXXXX",
+    ".XXXXXXXXXXXXX",
+    "..XXXXXXXXXXX.",
+    "...XXXXXXXXX..",
+    "....XXXXXXX...",
+    "....XXXXXX....",
+    "...XXXXXXX....",
+    "..XXXXXXXXX...",
+    "..XXXXXXXXX...",
+    "..XXXXXXXXX...",
+    "...XXXXXXX....",
+    "....XXXXX.....",
+};
 
+/** One footprint. size is the glyph height; the mask scales by whole pixels only. */
 void icons_draw_steps(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
   (void)background;
   graphics_context_set_fill_color(ctx, colour);
-  draw_foot(ctx, origin, size, 20, 76, true);
-  draw_foot(ctx, origin, size, 50, 50, false);
-  draw_foot(ctx, origin, size, 80, 24, true);
+
+  int rows = sizeof(FOOT_ROWS) / sizeof(FOOT_ROWS[0]);
+  int scale = size >= rows * 2 ? 2 : 1;
+  int ox = origin.x;
+  int oy = origin.y + (size - rows * scale) / 2;
+  for (int y = 0; y < rows; y++) {
+    const char *row = FOOT_ROWS[y];
+    int x = 0;
+    while (row[x]) {
+      if (row[x] == 'X') {
+        int run = 1;
+        while (row[x + run] == 'X') run++;
+        graphics_fill_rect(ctx, GRect(ox + x * scale, oy + y * scale, run * scale, scale), 0,
+                           GCornerNone);
+        x += run;
+      } else {
+        x++;
+      }
+    }
+  }
 }
 
 void icons_draw_sleep(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
