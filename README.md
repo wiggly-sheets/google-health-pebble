@@ -1,6 +1,6 @@
 # Pebble Health Connect
 
-A Pebble watchapp that shows a health summary from Google Health for any device or app that syncs there. The watch never talks to Google directly. It shows a cached summary, refreshes through the phone, and keeps the last good data when the phone or network is unavailable.
+A Pebble watchapp that shows a health summary from Google Health for any device or app that syncs there. Homepage and privacy policy: <https://wiggly-sheets.github.io/google-health-pebble/>. The watch never talks to Google directly. It shows a cached summary, refreshes through the phone, and keeps the last good data when the phone or network is unavailable.
 
 Architecture, glossary, and extension recipes are in [docs/architecture.md](docs/architecture.md), [docs/glossary.md](docs/glossary.md), and [docs/extending.md](docs/extending.md).
 
@@ -142,10 +142,11 @@ npm test
 
 ## Status
 
-1.0.0 is the release candidate: version metadata and docs are set for it, the build is green, and all 303 tests pass. It is not published yet; 0.7.0 remains the last published unlisted build.
+1.0.0 is the release candidate: version metadata and docs are set for it, the build is green, and all 311 tests pass. It is not published yet; 0.7.0 remains the last published unlisted build.
 
 Known limits:
 
-- Google's app is still in Testing with one test user, so broker refresh tokens expire after seven days until the OAuth app moves to Production.
+- The Google app is now In production, unverified, for personal use. The 100-user cap and the "unverified app" warning remain, and a public listing still needs OAuth verification plus a CASA security assessment. Refresh tokens no longer expire after seven days.
+- A second Google account has not yet been used for the final sign-in test.
 - Battery needs the new `settings.readonly` scope, so an existing user must reconnect once.
 - Touch gestures cannot be injected into the emulator, so they are verified by code inspection only. The settings WebView has not been run on a phone; its script and element IDs are statically checked.
