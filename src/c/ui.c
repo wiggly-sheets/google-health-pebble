@@ -1906,6 +1906,7 @@ static void transition_advance(void *data) {
     transition_stop();
     if (s_next_layer) { layer_destroy(s_next_layer); s_next_layer = NULL; }
     layer_set_frame(s_canvas, s_transition_bounds);
+    *(int *)layer_get_data(s_canvas) = s_page;  // canvas data still names the previous page
     ui_redraw();
   }
 }
