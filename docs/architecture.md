@@ -165,9 +165,9 @@ RAM for it in the summary record.
   per day for seven days (steps, active minutes, average heart rate). `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
-  fixed appearance and no session browser or forecast; Overview rows, the heartbeat
-  animation and the Battery page fit beside the rest (LTO on Aplite made the room; the
-  overlay alone still misses by about 2 KiB). The
+  fixed appearance and no forecast view; Overview rows, the heartbeat animation, the
+  Battery page and the session browser fit beside the rest (LTO on Aplite made the room;
+  the browser is lean there, plain detail rows and no forecast). The
   Workouts page and its data stay. Every other platform has the full set. The settings page
   reads the watch model from the status reply and hides the controls that model cannot use.
 - `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user

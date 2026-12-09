@@ -267,7 +267,11 @@ void storage_save(const Summary *summary) {
 
 // ------------------------------------------------------------------ workouts
 
-static uint8_t s_blob[WORKOUT_MAX];
+static union {
+  uint8_t blob[WORKOUT_MAX];
+  uint8_t scratch[160];  // MetricCell grid (ui.c); same size as 10 cells.
+} s_store;
+#define s_blob s_store.blob
 static uint16_t s_blob_len = 0;
 
 /** Header, session records, then the forecast rows: the smallest blob that can be valid. */
@@ -297,6 +301,8 @@ const uint8_t *workout_forecast(void) {
   if (s_blob_len < blob_minimum()) return NULL;
   return s_blob + WORKOUT_HEADER_BYTES + (uint16_t)s_blob[1] * WORKOUT_RECORD_BYTES;
 }
+
+uint8_t *storage_scratch(void) { return s_store.scratch; }
 
 bool workout_apply(const uint8_t *bytes, uint16_t length) {
   if (!blob_valid(bytes, length)) return false;

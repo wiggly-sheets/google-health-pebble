@@ -126,25 +126,55 @@ static bool read_number(DictionaryIterator *iter, uint32_t key, int32_t low, int
   return true;
 }
 
+/** read_number into a Summary field of any width; the range check guarantees the fit, and
+ *  the -1 sentinel copies as all-ones bytes at every width. */
+static bool read_field(DictionaryIterator *iter, uint32_t key, int32_t low, int32_t high,
+                       bool allow_unknown, void *dst, size_t width) {
+  int32_t value;
+  if (!read_number(iter, key, low, high, allow_unknown, &value)) return false;
+  memcpy(dst, &value, width);
+  return true;
+}
+
+#define READ_FIELD(iter, key, low, high, allow_unknown, field) \
+  read_field(iter, key, low, high, allow_unknown, &(field), sizeof(field))
+
+static bool cstring_ok(const Tuple *tuple);
+
+/** One cstring tuple into a fixed buffer; max_len 0 means no length gate beyond the buffer. */
+static bool read_text(DictionaryIterator *iter, uint32_t key, char *dst, size_t size,
+                      size_t max_len) {
+  Tuple *tuple = dict_find(iter, key);
+  if (!tuple || !cstring_ok(tuple)) return false;
+  if (max_len && strlen(tuple->value->cstring) > max_len) return false;
+  snprintf(dst, size, "%s", tuple->value->cstring);
+  return true;
+}
+
 #if CAP_BATTERY
 /** The phone's word as the stored code, or -1 when it is not one of the six. */
 static int battery_status_code(const char *text) {
   if (!text || !text[0]) return BATTERY_STATUS_UNKNOWN;
-  if (strcmp(text, "High") == 0) return BATTERY_STATUS_HIGH;
-  if (strcmp(text, "Medium") == 0) return BATTERY_STATUS_MEDIUM;
-  if (strcmp(text, "Low") == 0) return BATTERY_STATUS_LOW;
-  if (strcmp(text, "Empty") == 0) return BATTERY_STATUS_EMPTY;
-  if (strcmp(text, "Reconnect") == 0) return BATTERY_STATUS_RECONNECT;
+  static const struct { const char *word; int code; } words[] = {
+    {"High", BATTERY_STATUS_HIGH}, {"Medium", BATTERY_STATUS_MEDIUM},
+    {"Low", BATTERY_STATUS_LOW}, {"Empty", BATTERY_STATUS_EMPTY},
+    {"Reconnect", BATTERY_STATUS_RECONNECT},
+  };
+  for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+    if (strcmp(text, words[i].word) == 0) return words[i].code;
+  }
   return -1;
 }
 #endif
 
 static HealthStatus status_from_text(const char *text) {
-  if (text) {
-    if (strcmp(text, "auth") == 0) return HEALTH_AUTH;
-    if (strcmp(text, "offline") == 0) return HEALTH_OFFLINE;
-    if (strcmp(text, "error") == 0) return HEALTH_ERROR;
-    if (strcmp(text, "stale") == 0) return HEALTH_STALE;
+  if (!text) return HEALTH_OK;
+  static const struct { const char *word; HealthStatus status; } words[] = {
+    {"auth", HEALTH_AUTH}, {"offline", HEALTH_OFFLINE},
+    {"error", HEALTH_ERROR}, {"stale", HEALTH_STALE},
+  };
+  for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+    if (strcmp(text, words[i].word) == 0) return words[i].status;
   }
   return HEALTH_OK;
 }
@@ -153,6 +183,15 @@ static HealthStatus status_from_text(const char *text) {
 static bool cstring_ok(const Tuple *tuple) {
   return tuple->type == TUPLE_CSTRING && tuple->length > 0 &&
          ((const char *)tuple->value->cstring)[tuple->length - 1] == '\0';
+}
+
+/** Row-order strings differ byte by byte; both are NUL-terminated inside the field. */
+static bool overview_changed(const char *before, const char *after) {
+  while (*before && *before == *after) {
+    before++;
+    after++;
+  }
+  return *before != *after;
 }
 
 static void inbox_received(DictionaryIterator *iter, void *context) {
@@ -178,40 +217,15 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   // below resets them where the platform compiles the feature out, so Aplite behavior matches.
   // Every metric value uses a sentinel for "no reading": -1, or INT16_MIN for the signed
   // temperature delta. A value outside its range is dropped and the stored one survives.
-  if (read_number(iter, MESSAGE_KEY_Steps, 0, LIMIT_STEPS, true, &value)) {
-    s_summary.steps = value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_StepGoal, 0, LIMIT_STEPS, true, &value)) {
-    s_summary.step_goal = value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_ActiveZoneMinutes, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.active_zone_minutes = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_ZoneFatBurn, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.zone_fat_burn = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_ZoneCardio, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.zone_cardio = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_ZonePeak, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.zone_peak = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_TextSize, 0, 2, false, &value)) {
-    s_summary.text_size = (uint8_t)value;
-  }
-  if (read_number(iter, MESSAGE_KEY_Font, 0, 2, false, &value)) {
-    s_summary.font = (uint8_t)value;
-  }
-  if (read_number(iter, MESSAGE_KEY_ActiveHours, 0, LIMIT_ACTIVE_HOURS, true, &value)) {
-    s_summary.active_hours = (int8_t)value;
-    touched = true;
-  }
+  if (READ_FIELD(iter, MESSAGE_KEY_Steps, 0, LIMIT_STEPS, true, s_summary.steps)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_StepGoal, 0, LIMIT_STEPS, true, s_summary.step_goal)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_ActiveZoneMinutes, 0, LIMIT_MINUTES, true, s_summary.active_zone_minutes)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_ZoneFatBurn, 0, LIMIT_MINUTES, true, s_summary.zone_fat_burn)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_ZoneCardio, 0, LIMIT_MINUTES, true, s_summary.zone_cardio)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_ZonePeak, 0, LIMIT_MINUTES, true, s_summary.zone_peak)) touched = true;
+  READ_FIELD(iter, MESSAGE_KEY_TextSize, 0, 2, false, s_summary.text_size);
+  READ_FIELD(iter, MESSAGE_KEY_Font, 0, 2, false, s_summary.font);
+  if (READ_FIELD(iter, MESSAGE_KEY_ActiveHours, 0, LIMIT_ACTIVE_HOURS, true, s_summary.active_hours)) touched = true;
   // Only a real 1..24 is a goal; a value outside it falls back to the default, as storage does.
   if (read_number(iter, MESSAGE_KEY_ActiveHoursGoal, 1, LIMIT_ACTIVE_HOURS, false, &value)) {
     s_summary.active_hours_goal = (int8_t)value;
@@ -220,100 +234,37 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.active_hours_goal = STORE_DEFAULT_ACTIVE_HOURS_GOAL;
     touched = true;
   }
-  if (read_number(iter, MESSAGE_KEY_ExerciseDays, 0, LIMIT_EXERCISE_MASK, true, &value)) {
-    s_summary.exercise_days = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_SleepMinutes, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.sleep_minutes = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_SleepEfficiency, 0, LIMIT_PERCENT, true, &value)) {
-    s_summary.sleep_efficiency = (int8_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_LatestHeartRate, 0, LIMIT_HEART_RATE, true, &value)) {
-    s_summary.latest_heart_rate = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_RestingHeartRate, 0, LIMIT_HEART_RATE, true, &value)) {
-    s_summary.resting_heart_rate = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_DistanceM, 0, LIMIT_DISTANCE_M, true, &value)) {
-    s_summary.distance_m = value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Floors, 0, LIMIT_FLOORS, true, &value)) {
-    s_summary.floors = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_ActiveMinutes, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.active_minutes = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Calories, 0, LIMIT_CALORIES, true, &value)) {
-    s_summary.calories = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_SleepLight, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.sleep_light = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_SleepDeep, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.sleep_deep = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_SleepRem, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.sleep_rem = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_SleepAwake, 0, LIMIT_MINUTES, true, &value)) {
-    s_summary.sleep_awake = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Respiratory, 0, LIMIT_TENTHS, true, &value)) {
-    s_summary.respiratory_rate = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Spo2, 0, LIMIT_TENTHS, true, &value)) {
-    s_summary.spo2 = (int16_t)value;
-    touched = true;
-  }
+  if (READ_FIELD(iter, MESSAGE_KEY_ExerciseDays, 0, LIMIT_EXERCISE_MASK, true, s_summary.exercise_days)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_SleepMinutes, 0, LIMIT_MINUTES, true, s_summary.sleep_minutes)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_SleepEfficiency, 0, LIMIT_PERCENT, true, s_summary.sleep_efficiency)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_LatestHeartRate, 0, LIMIT_HEART_RATE, true, s_summary.latest_heart_rate)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_RestingHeartRate, 0, LIMIT_HEART_RATE, true, s_summary.resting_heart_rate)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_DistanceM, 0, LIMIT_DISTANCE_M, true, s_summary.distance_m)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_Floors, 0, LIMIT_FLOORS, true, s_summary.floors)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_ActiveMinutes, 0, LIMIT_MINUTES, true, s_summary.active_minutes)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_Calories, 0, LIMIT_CALORIES, true, s_summary.calories)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_SleepLight, 0, LIMIT_MINUTES, true, s_summary.sleep_light)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_SleepDeep, 0, LIMIT_MINUTES, true, s_summary.sleep_deep)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_SleepRem, 0, LIMIT_MINUTES, true, s_summary.sleep_rem)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_SleepAwake, 0, LIMIT_MINUTES, true, s_summary.sleep_awake)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_Respiratory, 0, LIMIT_TENTHS, true, s_summary.respiratory_rate)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_Spo2, 0, LIMIT_TENTHS, true, s_summary.spo2)) touched = true;
   // Skin temperature in tenths of a degree Celsius, -400..600; -1 is the unknown sentinel.
-  if (read_number(iter, MESSAGE_KEY_SkinTemp, LIMIT_SKIN_TEMP_LOW, LIMIT_SKIN_TEMP, true,
-                  &value)) {
-    s_summary.skin_temp = (int16_t)value;
-    touched = true;
-  }
+  if (READ_FIELD(iter, MESSAGE_KEY_SkinTemp, LIMIT_SKIN_TEMP_LOW, LIMIT_SKIN_TEMP, true,
+                 s_summary.skin_temp)) touched = true;
   // Signed delta from baseline: INT16_MIN unknown, otherwise -200..200, and -1 is a reading.
   if (read_number(iter, MESSAGE_KEY_SkinTempDelta, INT16_MIN, LIMIT_SKIN_DELTA, false, &value) &&
       (value == INT16_MIN || value >= -LIMIT_SKIN_DELTA)) {
     s_summary.skin_temp_delta = (int16_t)value;
     touched = true;
   }
-  if (read_number(iter, MESSAGE_KEY_Hrv, 0, LIMIT_TENTHS, true, &value)) {
-    s_summary.hrv = (int16_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_WeightG, 0, LIMIT_WEIGHT_G, true, &value)) {
-    s_summary.weight_g = value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Vo2Max, 0, LIMIT_TENTHS, true, &value)) {
-    s_summary.vo2_max = (int16_t)value;
-    touched = true;
-  }
+  if (READ_FIELD(iter, MESSAGE_KEY_Hrv, 0, LIMIT_TENTHS, true, s_summary.hrv)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_WeightG, 0, LIMIT_WEIGHT_G, true, s_summary.weight_g)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_Vo2Max, 0, LIMIT_TENTHS, true, s_summary.vo2_max)) touched = true;
 #if CAP_BATTERY
-  if (read_number(iter, MESSAGE_KEY_BatteryLevel, 0, LIMIT_BATTERY_LEVEL, true, &value)) {
-    s_summary.battery_level = (int8_t)value;
-    touched = true;
-  }
+  if (READ_FIELD(iter, MESSAGE_KEY_BatteryLevel, 0, LIMIT_BATTERY_LEVEL, true, s_summary.battery_level)) touched = true;
   // 0 means the device never synced; the store and this check share one epoch window.
-  if (read_number(iter, MESSAGE_KEY_BatterySync, 0, LIMIT_BATTERY_SYNC, false, &value)) {
-    s_summary.battery_sync = value;
-    touched = true;
-  }
+  if (READ_FIELD(iter, MESSAGE_KEY_BatterySync, 0, LIMIT_BATTERY_SYNC, false, s_summary.battery_sync)) touched = true;
 #endif
   if (read_number(iter, MESSAGE_KEY_EnabledMask, 0, 0x7FFFFFFF, false, &value)) {
     s_summary.enabled_mask = (uint32_t)value & ((1u << METRIC_COUNT) - 1u);
@@ -331,17 +282,14 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_detail[0] = '\0';
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_StatusDetail)) && cstring_ok(tuple)) {
-    snprintf(s_detail, sizeof(s_detail), "%s", tuple->value->cstring);
+  if (read_text(iter, MESSAGE_KEY_StatusDetail, s_detail, sizeof(s_detail), 0)) {
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Source)) && cstring_ok(tuple)) {
-    snprintf(s_summary.source, sizeof(s_summary.source), "%s", tuple->value->cstring);
+  if (read_text(iter, MESSAGE_KEY_Source, s_summary.source, sizeof(s_summary.source), 0)) {
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_RestingSource)) && cstring_ok(tuple)) {
-    snprintf(s_summary.resting_source, sizeof(s_summary.resting_source), "%s",
-             tuple->value->cstring);
+  if (read_text(iter, MESSAGE_KEY_RestingSource, s_summary.resting_source,
+               sizeof(s_summary.resting_source), 0)) {
     touched = true;
   }
 #if CAP_BATTERY
@@ -353,10 +301,8 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
       touched = true;
     }
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_BatteryName)) && cstring_ok(tuple) &&
-      strlen(tuple->value->cstring) <= 20) {
-    snprintf(s_summary.battery_name, sizeof(s_summary.battery_name), "%s",
-             tuple->value->cstring);
+  if (read_text(iter, MESSAGE_KEY_BatteryName, s_summary.battery_name,
+                 sizeof(s_summary.battery_name), 20)) {
     touched = true;
   }
 #endif
@@ -381,28 +327,12 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     snprintf(s_summary.page_order, sizeof(s_summary.page_order), "%s", tuple->value->cstring);
     touched = true;
   }
-  if (read_number(iter, MESSAGE_KEY_Flags, 0, 0x0F, false, &value)) {
-    s_summary.flags = (uint8_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Theme, 0, 2, false, &value)) {
-    s_summary.theme = (uint8_t)value;
-  }
-  if (read_number(iter, MESSAGE_KEY_Accent, 0, 5, false, &value)) {
-    s_summary.accent = (uint8_t)value;
-  }
-  if (read_number(iter, MESSAGE_KEY_Swipe, 0, 2, false, &value)) {
-    s_summary.swipe = (uint8_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Tap, 0, 2, false, &value)) {
-    s_summary.tap = (uint8_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Units, 0, 2, false, &value)) {
-    s_summary.units = (uint8_t)value;
-    touched = true;
-  }
+  if (READ_FIELD(iter, MESSAGE_KEY_Flags, 0, 0x0F, false, s_summary.flags)) touched = true;
+  READ_FIELD(iter, MESSAGE_KEY_Theme, 0, 2, false, s_summary.theme);
+  READ_FIELD(iter, MESSAGE_KEY_Accent, 0, 5, false, s_summary.accent);
+  if (READ_FIELD(iter, MESSAGE_KEY_Swipe, 0, 2, false, s_summary.swipe)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_Tap, 0, 2, false, s_summary.tap)) touched = true;
+  if (READ_FIELD(iter, MESSAGE_KEY_Units, 0, 2, false, s_summary.units)) touched = true;
   // Normalize once at the boundary, before the early return: the look/overview fields are
   // the only ones compared afterwards, so a set sanitize merely resets (Aplite) or restates
   // does not count as a change and skips the persist below.
@@ -410,7 +340,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   if (!touched &&
       (s_summary.theme != look_before[0] || s_summary.accent != look_before[1] ||
        s_summary.text_size != look_before[2] || s_summary.font != look_before[3] ||
-       memcmp(overview_before, s_summary.overview_rows, sizeof(overview_before)) != 0)) {
+       overview_changed(overview_before, s_summary.overview_rows))) {
     touched = true;
   }
   if (!touched && !blob_touched) return;
@@ -515,22 +445,11 @@ const char *health_status_text(void) {
   // Only a healthy or stale state may say "Updating": a real alert must stay on screen while a
   // refresh is in flight, or pressing Select would hide Reconnect, Offline or an error.
   if (health_is_updating() && (status == HEALTH_OK || status == HEALTH_STALE)) return "Updating";
-  switch (status) {
-    case HEALTH_OK:
-      return "Up to date";
-    case HEALTH_STALE:
-      // The empty state draws its own hint, so this line is only ever read with data.
-      return "Stale";
-    case HEALTH_AUTH:
-      return "Reconnect in settings";
-    case HEALTH_OFFLINE:
-      return "Offline";
-    case HEALTH_ERROR:
-    default:
-      if (s_detail[0]) {
-        snprintf(s_status_line, sizeof(s_status_line), "Error %s", s_detail);
-        return s_status_line;
-      }
-      return "Error";
+  if (status == HEALTH_ERROR && s_detail[0]) {
+    snprintf(s_status_line, sizeof(s_status_line), "Error %s", s_detail);
+    return s_status_line;
   }
+  // The empty state draws its own hint, so "Stale" is only ever read with data.
+  static const char *const words[] = {"Up to date", "Stale", "Reconnect in settings", "Offline", "Error"};
+  return words[status <= HEALTH_ERROR ? status : HEALTH_ERROR];
 }

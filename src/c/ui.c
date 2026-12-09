@@ -606,11 +606,12 @@ static void draw_progress(GContext *ctx, GRect bar, int percent) {
 
 typedef struct {
   const char *label;
-  char value[16];
+  char value[12];  // Longest cell value is a formatted distance or temperature, 9 bytes plus NUL.
 } MetricCell;
 
-// Static, not stack: the app stack is too small for one full grid array per draw.
-static MetricCell s_cells[CELL_MAX];
+// Not stack: the app stack is too small for one full grid array per draw. The cells share the
+// workout blob's storage (storage_scratch): grid pages never draw the blob, and vice versa.
+static MetricCell *s_cells(void) { return (MetricCell *)storage_scratch(); }
 
 static bool metric_on(int bit) {
   return (health_summary()->enabled_mask & (1u << bit)) != 0;
@@ -643,38 +644,60 @@ static bool imperial_units(void) {
       || ((region_a == 'L' || region_a == 'l') && (region_b == 'R' || region_b == 'r'));
 }
 
-void format_distance(char *out, size_t size, int metres, bool big) {
-  if (metres < 0) {
+/** Scaled tenth value with an optional big-format unit suffix (space included). */
+static void format_scaled(char *out, size_t size, int value, int mul, int add, int div,
+                          const char *big_suffix, bool big) {
+  if (value < 0) {
     snprintf(out, size, "--");
     return;
   }
   char number[16];
-  if (imperial_units()) {
-    format_tenths(number, sizeof(number), (metres * 10 + 805) / 1609);
-    if (big) snprintf(out, size, "%s mi", number);
-    else snprintf(out, size, "%s", number);
-  } else {
-    format_tenths(number, sizeof(number), (metres + 50) / 100);
-    if (big) snprintf(out, size, "%s km", number);
-    else snprintf(out, size, "%s", number);
-  }
+  format_tenths(number, sizeof(number), (value * mul + add) / div);
+  if (big) snprintf(out, size, "%s%s", number, big_suffix);
+  else snprintf(out, size, "%s", number);
+}
+
+void format_distance(char *out, size_t size, int metres, bool big) {
+  if (imperial_units()) format_scaled(out, size, metres, 10, 805, 1609, " mi", big);
+  else format_scaled(out, size, metres, 1, 50, 100, " km", big);
 }
 
 static void format_weight(char *out, size_t size, int grams, bool big) {
-  if (grams < 0) {
-    snprintf(out, size, "--");
-    return;
-  }
-  char number[16];
-  if (imperial_units()) {
-    format_tenths(number, sizeof(number), (grams * 100 + 2268) / 4536);
-    if (big) snprintf(out, size, "%s lb", number);
-    else snprintf(out, size, "%s", number);
+  if (imperial_units()) format_scaled(out, size, grams, 100, 2268, 4536, " lb", big);
+  else format_scaled(out, size, grams, 1, 50, 100, " kg", big);
+}
+
+static int add_cell(MetricCell *cells, int count, const char *label, const char *value);
+
+/** Integer cell with a unit suffix (space included), or "--" for the sentinel. */
+static int add_unit_cell(MetricCell *cells, int count, const char *label, int value,
+                         const char *suffix) {
+  char text[16];
+  if (value >= 0) snprintf(text, sizeof(text), "%d%s", value, suffix);
+  else snprintf(text, sizeof(text), "--");
+  return add_cell(cells, count, label, text);
+}
+
+/** Tenths cell with an optional unit suffix and explicit-plus sign; "--" when absent. */
+static int add_tenths_cell(MetricCell *cells, int count, const char *label, bool present,
+                           int tenths, const char *suffix, bool plus_sign) {
+  char text[24];
+  if (present) {
+    char number[16];
+    format_tenths(number, sizeof(number), tenths);
+    snprintf(text, sizeof(text), "%s%s%s", plus_sign && tenths > 0 ? "+" : "", number, suffix);
   } else {
-    format_tenths(number, sizeof(number), (grams + 50) / 100);
-    if (big) snprintf(out, size, "%s kg", number);
-    else snprintf(out, size, "%s", number);
+    snprintf(text, sizeof(text), "--");
   }
+  return add_cell(cells, count, label, text);
+}
+
+/** Plain integer cell, or "--" for the -1 unknown sentinel. */
+static int add_num_cell(MetricCell *cells, int count, const char *label, int value) {
+  char text[16];
+  if (value >= 0) snprintf(text, sizeof(text), "%d", value);
+  else snprintf(text, sizeof(text), "--");
+  return add_cell(cells, count, label, text);
 }
 
 static int add_cell(MetricCell *cells, int count, const char *label, const char *value) {
@@ -702,15 +725,21 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
   if (count <= 0 || bottom <= top) return;
   int base = layout.big ? 24 : 18;
   // GOTHIC_14 needs about 20 px, so compact rows stop there and take space from the figures.
+#if CAP_LOOK
   if (s_text == 0) base = layout.big ? 22 : 20;
   if (s_text == 2) base = layout.big ? 28 : 22;
+#endif
   // Fit every cell when the space allows it: rows shrink and then the font steps down before
   // a stat is hidden behind +N.
   int need = (count + 1) / 2;
   int fit = need > 0 ? (bottom - top) / need : base;
   // The row height picks the size and nothing below steps it back up, so a cramped row never
   // widens a value that already fits small.
+#if CAP_LOOK
   int size = (s_text == 2 || layout.big) ? 18 : 14;
+#else
+  int size = layout.big ? 18 : 14;  // Aplite text size is fixed regular.
+#endif
   int row_min = 16;
   if (fit < 16) {
     size = 14;
@@ -797,40 +826,23 @@ static int today_cells(MetricCell *cells, bool big) {
     count = add_cell(cells, count, "Dist", value);
   }
   if (metric_on(METRIC_FLOORS)) {
-    if (summary->floors >= 0) snprintf(value, sizeof(value), "%d", summary->floors);
-    else snprintf(value, sizeof(value), "--");
-    count = add_cell(cells, count, "Floors", value);
+    count = add_num_cell(cells, count, "Floors", summary->floors);
   }
   if (metric_on(METRIC_ACTIVE_MINUTES)) {
     cell_minutes(value, sizeof(value), summary->active_minutes, big);
     count = add_cell(cells, count, "Active", value);
   }
   if (metric_on(METRIC_CALORIES)) {
-    if (summary->calories >= 0) {
-      snprintf(value, sizeof(value), "%d", (int)summary->calories);
-    } else {
-      snprintf(value, sizeof(value), "--");
-    }
-    count = add_cell(cells, count, "Cal", value);
+    count = add_num_cell(cells, count, "Cal", summary->calories);
   }
   if (metric_on(METRIC_ACTIVE_ZONE_MINUTES)) {
-    if (summary->active_zone_minutes >= 0) {
-      snprintf(value, sizeof(value), "%d", summary->active_zone_minutes);
-    } else {
-      snprintf(value, sizeof(value), "--");
-    }
-    count = add_cell(cells, count, "AZM", value);
+    count = add_num_cell(cells, count, "AZM", summary->active_zone_minutes);
 
     // The weighted total hides the split, and the split is the part you can act on.
-    int16_t zones[3] = {summary->zone_fat_burn, summary->zone_cardio, summary->zone_peak};
-    const char *names[3] = {"Fat", "Card", "Peak"};
+    const int16_t zones[3] = {summary->zone_fat_burn, summary->zone_cardio, summary->zone_peak};
+    const char *const names[3] = {"Fat", "Card", "Peak"};
     for (int i = 0; i < 3; i++) {
-      if (zones[i] >= 0) {
-        snprintf(value, sizeof(value), "%d", zones[i]);
-      } else {
-        snprintf(value, sizeof(value), "--");
-      }
-      count = add_cell(cells, count, names[i], value);
+      count = add_num_cell(cells, count, names[i], zones[i]);
     }
   }
   if (metric_on(METRIC_ACTIVE_HOURS)) {
@@ -854,59 +866,31 @@ static int sleep_cells(MetricCell *cells, bool big) {
   const Summary *summary = health_summary();
   int count = 0;
   char value[24];
-  char number[16];
 
   if (metric_on(METRIC_SLEEP_AWAKE)) {
-    if (summary->sleep_awake < 0) {
-      snprintf(value, sizeof(value), "--");
-    } else if (big) {
-      snprintf(value, sizeof(value), "%d min", summary->sleep_awake);
-    } else {
-      // Minutes are implied; the "m" would push the label out of a narrow cell.
-      snprintf(value, sizeof(value), "%d", summary->sleep_awake);
-    }
-    count = add_cell(cells, count, "Awake", value);
+    // Minutes are implied in the small cell; the "m" would push the label out of it.
+    count = add_unit_cell(cells, count, "Awake", summary->sleep_awake, big ? " min" : "");
   }
   if (metric_on(METRIC_RESPIRATORY_RATE)) {
-    if (summary->respiratory_rate >= 0) {
-      format_tenths(number, sizeof(number), summary->respiratory_rate);
-      // The label says what it is; a unit here would not fit beside it.
-      snprintf(value, sizeof(value), "%s", number);
-    } else {
-      snprintf(value, sizeof(value), "--");
-    }
-    count = add_cell(cells, count, "Resp", value);
+    // The label says what it is; a unit here would not fit beside it.
+    count = add_tenths_cell(cells, count, "Resp", summary->respiratory_rate >= 0,
+                            summary->respiratory_rate, "", false);
   }
   if (metric_on(METRIC_SPO2)) {
-    if (summary->spo2 >= 0) {
-      format_tenths(number, sizeof(number), summary->spo2);
-      snprintf(value, sizeof(value), "%s%%", number);
-    } else {
-      snprintf(value, sizeof(value), "--");
-    }
-    count = add_cell(cells, count, "O2", value);
+    count = add_tenths_cell(cells, count, "O2", summary->spo2 >= 0, summary->spo2, "%", false);
   }
   if (metric_on(METRIC_SKIN_TEMP)) {
-    // -1 is the unknown sentinel; the rest of -400..600 is a real reading.
-    if (summary->skin_temp != -1) {
-      int temp = summary->skin_temp;
-      if (imperial_units()) temp = temp * 9 / 5 + 320;
-      format_tenths(number, sizeof(number), temp);
-      // Units stay with the value even in a narrow cell; the grid may step down a font
-      // before it drops the label.
-      snprintf(value, sizeof(value), "%s%s", number, imperial_units() ? "°F" : "°C");
-    } else {
-      snprintf(value, sizeof(value), "--");
-    }
-    count = add_cell(cells, count, "Skin", value);
+    // -1 is the unknown sentinel; the rest of -400..600 is a real reading. Units stay with
+    // the value even in a narrow cell; the grid may step down a font before it drops the label.
+    int temp = summary->skin_temp;
+    const char *suffix = imperial_units() ? "°F" : "°C";
+    if (imperial_units()) temp = temp * 9 / 5 + 320;
+    count = add_tenths_cell(cells, count, "Skin", summary->skin_temp != -1, temp, suffix, false);
 
-    if (summary->skin_temp_delta != INT16_MIN) {
-      int delta = summary->skin_temp_delta;
-      if (imperial_units()) delta = delta * 9 / 5;
-      format_tenths(number, sizeof(number), delta);
-      snprintf(value, sizeof(value), "%s%s", delta > 0 ? "+" : "", number);
-      count = add_cell(cells, count, "Diff", value);
-    }
+    int delta = summary->skin_temp_delta;
+    if (imperial_units()) delta = delta * 9 / 5;
+    count = add_tenths_cell(cells, count, "Diff", summary->skin_temp_delta != INT16_MIN, delta,
+                            suffix, true);
   }
   return count;
 }
@@ -916,37 +900,20 @@ static int heart_cells(MetricCell *cells, bool big) {
   const Summary *summary = health_summary();
   int count = 0;
   char value[24];
-  char number[16];
 
   if (metric_on(METRIC_RESTING_HEART_RATE)) {
-    if (summary->resting_heart_rate >= 0) {
-      snprintf(value, sizeof(value), "%d", summary->resting_heart_rate);
-    } else {
-      snprintf(value, sizeof(value), "--");
-    }
-    count = add_cell(cells, count, "Rest", value);
+    count = add_num_cell(cells, count, "Rest", summary->resting_heart_rate);
   }
   if (metric_on(METRIC_HRV)) {
-    if (summary->hrv >= 0) {
-      if (big) snprintf(value, sizeof(value), "%d ms", summary->hrv);
-      else snprintf(value, sizeof(value), "%d", summary->hrv);
-    } else {
-      snprintf(value, sizeof(value), "--");
-    }
-    count = add_cell(cells, count, "HRV", value);
+    count = add_unit_cell(cells, count, "HRV", summary->hrv, big ? " ms" : "");
   }
   if (metric_on(METRIC_WEIGHT)) {
     format_weight(value, sizeof(value), (int)summary->weight_g, true);
     count = add_cell(cells, count, "Wt", value);
   }
   if (metric_on(METRIC_VO2_MAX)) {
-    if (summary->vo2_max >= 0) {
-      format_tenths(number, sizeof(number), summary->vo2_max);
-      snprintf(value, sizeof(value), "%s", number);
-    } else {
-      snprintf(value, sizeof(value), "--");
-    }
-    count = add_cell(cells, count, "VO2", value);
+    count = add_tenths_cell(cells, count, "VO2", summary->vo2_max >= 0, summary->vo2_max, "",
+                            false);
   }
   return count;
 }
@@ -1056,7 +1023,11 @@ static void draw_overview(GContext *ctx, Layout layout) {
   int bar_gap = layout.big ? 8 : 4;
   // Compact text needs a 20 px row, so every fit test uses the same floor the row itself
   // needs. A fixed 16 let the rows run past the footer.
+#if CAP_LOOK
   int row_min = s_text == 0 ? 20 : 14;
+#else
+  int row_min = 14;  // Aplite text size is fixed regular.
+#endif
 
   // Rows share what the footer and the bar leave, so a sixth row cannot push the footer off.
   char footer_probe[64];
@@ -1085,8 +1056,10 @@ static void draw_overview(GContext *ctx, Layout layout) {
   }
   int row_h = room / want;
   int row_cap = layout.big ? 30 : (layout.inner.size.h < 140 ? 20 : 22);
+#if CAP_LOOK
   if (s_text == 0) row_cap = layout.big ? 24 : 20;
   if (s_text == 2) row_cap = layout.big ? 34 : 28;
+#endif
   if (row_h > row_cap) row_h = row_cap;
 
   for (int i = 0; i < want; i++) {
@@ -1374,7 +1347,7 @@ static void draw_today(GContext *ctx, Layout layout) {
     snprintf(goal, sizeof(goal), "goal unknown");
   }
 
-  MetricCell *cells = s_cells;
+  MetricCell *cells = s_cells();
   int count = today_cells(cells, layout.big);
   int need_rows = (count + 1) / 2;
 
@@ -1476,17 +1449,14 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
   char legend[48];
   int at = 0;
   legend[0] = '\0';
-  if (summary->sleep_light >= 0) {
-    at += snprintf(legend + at, sizeof(legend) - (size_t)at, "L%d ", summary->sleep_light);
-  }
-  if (summary->sleep_deep >= 0 && at < (int)sizeof(legend)) {
-    at += snprintf(legend + at, sizeof(legend) - (size_t)at, "D%d ", summary->sleep_deep);
-  }
-  if (summary->sleep_rem >= 0 && at < (int)sizeof(legend)) {
-    at += snprintf(legend + at, sizeof(legend) - (size_t)at, "R%d ", summary->sleep_rem);
-  }
-  if (summary->sleep_awake >= 0 && at < (int)sizeof(legend)) {
-    at += snprintf(legend + at, sizeof(legend) - (size_t)at, "A%d ", summary->sleep_awake);
+  const int stage_values[4] = {summary->sleep_light, summary->sleep_deep,
+                                   summary->sleep_rem, summary->sleep_awake};
+  const char stage_letters[4] = {'L', 'D', 'R', 'A'};
+  for (int i = 0; i < 4 && at < (int)sizeof(legend); i++) {
+    if (stage_values[i] >= 0) {
+      at += snprintf(legend + at, sizeof(legend) - (size_t)at, "%c%d ", stage_letters[i],
+                     stage_values[i]);
+    }
   }
   if (at > 0 && at < (int)sizeof(legend)) legend[at - 1] = '\0';
   if (legend[0]) text_box(ctx, legend, small_font(layout.big), GRect(x, y, w, layout.line_small),
@@ -1533,7 +1503,7 @@ static void draw_sleep(GContext *ctx, Layout layout) {
     y = draw_sleep_stages(ctx, layout, x, w, y, bottom);
   }
 
-  MetricCell *cells = s_cells;
+  MetricCell *cells = s_cells();
   int count = sleep_cells(cells, layout.big);
   draw_grid(ctx, layout, x, w, y, bottom, cells, count);
 
@@ -1782,7 +1752,7 @@ static void draw_heart(GContext *ctx, Layout layout) {
   // Only the height actually drawn is taken from the grid.
   if (graph_used > 0) y += graph_used + (layout.big ? 6 : 4);
 
-  MetricCell *cells = s_cells;
+  MetricCell *cells = s_cells();
   int count = heart_cells(cells, layout.big);
   draw_grid(ctx, layout, x, w, y, grid_bottom, cells, count);
 

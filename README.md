@@ -151,5 +151,5 @@ Known limits:
 - The Google app is now In production, unverified, for personal use. The 100-user cap and the "unverified app" warning remain, and a public listing still needs OAuth verification plus a CASA security assessment. Refresh tokens no longer expire after seven days.
 - A second Google account has not yet been used for the final sign-in test.
 - Battery needs the settings.readonly scope, so a user who connected before 1.0.0 must reconnect once; until then the Battery page shows a reconnect hint.
-- Aplite (classic Pebble) has one 24 KiB code+heap segment. It gets every page including Battery, plus Overview rows and the heartbeat animation; only the appearance settings and the workout session browser stay compiled out, so its Workouts page shows sessions without the forecast week.
+- Aplite (classic Pebble) has one 24 KiB code+heap segment. It gets every page including Battery, plus Overview rows and the heartbeat animation; only the appearance settings stay compiled out, and its session browser uses the lean detail view with no forecast week.
 - Touch gestures cannot be injected into the emulator, so they are verified by code inspection only. The settings WebView has not been run on a phone; its script and element IDs are statically checked.
