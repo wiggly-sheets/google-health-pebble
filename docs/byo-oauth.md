@@ -101,8 +101,10 @@ On a computer with Node.js 18 or newer, from this repository:
 GOOGLE_CLIENT_ID=YOUR_CLIENT_ID GOOGLE_CLIENT_SECRET=YOUR_CLIENT_SECRET node tools/byo-token.mjs
 ```
 
-Environment variables keep the secret out of shell history and process lists; the
-`--client-id`/`--client-secret` flags also work. The helper opens Google in your browser. Sign in, accept the unverified-app warning, and
+Environment variables keep the secret out of the process list, where `--client-id`/
+`--client-secret` flags would show it; note an inline `GOOGLE_CLIENT_SECRET=...` typed
+interactively still lands in your shell history, so on a shared machine set it from a
+file or password manager instead. The helper opens Google in your browser. Sign in, accept the unverified-app warning, and
 approve the four read-only permissions. The terminal then prints:
 
 ```json

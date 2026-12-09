@@ -71,6 +71,8 @@ var FORECAST_INDEX = 19;
 // Request index -> the gh.settings.metrics keys it produces. An empty list always runs: the
 // hourly heart line feeds the Heart page, which always draws. Indices 17 (exercise), 18
 // (battery) and 19-21 (forecast) are also always-run: the watch blob needs all of them.
+// Exception: on Aplite the phone skips 18-21 (the watch discards them) and sends zeroed
+// forecast rows, which still satisfy the blob layout.
 var REQUEST_METRICS = [
   [],
   ['active_zone_minutes'],
@@ -2366,14 +2368,17 @@ if (typeof Pebble !== 'undefined') {
             await removeLegacyTokens();
           });
         } catch (error) {
+          var stillConnected = false;
+          try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
           respond({
-            connected: false,
+            connected: stillConnected,
             error: error && error.code === 'NOT_LINKED'
               ? 'Open the Google Health app and sign in, then connect again.'
               : error && error.code === 'ACCOUNT_CHANGED'
                 ? 'The account changed while connecting. Try again.'
                 : 'Google rejected these credentials.',
           });
+          pushStatus();
           return;
         }
         Pebble.refreshSources([SOURCE]);
@@ -2385,7 +2390,6 @@ if (typeof Pebble !== 'undefined') {
       case 'disconnect': {
         // Account-scoped state goes first, and neither step may silence the reply. The epoch
         // moves before the lock so an in-flight refresh aborts rather than signing back in.
-        var heldEpoch = accountEpoch();
         bumpAccountEpoch();
         var switchedEpoch = accountEpoch();
         try { clearAccountState(); } catch (e) {}

@@ -4,8 +4,8 @@
 // the app's settings page. Nothing is sent anywhere except Google. No dependencies.
 //
 //   GOOGLE_CLIENT_ID=<id> GOOGLE_CLIENT_SECRET=<secret> node tools/byo-token.mjs
-// (--client-id/--client-secret flags also work, but argv shows in process lists and
-// shell history, so the environment is preferred.)
+// (--client-id/--client-secret flags also work, but argv is visible in process lists;
+// the environment avoids that, though an inline assignment still lands in shell history.)
 //
 // Optional: --out <file> writes the three values as JSON with mode 600 instead of printing,
 // --port <n> changes the loopback port, --no-open prints the URL without opening a browser.
@@ -77,6 +77,7 @@ function finish(code, error) {
       note: 'Paste these into Pebble Health Connect settings. Treat them like a password.',
     };
     if (out) {
+      try { chmodSync(out, 0o600); } catch (e) {}  // tighten an existing file before writing
       writeFileSync(out, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
       chmodSync(out, 0o600);  // mode only applies when the file is created; tighten existing ones too
       console.log('Wrote ' + out + '. Keep it private; delete it after pasting.');

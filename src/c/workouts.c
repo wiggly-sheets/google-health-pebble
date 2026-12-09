@@ -78,6 +78,7 @@ static void offset_label(int offset, bool short_form, char *out, size_t size) {
   if (local) {
     struct tm day = *local;
     day.tm_mday -= offset;
+    day.tm_isdst = -1;  // let mktime pick the DST rule for the target date
     time_t shifted = mktime(&day);
     struct tm *then = shifted != (time_t)-1 ? localtime(&shifted) : NULL;
     if (then) {

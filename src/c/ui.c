@@ -1910,6 +1910,7 @@ static void transition_advance(void *data) {
 }
 
 static bool transition_start(int axis, int dir) {
+  if (!s_canvas) return false;  // canvas alloc failed at load; advance would deref NULL
   s_transition_bounds = layer_get_unobstructed_bounds(window_get_root_layer(s_window));
   s_next_layer = page_layer_create(s_transition_bounds, s_page);
   if (!s_next_layer) return false;
