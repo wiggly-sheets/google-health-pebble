@@ -27,7 +27,8 @@ Files, in order:
    `THOUSANDS`, and add the property name to the `subscribe()` property list. A property missing
    from that list never arrives.
 4. `src/c/storage.h` — add the field, add a `METRIC_*` bit if the reading is optional, and
-   bump `STORE_VERSION`.
+   bump `STORE_VERSION`. Then add `H(field)` to `checksum_of()` in `src/c/storage.c`, or the
+   new field is stored but never validated.
 5. `src/c/health.c` — set the sentinel in `reset_summary()`, and add an `inbox_received()`
    branch that accepts only its valid range and leaves the stored value alone otherwise.
 6. `src/c/ui.c` — add a cell in `today_cells()`, `sleep_cells()` or `heart_cells()` behind
@@ -57,8 +58,8 @@ Pitfalls:
    (`validPages()` and `pageOrderText()` follow automatically).
 2. `src/pkjs/index.js` — the same `PAGE_IDS` and `PAGE_LETTER`, because PKJS encodes
    `PageOrder` itself.
-3. `src/c/health.c` — `valid_page_order()` currently accepts exactly four distinct letters. Make
-   it accept the new count and letter, or the whole order is silently rejected.
+3. `src/c/storage.c` — `storage_valid_page_order()` currently accepts exactly four distinct
+   letters. Make it accept the new count and letter, or the whole order is silently rejected.
 4. `src/c/storage.h` — `page_order` is a fixed char array; size it for the new count plus the
    terminator and bump `STORE_VERSION`.
 5. `src/c/ui.c` — add the `PageType` enum value, `PAGE_COUNT`, the case in `page_type_at()`,

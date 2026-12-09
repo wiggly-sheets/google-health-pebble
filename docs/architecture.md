@@ -100,12 +100,27 @@ Rules:
 ## Storage on the watch
 
 `src/c/storage.h` defines one `Summary` struct: the readings, the source names, the 24-hour
-heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 11.
+heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 14.
 
-- `storage_load()` returns false when the record is absent, the wrong size, or written by a
-  different `STORE_VERSION`. The caller then keeps defaults from `reset_summary()`.
+- `storage_load()` returns false when the record is absent, the wrong size, written by a
+  different `STORE_VERSION`, or failing its integrity check. The caller then keeps defaults from
+  `reset_summary()`.
+- `storage_save()` writes a 16-bit FNV-1a checksum over every named field in declaration order,
+  never over the struct's bytes: padding has an undefined value, so a byte-range hash could
+  reject its own save. A torn record slips through about once in 65536.
+- A new `Summary` field goes into `checksum_of()` as well as the struct, or it is stored but
+  never validated.
 - Any layout change to `Summary` means bumping `STORE_VERSION`, which discards old records
   instead of reading garbage.
+- `series_day` holds the local day (`storage_day_index()`) whose heart curve was accepted. A
+  non-empty series advances it whatever the status, but only when its payload also carried
+  `UpdatedAt`. A zero series clears the curve and the day, and an `ok` payload with no series
+  for a newer day clears them too, so stored bytes are not always kept for the phone. The Heart
+  page draws the curve only when the accepted day is today, so yesterday's line never appears
+  under today's hour labels.
+- `storage_load()` sanitizes every field: readings clamp into their ranges, a below-range skin
+  temperature reads as unknown, and an invalid `page_order` falls back to `OTSH`, because a
+  corrupt order of four `O`s would strand every other page.
 - `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 192, ...)`, which fails the build
   when the record outgrows the small persistent slot.
 - Settings fields are stored as the encoded values the watch uses (letters, small integers),

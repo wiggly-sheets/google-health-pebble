@@ -8,8 +8,13 @@
 
 static Summary s_summary;
 static HealthStatus s_status = HEALTH_OK;
+// Local day whose heart series was last accepted from a payload carrying its own UpdatedAt.
+// Stored with the record, so a failed payload that advances UpdatedAt cannot re-base the curve
+// after a restart.
+static long s_series_day = -1;
 static bool s_updating;
 static time_t s_updating_at;
+static AppTimer *s_updating_timer;
 static char s_detail[TEXT_MAX];
 static char s_status_line[TEXT_MAX + 8];
 
@@ -18,6 +23,7 @@ static void reset_summary(void) {
       .steps = -1,
       .step_goal = -1,
       .updated_at = 0,
+      .series_day = -1,
       .active_zone_minutes = -1,
       .zone_fat_burn = -1,
       .zone_cardio = -1,
@@ -42,7 +48,7 @@ static void reset_summary(void) {
       .hrv = -1,
       .vo2_max = -1,
       .active_hours = -1,
-      .active_hours_goal = 9,
+      .active_hours_goal = STORE_DEFAULT_ACTIVE_HOURS_GOAL,
       .exercise_days = -1,
       .page_order = STORE_DEFAULT_ORDER,
       .enabled_mask = 0,
@@ -56,28 +62,62 @@ static void reset_summary(void) {
   };
 }
 
-/** PageOrder must be all four letters, each exactly once; anything else keeps the old order. */
-static bool valid_page_order(const char *text) {
-  if (!text || strlen(text) != 4) return false;
-  bool seen[4] = {false, false, false, false};
-  for (int i = 0; i < 4; i++) {
-    int index = text[i] == 'O' ? 0 : (text[i] == 'T' ? 1 : (text[i] == 'S' ? 2 :
-                (text[i] == 'H' ? 3 : -1)));
-    if (index < 0 || seen[index]) return false;
-    seen[index] = true;
+/** Drops the "Updating" flag and its expiry timer without a redraw. */
+static void updating_clear(void) {
+  if (s_updating_timer) {
+    app_timer_cancel(s_updating_timer);
+    s_updating_timer = NULL;
   }
-  return true;
+  s_updating = false;
+}
+
+/** The flag expires on its own, so a lost answer cannot leave "Updating" on screen. */
+static void updating_expired(void *data) {
+  (void)data;
+  s_updating_timer = NULL;
+  s_updating = false;
+  ui_redraw();
+}
+
+static void updating_arm(void) {
+  if (s_updating_timer) app_timer_cancel(s_updating_timer);
+  s_updating_timer = app_timer_register(UPDATING_SECONDS * 1000, updating_expired, NULL);
 }
 
 static void send_flag(uint32_t key) {
   DictionaryIterator *out;
-  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  if (app_message_outbox_begin(&out) != APP_MSG_OK) {
+    // No outbox means no refresh: without this the flag would ride until its timer expired.
+    updating_clear();
+    return;
+  }
   int32_t one = 1;
   dict_write_int(out, key, &one, sizeof(one), true);
   if (app_message_outbox_send() != APP_MSG_OK) {
-    s_updating = false;
+    updating_clear();
     ui_redraw();
   }
+}
+
+/**
+ * One numeric tuple inside [low, high]. -1 is the "no reading" sentinel and is accepted when
+ * allow_unknown is set; anything out of range is dropped so the stored value survives.
+ * PebbleKit JS sends numbers as signed four-byte ints; an unsigned tuple is read the same way
+ * rather than dropped on the raw type.
+ */
+static bool read_number(DictionaryIterator *iter, uint32_t key, int32_t low, int32_t high,
+                        bool allow_unknown, int32_t *out) {
+  Tuple *tuple = dict_find(iter, key);
+  if (!tuple || tuple->length != 4) return false;
+  if (tuple->type != TUPLE_INT && tuple->type != TUPLE_UINT) return false;
+  int32_t value = tuple->value->int32;
+  if (allow_unknown && value == -1) {
+    *out = value;
+    return true;
+  }
+  if (value < low || value > high) return false;
+  *out = value;
+  return true;
 }
 
 static HealthStatus status_from_text(const char *text) {
@@ -91,203 +131,162 @@ static HealthStatus status_from_text(const char *text) {
 }
 
 static void inbox_received(DictionaryIterator *iter, void *context) {
+  int32_t value;
   bool touched = false;
+  bool series_seen = false;
+  bool updated_seen = false;
+  bool status_ok = false;
   Tuple *tuple;
 
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Steps))) {
-    s_summary.steps = tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_StepGoal))) {
-    s_summary.step_goal = tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveZoneMinutes))) {
-    s_summary.active_zone_minutes = (int16_t)tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_ZoneFatBurn))) {
-    s_summary.zone_fat_burn = (int16_t)tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_ZoneCardio))) {
-    s_summary.zone_cardio = (int16_t)tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_ZonePeak))) {
-    s_summary.zone_peak = (int16_t)tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_TextSize))) {
-    int32_t size = tuple->value->int32;
-    s_summary.text_size = (uint8_t)(size >= 0 && size <= 2 ? size : 1);
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Font))) {
-    int32_t font = tuple->value->int32;
-    s_summary.font = (uint8_t)(font >= 0 && font <= 2 ? font : 1);
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveHours))) {
-    s_summary.active_hours = (int16_t)tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveHoursGoal))) {
-    int32_t goal = tuple->value->int32;
-    s_summary.active_hours_goal = (int16_t)(goal > 0 && goal <= 24 ? goal : 9);
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_ExerciseDays))) {
-    int32_t mask = tuple->value->int32;
-    s_summary.exercise_days = (int16_t)(mask >= 0 && mask <= 127 ? mask : -1);
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepMinutes))) {
-    s_summary.sleep_minutes = (int16_t)tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepEfficiency))) {
-    s_summary.sleep_efficiency = (int16_t)tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_LatestHeartRate))) {
-    s_summary.latest_heart_rate = (int16_t)tuple->value->int32;
-    touched = true;
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_RestingHeartRate))) {
-    s_summary.resting_heart_rate = (int16_t)tuple->value->int32;
-    touched = true;
-  }
   // Every metric value uses a sentinel for "no reading": -1, or INT16_MIN for the signed
   // temperature delta. A value outside its range is dropped and the stored one survives.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_DistanceM))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1000000)) {
-      s_summary.distance_m = value;
-      touched = true;
-    }
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Floors))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 10000)) {
-      s_summary.floors = (int16_t)value;
-      touched = true;
-    }
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveMinutes))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1440)) {
-      s_summary.active_minutes = (int16_t)value;
-      touched = true;
-    }
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Calories))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 20000)) {
-      s_summary.calories = value;
-      touched = true;
-    }
-  }
-  // Sleep stage minutes: -1 unknown, otherwise 0..1440.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepLight))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1440)) {
-      s_summary.sleep_light = (int16_t)value;
-      touched = true;
-    }
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepDeep))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1440)) {
-      s_summary.sleep_deep = (int16_t)value;
-      touched = true;
-    }
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepRem))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1440)) {
-      s_summary.sleep_rem = (int16_t)value;
-      touched = true;
-    }
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepAwake))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1440)) {
-      s_summary.sleep_awake = (int16_t)value;
-      touched = true;
-    }
-  }
-  // Breaths per minute in tenths: -1 unknown, otherwise 0..1000.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Respiratory))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1000)) {
-      s_summary.respiratory_rate = (int16_t)value;
-      touched = true;
-    }
-  }
-  // Oxygen saturation in tenths of a percent: -1 unknown, otherwise 0..1000.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Spo2))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1000)) {
-      s_summary.spo2 = (int16_t)value;
-      touched = true;
-    }
-  }
-  // Skin temperature in tenths of a degree Celsius: -1 unknown, otherwise -400..600.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_SkinTemp))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= -400 && value <= 600)) {
-      s_summary.skin_temp = (int16_t)value;
-      touched = true;
-    }
-  }
-  // Signed delta from baseline: INT16_MIN unknown, otherwise -200..200.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_SkinTempDelta))) {
-    int32_t value = tuple->value->int32;
-    if (value == INT16_MIN || (value >= -200 && value <= 200)) {
-      s_summary.skin_temp_delta = (int16_t)value;
-      touched = true;
-    }
-  }
-  // Heart-rate variability in milliseconds: -1 unknown, otherwise 0..1000.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Hrv))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1000)) {
-      s_summary.hrv = (int16_t)value;
-      touched = true;
-    }
-  }
-  // Body weight in grams: -1 unknown, otherwise 0..500000.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_WeightG))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 500000)) {
-      s_summary.weight_g = value;
-      touched = true;
-    }
-  }
-  // VO2 max in tenths of ml/kg/min: -1 unknown, otherwise 0..1000.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Vo2Max))) {
-    int32_t value = tuple->value->int32;
-    if (value == -1 || (value >= 0 && value <= 1000)) {
-      s_summary.vo2_max = (int16_t)value;
-      touched = true;
-    }
-  }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_EnabledMask))) {
-    s_summary.enabled_mask =
-        (uint32_t)tuple->value->int32 & ((1u << METRIC_COUNT) - 1u);
+  if (read_number(iter, MESSAGE_KEY_Steps, 0, LIMIT_STEPS, true, &value)) {
+    s_summary.steps = value;
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_UpdatedAt))) {
-    s_summary.updated_at = tuple->value->int32;
+  if (read_number(iter, MESSAGE_KEY_StepGoal, 0, LIMIT_STEPS, true, &value)) {
+    s_summary.step_goal = value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_ActiveZoneMinutes, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.active_zone_minutes = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_ZoneFatBurn, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.zone_fat_burn = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_ZoneCardio, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.zone_cardio = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_ZonePeak, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.zone_peak = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_TextSize, 0, 2, false, &value)) {
+    s_summary.text_size = (uint8_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Font, 0, 2, false, &value)) {
+    s_summary.font = (uint8_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_ActiveHours, 0, LIMIT_ACTIVE_HOURS, true, &value)) {
+    s_summary.active_hours = (int16_t)value;
+    touched = true;
+  }
+  // Only a real 1..24 is a goal; a value outside it falls back to the default, as storage does.
+  if (read_number(iter, MESSAGE_KEY_ActiveHoursGoal, 1, LIMIT_ACTIVE_HOURS, false, &value)) {
+    s_summary.active_hours_goal = (int16_t)value;
+    touched = true;
+  } else if (dict_find(iter, MESSAGE_KEY_ActiveHoursGoal)) {
+    s_summary.active_hours_goal = STORE_DEFAULT_ACTIVE_HOURS_GOAL;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_ExerciseDays, 0, LIMIT_EXERCISE_MASK, true, &value)) {
+    s_summary.exercise_days = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_SleepMinutes, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.sleep_minutes = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_SleepEfficiency, 0, LIMIT_PERCENT, true, &value)) {
+    s_summary.sleep_efficiency = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_LatestHeartRate, 0, LIMIT_HEART_RATE, true, &value)) {
+    s_summary.latest_heart_rate = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_RestingHeartRate, 0, LIMIT_HEART_RATE, true, &value)) {
+    s_summary.resting_heart_rate = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_DistanceM, 0, LIMIT_DISTANCE_M, true, &value)) {
+    s_summary.distance_m = value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Floors, 0, LIMIT_FLOORS, true, &value)) {
+    s_summary.floors = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_ActiveMinutes, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.active_minutes = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Calories, 0, LIMIT_CALORIES, true, &value)) {
+    s_summary.calories = value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_SleepLight, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.sleep_light = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_SleepDeep, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.sleep_deep = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_SleepRem, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.sleep_rem = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_SleepAwake, 0, LIMIT_MINUTES, true, &value)) {
+    s_summary.sleep_awake = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Respiratory, 0, LIMIT_TENTHS, true, &value)) {
+    s_summary.respiratory_rate = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Spo2, 0, LIMIT_TENTHS, true, &value)) {
+    s_summary.spo2 = (int16_t)value;
+    touched = true;
+  }
+  // Skin temperature in tenths of a degree Celsius, -400..600; -1 is the unknown sentinel.
+  if (read_number(iter, MESSAGE_KEY_SkinTemp, LIMIT_SKIN_TEMP_LOW, LIMIT_SKIN_TEMP, true,
+                  &value)) {
+    s_summary.skin_temp = (int16_t)value;
+    touched = true;
+  }
+  // Signed delta from baseline: INT16_MIN unknown, otherwise -200..200, and -1 is a reading.
+  if (read_number(iter, MESSAGE_KEY_SkinTempDelta, INT16_MIN, LIMIT_SKIN_DELTA, false, &value) &&
+      (value == INT16_MIN || value >= -LIMIT_SKIN_DELTA)) {
+    s_summary.skin_temp_delta = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Hrv, 0, LIMIT_TENTHS, true, &value)) {
+    s_summary.hrv = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_WeightG, 0, LIMIT_WEIGHT_G, true, &value)) {
+    s_summary.weight_g = value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Vo2Max, 0, LIMIT_TENTHS, true, &value)) {
+    s_summary.vo2_max = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_EnabledMask, 0, 0x7FFFFFFF, false, &value)) {
+    s_summary.enabled_mask = (uint32_t)value & ((1u << METRIC_COUNT) - 1u);
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_UpdatedAt, 0, LIMIT_UPDATED_AT, false, &value)) {
+    s_summary.updated_at = value;
+    updated_seen = true;
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_Status)) && tuple->type == TUPLE_CSTRING) {
     s_status = status_from_text(tuple->value->cstring);
+    status_ok = s_status == HEALTH_OK;
+    // A status without a detail must not keep showing the previous error's string.
+    s_detail[0] = '\0';
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_StatusDetail)) && tuple->type == TUPLE_CSTRING) {
     snprintf(s_detail, sizeof(s_detail), "%s", tuple->value->cstring);
+    touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_Source)) && tuple->type == TUPLE_CSTRING) {
     snprintf(s_summary.source, sizeof(s_summary.source), "%s", tuple->value->cstring);
@@ -303,75 +302,89 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     if (length > sizeof(s_summary.heart_series)) length = sizeof(s_summary.heart_series);
     memset(s_summary.heart_series, 0, sizeof(s_summary.heart_series));
     memcpy(s_summary.heart_series, tuple->value->data, length);
+    series_seen = true;
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_PageOrder)) && tuple->type == TUPLE_CSTRING &&
-      valid_page_order(tuple->value->cstring)) {
+      storage_valid_page_order(tuple->value->cstring)) {
     snprintf(s_summary.page_order, sizeof(s_summary.page_order), "%s", tuple->value->cstring);
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Flags))) {
-    s_summary.flags = (uint8_t)(tuple->value->int32 & 0x7);
+  if (read_number(iter, MESSAGE_KEY_Flags, 0, 0x7, false, &value)) {
+    s_summary.flags = (uint8_t)value;
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Theme))) {
-    int32_t theme = tuple->value->int32;
-    if (theme >= 0 && theme <= 2) {
-      s_summary.theme = (uint8_t)theme;
-      touched = true;
-    }
+  if (read_number(iter, MESSAGE_KEY_Theme, 0, 2, false, &value)) {
+    s_summary.theme = (uint8_t)value;
+    touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Accent))) {
-    int32_t accent = tuple->value->int32;
-    if (accent >= 0 && accent <= 5) {
-      s_summary.accent = (uint8_t)accent;
-      touched = true;
-    }
+  if (read_number(iter, MESSAGE_KEY_Accent, 0, 5, false, &value)) {
+    s_summary.accent = (uint8_t)value;
+    touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Swipe))) {
-    int32_t swipe = tuple->value->int32;
-    if (swipe >= 0 && swipe <= 2) {
-      s_summary.swipe = (uint8_t)swipe;
-      touched = true;
-    }
+  if (read_number(iter, MESSAGE_KEY_Swipe, 0, 2, false, &value)) {
+    s_summary.swipe = (uint8_t)value;
+    touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Tap))) {
-    int32_t tap = tuple->value->int32;
-    if (tap >= 0 && tap <= 2) {
-      s_summary.tap = (uint8_t)tap;
-      touched = true;
-    }
+  if (read_number(iter, MESSAGE_KEY_Tap, 0, 2, false, &value)) {
+    s_summary.tap = (uint8_t)value;
+    touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Units))) {
-    int32_t units = tuple->value->int32;
-    if (units >= 0 && units <= 2) {
-      s_summary.units = (uint8_t)units;
-      touched = true;
-    }
+  if (read_number(iter, MESSAGE_KEY_Units, 0, 2, false, &value)) {
+    s_summary.units = (uint8_t)value;
+    touched = true;
   }
   if (!touched) return;
 
-  s_updating = false;
+  // The series carries the day it belongs to, so the accepted day is stored beside the bytes.
+  // Any status advances it when a non-empty series arrives with its own UpdatedAt; without
+  // UpdatedAt the series is stored but no day is claimed for it. Only an ok payload with no
+  // series, its own newer UpdatedAt and no zero series clears the curve and the day.
+  bool series_empty = true;
+  for (int i = 0; i < (int)sizeof(s_summary.heart_series); i++) {
+    if (s_summary.heart_series[i] != 0) {
+      series_empty = false;
+      break;
+    }
+  }
+  long updated_day = storage_day_index((time_t)s_summary.updated_at);
+  if (series_seen && !series_empty && updated_seen && updated_day >= 0) {
+    s_series_day = updated_day;
+  } else if (status_ok && !series_seen && updated_seen && updated_day > s_series_day) {
+    memset(s_summary.heart_series, 0, sizeof(s_summary.heart_series));
+    s_series_day = -1;
+  }
+  // A zero series is the clear message: it drops the curve and its day on any status.
+  // Contract: a HeartSeries-only message of 24 zeros clears the curve and its day, so PKJS can
+  // reset the watch after an account switch without sending any other key.
+  if (series_seen && series_empty) s_series_day = -1;
+  s_summary.series_day = (int32_t)s_series_day;
+
+  updating_clear();
   storage_save(&s_summary);
   ui_redraw();
 }
 
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
-  s_updating = false;
+  updating_clear();
   ui_redraw();
 }
 
 void health_init(void) {
   reset_summary();
   storage_load(&s_summary);
+  // The accepted day is stored, not re-derived from updated_at: a failed payload can advance
+  // the stamp without replacing the curve.
+  s_series_day = s_summary.series_day;
   app_message_register_inbox_received(inbox_received);
   app_message_register_outbox_failed(outbox_failed);
-  // 36 keys ride together: the old 512-byte inbox was close to the limit once the metric
+  // 46 keys ride together: the old 512-byte inbox was close to the limit once the metric
   // values and their status text were added.
   app_message_open(1024, 128);
 }
 
 void health_deinit(void) {
+  updating_clear();
   // app_message_close() is not part of the public SDK 4.44 API; the OS frees the buffers at exit.
   app_message_deregister_callbacks();
 }
@@ -383,6 +396,8 @@ void health_request(void) {
 void health_refresh(void) {
   s_updating = true;
   s_updating_at = time(NULL);
+  // The expiry runs on its own timer: waiting for the minute tick left the flag up too long.
+  updating_arm();
   send_flag(MESSAGE_KEY_Refresh);
   ui_redraw();
 }
@@ -400,21 +415,25 @@ bool health_is_updating(void) {
 }
 
 HealthStatus health_status(void) {
-  if (s_status == HEALTH_AUTH || s_status == HEALTH_OFFLINE || s_status == HEALTH_ERROR) {
-    return s_status;
-  }
+  // A status the phone sent wins outright: a partial core fetch is stale even when its
+  // timestamp is fresh.
+  if (s_status != HEALTH_OK) return s_status;
   if (s_summary.updated_at == 0) return HEALTH_STALE;
   if (time(NULL) - s_summary.updated_at > STALE_SECONDS) return HEALTH_STALE;
   return HEALTH_OK;
 }
 
 const char *health_status_text(void) {
-  if (health_is_updating()) return "Updating";
-  switch (health_status()) {
+  HealthStatus status = health_status();
+  // Only a healthy or stale state may say "Updating": a real alert must stay on screen while a
+  // refresh is in flight, or pressing Select would hide Reconnect, Offline or an error.
+  if (health_is_updating() && (status == HEALTH_OK || status == HEALTH_STALE)) return "Updating";
+  switch (status) {
     case HEALTH_OK:
       return "Up to date";
     case HEALTH_STALE:
-      return health_has_data() ? "Stale" : "No data";
+      // The empty state draws its own hint, so this line is only ever read with data.
+      return "Stale";
     case HEALTH_AUTH:
       return "Reconnect in settings";
     case HEALTH_OFFLINE:

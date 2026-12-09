@@ -4,7 +4,7 @@
 #include "health.h"
 #include "icons.h"
 
-// Three pages, wrap-around. Every coordinate below comes from the layer bounds: the same code has
+// Four pages, wrap-around. Every coordinate below comes from the layer bounds: the same code has
 // to work from 144x168 up to 260x260, round or square.
 #define PAGE_COUNT 4
 
@@ -77,6 +77,11 @@ static void theme_colors(void) {
   s_muted = s_ink;
 #endif
   s_accent = accent_color(health_summary()->accent);
+}
+
+/** The accent a reading can be drawn in: the white one would vanish on the light theme. */
+static GColor accent_reading(void) {
+  return (health_summary()->accent == 1 && theme_is_light()) ? s_ink : s_accent;
 }
 
 /** Step goal intensity: red under a third, orange under two thirds, green at or above. */
@@ -464,7 +469,7 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
   }
 }
 
-/** Three dots down the right gutter show the page without stealing width from the text. */
+/** One dot per page down the right gutter, so the page reads without stealing text width. */
 static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds) {
   if (!show_dots()) return;
   int radius = layout.big ? 3 : 2;
@@ -489,6 +494,9 @@ static void draw_progress(GContext *ctx, GRect bar, int percent) {
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_rect(ctx, bar);
   if (bar.size.h < 4 || bar.size.w < 4 || percent <= 0) return;
+  // Clamp here, not at the call site: an over-goal day must not spill past the outline, and
+  // the multiply stays inside an int.
+  if (percent > 100) percent = 100;
   // The tight 4 px bar cannot spare a 2 px inset on every side, or the fill disappears.
   int inset = bar.size.h >= 6 ? 2 : 1;
   int filled = (bar.size.w - inset * 2) * percent / 100;
@@ -503,14 +511,14 @@ static void draw_progress(GContext *ctx, GRect bar, int percent) {
 
 // ---------------------------------------------------------------- metric grid
 
-#define CELL_MAX 8
+#define CELL_MAX 10
 
 typedef struct {
   const char *label;
   char value[24];
 } MetricCell;
 
-// Static, not stack: the app stack is too small for one 224-byte array per draw.
+// Static, not stack: the app stack is too small for one 320-byte array per draw.
 static MetricCell s_cells[CELL_MAX];
 
 static bool metric_on(int bit) {
@@ -603,17 +611,21 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
   // a stat is hidden behind +N.
   int need = (count + 1) / 2;
   int fit = need > 0 ? (bottom - top) / need : base;
-  GFont font = fonts_get_system_font(
-      s_text == 2 || layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  // The row height picks the size and nothing below steps it back up, so a cramped row never
+  // widens a value that already fits small.
+  int size = (s_text == 2 || layout.big) ? 18 : 14;
   int row_min = 16;
   if (fit < 16) {
-    font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+    size = 14;
     row_min = 14;
   }
   if (fit < 14) {
-    font = fonts_get_system_font(FONT_KEY_GOTHIC_09);
+    size = 9;
     row_min = 10;
   }
+  GFont font = fonts_get_system_font(size == 9 ? FONT_KEY_GOTHIC_09
+                                     : size == 14 ? FONT_KEY_GOTHIC_14
+                                                  : FONT_KEY_GOTHIC_18);
   int row_h = fit;
   if (row_h > base) row_h = base;
   if (row_h < row_min) row_h = row_min;
@@ -633,21 +645,26 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
     GRect measure = GRect(0, 0, 2000, row_h);
     GFont label_font = font;
     GFont value_font = font;
+    int label_size = size;
+    int value_size = size;
     GSize label = graphics_text_layout_get_content_size(
         cells[i].label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
     GSize value = graphics_text_layout_get_content_size(
         cells[i].value, value_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
-    // Shrink before dropping the label: a value alone loses the context.
-    if (label.w + value.w + 4 > cell_w) {
+    // Shrink before dropping the label: a value alone loses the context. The size only steps
+    // down from the row's, so neither half widens what it already measured.
+    if (label.w + value.w + 4 > cell_w && label_size > 14) {
+      label_size = 14;
       label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
       label = graphics_text_layout_get_content_size(
           cells[i].label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-      if (label.w + value.w + 4 > cell_w) {
-        value_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
-        value = graphics_text_layout_get_content_size(
-            cells[i].value, value_font, measure, GTextOverflowModeTrailingEllipsis,
-            GTextAlignmentRight);
-      }
+    }
+    if (label.w + value.w + 4 > cell_w && value_size > 14) {
+      value_size = 14;
+      value_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+      value = graphics_text_layout_get_content_size(
+          cells[i].value, value_font, measure, GTextOverflowModeTrailingEllipsis,
+          GTextAlignmentRight);
     }
     if (label.w + value.w + 4 <= cell_w) {
       graphics_context_set_text_color(ctx, s_muted);
@@ -773,7 +790,8 @@ static int sleep_cells(MetricCell *cells, bool big) {
     count = add_cell(cells, count, "O2", value);
   }
   if (metric_on(METRIC_SKIN_TEMP)) {
-    if (summary->skin_temp > 0) {
+    // -1 is the unknown sentinel; the rest of -400..600 is a real reading.
+    if (summary->skin_temp != -1) {
       int temp = summary->skin_temp;
       if (imperial_units()) temp = temp * 9 / 5 + 320;
       format_tenths(number, sizeof(number), temp);
@@ -1028,10 +1046,14 @@ static void draw_overview(GContext *ctx, Layout layout) {
 }
 
 #define HR_SERIES_HOURS 24
+#define HR_LABEL_H 14
 
-/** Today's hourly average bpm as a line; hours without a reading leave a gap. */
-static void draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
+/** Today's hourly average bpm as a line; returns the height it used, 0 when it drew nothing. */
+static int draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
   const Summary *summary = health_summary();
+  // The curve belongs to the day it was accepted on. An older day would draw yesterday's line
+  // under today's hour labels, so the bytes stay stored for the phone but are not drawn.
+  if (summary->series_day != storage_day_index(time(NULL))) return 0;
   int low = 0;
   int high = 0;
   bool any = false;
@@ -1042,23 +1064,27 @@ static void draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
     if (bpm > high) high = bpm;
     any = true;
   }
-  if (!any || box.size.h < 14) return;
+  // The hour labels belong to the graph, so a box too short for them draws nothing and the
+  // grid gets its rows back.
+  int plot_h = box.size.h - HR_LABEL_H;
+  if (!any || plot_h < 10) return 0;
 
   // A little padding keeps a flat day from sitting on the top or bottom edge.
   int lo = low - 4;
   int hi = high + 4;
   if (hi - lo < 10) hi = lo + 10;
+  // The printed low never goes below zero: a heart rate cannot, and "-3" would be a lie.
+  if (lo < 0) lo = 0;
 
   // Axis labels: bpm in a left gutter, hours under the baseline. Without them the line has no
-  // scale, so the plot gives up the space rather than the labels.
-  int label_h = 14;
-  int gutter = low < 100 && high < 100 ? 18 : 24;
-  GRect plot = GRect(box.origin.x + gutter, box.origin.y, box.size.w - gutter,
-                     box.size.h - label_h);
-  if (plot.size.w < 40 || plot.size.h < 10) return;
+  // scale, so the plot gives up the space rather than the labels. The gutter is sized for the
+  // padded labels that are actually printed, so padding cannot clip a three-digit bpm.
+  int gutter = hi >= 100 ? 24 : 18;
+  GRect plot = GRect(box.origin.x + gutter, box.origin.y, box.size.w - gutter, plot_h);
+  if (plot.size.w < 40) return 0;
   int pad = 2;
   int span = plot.size.h - pad * 2;
-  if (span < 6) return;
+  if (span < 6) return 0;
   int steps = HR_SERIES_HOURS - 1;
 
   graphics_context_set_fill_color(ctx, s_muted);
@@ -1068,26 +1094,30 @@ static void draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
   GFont label = fonts_get_system_font(FONT_KEY_GOTHIC_14);
   char text[8];
   graphics_context_set_text_color(ctx, s_muted);
-  snprintf(text, sizeof(text), "%d", hi);
-  graphics_draw_text(ctx, text, label,
-                     GRect(box.origin.x, plot.origin.y - 2, gutter - 2, label_h),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-  snprintf(text, sizeof(text), "%d", lo);
-  graphics_draw_text(ctx, text, label,
-                     GRect(box.origin.x, plot.origin.y + plot.size.h - label_h + 2, gutter - 2,
-                           label_h),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  // Both bpm labels fit only in a plot two label rows tall; below that they would stack on
+  // each other, and the top one would reach into the line above.
+  if (plot.size.h >= HR_LABEL_H * 2) {
+    snprintf(text, sizeof(text), "%d", hi);
+    graphics_draw_text(ctx, text, label,
+                       GRect(box.origin.x, plot.origin.y, gutter - 2, HR_LABEL_H),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    snprintf(text, sizeof(text), "%d", lo);
+    graphics_draw_text(ctx, text, label,
+                       GRect(box.origin.x, plot.origin.y + plot.size.h - HR_LABEL_H, gutter - 2,
+                             HR_LABEL_H),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  }
   int label_y = plot.origin.y + plot.size.h;
-  graphics_draw_text(ctx, "00", label, GRect(plot.origin.x, label_y, 20, label_h),
+  graphics_draw_text(ctx, "00", label, GRect(plot.origin.x, label_y, 20, HR_LABEL_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_draw_text(ctx, "12", label,
-                     GRect(plot.origin.x + plot.size.w / 2 - 10, label_y, 20, label_h),
+                     GRect(plot.origin.x + plot.size.w / 2 - 10, label_y, 20, HR_LABEL_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   graphics_draw_text(ctx, "23", label,
-                     GRect(plot.origin.x + plot.size.w - 20, label_y, 20, label_h),
+                     GRect(plot.origin.x + plot.size.w - 20, label_y, 20, HR_LABEL_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
-  graphics_context_set_stroke_color(ctx, s_accent);
+  graphics_context_set_stroke_color(ctx, accent_reading());
   graphics_context_set_stroke_width(ctx, 1);
   GPoint previous = GPointZero;
   bool have_previous = false;
@@ -1109,6 +1139,7 @@ static void draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
     have_previous = true;
   }
   (void)layout;
+  return plot.size.h + HR_LABEL_H;
 }
 
 /** Mon-Sun strip: filled dot for a day with exercise, a ring for today, hollow otherwise. */
@@ -1140,7 +1171,7 @@ static void draw_exercise_strip(GContext *ctx, Layout layout, int x, int w, int 
       graphics_draw_circle(ctx, dot, radius);
     }
     if (i == today) {
-      graphics_context_set_stroke_color(ctx, s_accent);
+      graphics_context_set_stroke_color(ctx, accent_reading());
       graphics_context_set_stroke_width(ctx, 1);
       graphics_draw_circle(ctx, dot, radius + 2);
     }
@@ -1359,7 +1390,7 @@ static void draw_heart(GContext *ctx, Layout layout) {
   int x = inner.origin.x;
   int w = inner.size.w;
   int y = inner.origin.y + header_h(layout) + inner.size.h / 16;
-  char text[32];
+  char text[48];
 
   if (summary->latest_heart_rate > 0) {
     char number[8];
@@ -1371,16 +1402,26 @@ static void draw_heart(GContext *ctx, Layout layout) {
     GRect value_box =
         figure_layout(number, value, GRect(x, y, w, value.height), icon, icon, icon_gap, &icon_at);
     icons_draw_heart(ctx, icon_at, icon, s_muted, s_background);
-    // The accent belongs to the BPM figure alone; every other line stays ink. White accent
-    // would vanish on the light theme, so it falls back to black there.
-    GColor bpm_color = (summary->accent == 1 && theme_is_light()) ? GColorBlack : s_accent;
-    text_box(ctx, number, value.font, value_box, bpm_color);
+    // The accent belongs to the BPM figure alone; every other line stays ink.
+    text_box(ctx, number, value.font, value_box, accent_reading());
     y += value.height;
 
     char clock[8];
     format_clock(clock, sizeof(clock), (time_t)summary->updated_at);
     snprintf(text, sizeof(text), "bpm, updated %s", clock);
-    text_box(ctx, text, small_font(layout.big), GRect(x, y, w, layout.line_small), s_muted);
+    GFont line_font = small_font(layout.big);
+    if (health_status() == HEALTH_STALE) {
+      // A partial fetch keeps the old curve, so the fetch time alone would read as fresh.
+      char tagged[48];
+      snprintf(tagged, sizeof(tagged), "bpm, updated %s \xC2\xB7 Stale", clock);
+      GSize fit = graphics_text_layout_get_content_size(
+          tagged, line_font, GRect(0, 0, 2000, layout.line_small),
+          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+      // Drop the word "updated" before the tag: the tag is the part that carries the warning.
+      if (fit.w > w) snprintf(text, sizeof(text), "bpm, %s \xC2\xB7 Stale", clock);
+      else snprintf(text, sizeof(text), "%s", tagged);
+    }
+    text_box(ctx, text, line_font, GRect(x, y, w, layout.line_small), s_muted);
     y += layout.line_small;
   } else {
     text_wrapped(ctx, "No recent reading", body_font(layout.big, layout.tight),
@@ -1389,36 +1430,41 @@ static void draw_heart(GContext *ctx, Layout layout) {
   }
 
   // Provenance keeps one line unless heart and resting came from different devices; the grid
-  // fills what is left. Errors still get two lines because StatusDetail can be long.
+  // fills what is left. An alert bar or the refresh hint takes one line, so split sources cannot
+  // make it tall or leave a blank row behind the hint.
   HealthStatus status = health_status();
   bool split_sources = summary->source[0] && summary->resting_source[0] &&
                        strcmp(summary->source, summary->resting_source) != 0;
-  int provenance_lines = (split_sources || status == HEALTH_ERROR) ? 2 : 1;
+  bool updating = health_is_updating();
+  int provenance_lines = (!status_is_alert() && !updating && split_sources) ? 2 : 1;
   int provenance_h = layout.line_small * provenance_lines;
   int grid_bottom = inner.origin.y + inner.size.h - provenance_h;
 
   // The day's shape sits above the grid, which keeps at least half the leftover height.
-  // The axis labels live inside the graph box, so ask for their row on top of the plot.
-  int graph_h = (layout.big ? 46 : (layout.tight ? 26 : 32)) + 14;
+  // The axis labels live inside the graph box, so ask for their row on top of the plot, and
+  // keep clear of the page dots on the right.
+  int graph_w = w - (show_dots() ? (layout.big ? 14 : 10) : 0);
+  int graph_h = (layout.big ? 46 : (layout.tight ? 26 : 32)) + HR_LABEL_H;
   int free = grid_bottom - y;
   if (free < graph_h * 2) graph_h = free / 2;
-  if (graph_h >= 14) {
-    draw_heart_graph(ctx, layout, GRect(x, y, w, graph_h));
-    y += graph_h + (layout.big ? 6 : 4);
-  }
+  int graph_used = graph_h >= HR_LABEL_H + 10
+                       ? draw_heart_graph(ctx, layout, GRect(x, y, graph_w, graph_h))
+                       : 0;
+  // Only the height actually drawn is taken from the grid.
+  if (graph_used > 0) y += graph_used + (layout.big ? 6 : 4);
 
   MetricCell *cells = s_cells;
   int count = heart_cells(cells, layout.big);
   draw_grid(ctx, layout, x, w, y, grid_bottom, cells, count);
 
   // Provenance names the device that actually sent the readings, or the state this page has
-  // no footer for. Auth, offline and error always win over the device name.
+  // no footer for. Auth, offline and error outrank the refresh hint, as in the footer.
   GFont small = small_font(layout.big);
-  if (health_is_updating()) {
-    text_box(ctx, "Updating...", small, GRect(x, grid_bottom, w, layout.line_small), s_muted);
-  } else if (status == HEALTH_AUTH || status == HEALTH_OFFLINE || status == HEALTH_ERROR) {
+  if (status == HEALTH_AUTH || status == HEALTH_OFFLINE || status == HEALTH_ERROR) {
     draw_status_alert(ctx, layout, GRect(x, grid_bottom, w, provenance_h),
                       status_line_text(layout));
+  } else if (updating) {
+    text_box(ctx, "Updating...", small, GRect(x, grid_bottom, w, layout.line_small), s_muted);
   } else if (split_sources) {
     char from[36];
     snprintf(from, sizeof(from), "Heart from %s", summary->source);
@@ -1448,9 +1494,18 @@ static void draw_empty(GContext *ctx, Layout layout) {
            GRect(x, y, w, layout.line_body + 6), s_ink);
   y += layout.line_body + 10;
 
-  const char *hint = health_status() == HEALTH_OFFLINE ? "Phone not connected"
-                                                       : "Open Pebble settings to connect";
-  text_wrapped(ctx, hint, small_font(layout.big), GRect(x, y, w, 54), s_muted);
+  // An alert outranks the refresh hint, as it does in the footer.
+  if (status_is_alert()) {
+    draw_status_alert(ctx, layout, GRect(x, y, w, layout.line_small), status_line_text(layout));
+    return;
+  }
+  // Select works on this screen, so it has to show that it did something.
+  if (health_is_updating()) {
+    text_box(ctx, "Updating", small_font(layout.big), GRect(x, y, w, layout.line_small), s_muted);
+    return;
+  }
+  text_wrapped(ctx, "Open Pebble settings to connect", small_font(layout.big),
+               GRect(x, y, w, 54), s_muted);
 }
 
 static void canvas_update(Layer *layer, GContext *ctx) {

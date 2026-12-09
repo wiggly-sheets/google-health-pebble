@@ -4,11 +4,31 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 11
+#define STORE_VERSION 14
+
+// Accepted ranges for the numeric readings. health.c drops an AppMessage value outside its
+// range; storage_load() clamps a stored one into the same range, so both layers agree.
+#define LIMIT_STEPS 1000000
+#define LIMIT_DISTANCE_M 1000000
+#define LIMIT_CALORIES 20000
+#define LIMIT_WEIGHT_G 500000
+#define LIMIT_FLOORS 10000
+#define LIMIT_MINUTES 1440   // a day of minutes: zones, sleep stages, active minutes
+#define LIMIT_TENTHS 1000    // SpO2, HRV, VO2 max, respiratory: tenths of a unit
+#define LIMIT_SKIN_TEMP 600
+#define LIMIT_SKIN_TEMP_LOW (-400)  // tenths of a degree Celsius; the -1 sentinel sits inside
+#define LIMIT_SKIN_DELTA 200
+#define LIMIT_HEART_RATE 300
+#define LIMIT_ACTIVE_HOURS 24
+#define LIMIT_PERCENT 100
+#define LIMIT_EXERCISE_MASK 127
+#define LIMIT_UPDATED_AT 2000000000  // 2033; a later stamp is a torn record, not a reading
+#define LIMIT_SERIES_DAY 50000  // day_index() of LIMIT_UPDATED_AT stays under this
 
 // Settings defaults, also used when an old-version record is discarded.
 #define STORE_DEFAULT_ORDER "OTSH"
 #define STORE_DEFAULT_FLAGS 0x7
+#define STORE_DEFAULT_ACTIVE_HOURS_GOAL 9
 
 // EnabledMask bits, in the same order as the keys of gh.settings.metrics.
 #define METRIC_DISTANCE 0
@@ -35,6 +55,7 @@ typedef struct {
   int32_t steps;
   int32_t step_goal;
   int32_t updated_at;
+  int32_t series_day;       // day_index() of the accepted heart curve, -1 when there is none
   int32_t distance_m;       // metres today, -1 when unknown
   int32_t calories;         // kcal today, -1 when unknown
   int32_t weight_g;         // grams, -1 when unknown
@@ -61,23 +82,30 @@ typedef struct {
   int16_t active_hours;     // local hours today with 250+ steps, -1 unknown
   int16_t active_hours_goal;  // hours to reach, 9 by default
   int16_t exercise_days;    // Mon-first bitmask of days with exercise this week, -1 unknown
-  char source[20];
-  char resting_source[20];
+  char source[21];        // 20 characters plus the terminator
+  char resting_source[21];
   uint8_t heart_series[24];  // today's average bpm per local hour, 0 = no reading that hour
   char page_order[5];  // 'O', 'T', 'S', 'H' in the chosen order, always all four
   uint32_t enabled_mask;  // METRIC_* bits from gh.settings.metrics
   uint8_t flags;       // bit 1 dots, bit 2 time, bit 4 battery
   uint8_t theme;       // 0 auto, 1 dark, 2 light
   uint8_t text_size;   // 0 compact, 1 regular, 2 large
-  uint8_t font;        // 0 LECO, 1 Bitham, 2 Gothic
+  uint8_t font;        // 0 LECO, 1 Bitham, 2 Roboto
   uint8_t accent;      // 0 auto, 1 white, 2 green, 3 orange, 4 blue, 5 pink
   uint8_t swipe;       // 0 horizontal, 1 vertical, 2 both
   uint8_t tap;         // 0 bottom quarter, 1 anywhere, 2 off
   uint8_t units;       // 0 auto (system locale), 1 metric, 2 imperial
+  uint16_t checksum;   // integrity hash over every other field, written by storage_save()
   uint8_t version;
 } Summary;
 
-// Returns false when absent, wrong size, or from an older record version.
+/** PageOrder must be all four letters, each exactly once; anything else is not a page order. */
+bool storage_valid_page_order(const char *text);
+
+/** Local calendar day as a comparable number, -1 when the stamp is missing. */
+int32_t storage_day_index(time_t when);
+
+// Returns false when absent, the wrong size, from an older record version, or when the
+// record fails its integrity check.
 bool storage_load(Summary *out);
 void storage_save(const Summary *summary);
-void storage_clear(void);
