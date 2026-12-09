@@ -23,7 +23,23 @@ static void reset_summary(void) {
       .sleep_efficiency = -1,
       .latest_heart_rate = -1,
       .resting_heart_rate = -1,
+      .distance_m = -1,
+      .calories = -1,
+      .weight_g = -1,
+      .sleep_light = -1,
+      .sleep_deep = -1,
+      .sleep_rem = -1,
+      .sleep_awake = -1,
+      .spo2 = -1,
+      .skin_temp = -1,
+      .skin_temp_delta = INT16_MIN,
+      .floors = -1,
+      .active_minutes = -1,
+      .respiratory_rate = -1,
+      .hrv = -1,
+      .vo2_max = -1,
       .page_order = STORE_DEFAULT_ORDER,
+      .enabled_mask = 0,
       .flags = STORE_DEFAULT_FLAGS,
       .theme = 0,
       .accent = 0,
@@ -97,6 +113,126 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.resting_heart_rate = (int16_t)tuple->value->int32;
     touched = true;
   }
+  // Every metric value uses a sentinel for "no reading": -1, or INT16_MIN for the signed
+  // temperature delta. A value outside its range is dropped and the stored one survives.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_DistanceM))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1000000)) {
+      s_summary.distance_m = value;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Floors))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 10000)) {
+      s_summary.floors = (int16_t)value;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveMinutes))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1440)) {
+      s_summary.active_minutes = (int16_t)value;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Calories))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 20000)) {
+      s_summary.calories = value;
+      touched = true;
+    }
+  }
+  // Sleep stage minutes: -1 unknown, otherwise 0..1440.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepLight))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1440)) {
+      s_summary.sleep_light = (int16_t)value;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepDeep))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1440)) {
+      s_summary.sleep_deep = (int16_t)value;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepRem))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1440)) {
+      s_summary.sleep_rem = (int16_t)value;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_SleepAwake))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1440)) {
+      s_summary.sleep_awake = (int16_t)value;
+      touched = true;
+    }
+  }
+  // Breaths per minute in tenths: -1 unknown, otherwise 0..1000.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Respiratory))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1000)) {
+      s_summary.respiratory_rate = (int16_t)value;
+      touched = true;
+    }
+  }
+  // Oxygen saturation in tenths of a percent: -1 unknown, otherwise 0..1000.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Spo2))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1000)) {
+      s_summary.spo2 = (int16_t)value;
+      touched = true;
+    }
+  }
+  // Skin temperature in tenths of a degree Celsius: -1 unknown, otherwise -400..600.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_SkinTemp))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= -400 && value <= 600)) {
+      s_summary.skin_temp = (int16_t)value;
+      touched = true;
+    }
+  }
+  // Signed delta from baseline: INT16_MIN unknown, otherwise -200..200.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_SkinTempDelta))) {
+    int32_t value = tuple->value->int32;
+    if (value == INT16_MIN || (value >= -200 && value <= 200)) {
+      s_summary.skin_temp_delta = (int16_t)value;
+      touched = true;
+    }
+  }
+  // Heart-rate variability in milliseconds: -1 unknown, otherwise 0..1000.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Hrv))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1000)) {
+      s_summary.hrv = (int16_t)value;
+      touched = true;
+    }
+  }
+  // Body weight in grams: -1 unknown, otherwise 0..500000.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_WeightG))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 500000)) {
+      s_summary.weight_g = value;
+      touched = true;
+    }
+  }
+  // VO2 max in tenths of ml/kg/min: -1 unknown, otherwise 0..1000.
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Vo2Max))) {
+    int32_t value = tuple->value->int32;
+    if (value == -1 || (value >= 0 && value <= 1000)) {
+      s_summary.vo2_max = (int16_t)value;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_EnabledMask))) {
+    s_summary.enabled_mask =
+        (uint32_t)tuple->value->int32 & ((1u << METRIC_COUNT) - 1u);
+    touched = true;
+  }
   if ((tuple = dict_find(iter, MESSAGE_KEY_UpdatedAt))) {
     s_summary.updated_at = tuple->value->int32;
     touched = true;
@@ -154,6 +290,13 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
       touched = true;
     }
   }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Units))) {
+    int32_t units = tuple->value->int32;
+    if (units >= 0 && units <= 2) {
+      s_summary.units = (uint8_t)units;
+      touched = true;
+    }
+  }
   if (!touched) return;
 
   s_updating = false;
@@ -171,7 +314,9 @@ void health_init(void) {
   storage_load(&s_summary);
   app_message_register_inbox_received(inbox_received);
   app_message_register_outbox_failed(outbox_failed);
-  app_message_open(512, 128);
+  // 36 keys ride together: the old 512-byte inbox was close to the limit once the metric
+  // values and their status text were added.
+  app_message_open(1024, 128);
 }
 
 void health_deinit(void) {

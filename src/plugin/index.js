@@ -14,6 +14,7 @@ var BROKER_KEY = 'gh.brokerRefresh';
 var EXPIRES_KEY = 'gh.expiresAt';
 var GOAL_KEY = 'gh.stepGoal';
 var SETTINGS_KEY = 'gh.settings';
+var DETECTED_KEY = 'gh.detected';
 var DEVICES_KEY = 'gh.devices';
 var CACHE_PREFIX = 'gh.summary:';
 
@@ -23,6 +24,13 @@ var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
 var TAPS = ['bottom', 'anywhere', 'off'];
+var UNITS = ['auto', 'metric', 'imperial'];
+// gh.settings.metrics keys, in EnabledMask bit order. Everything else is always shown.
+var METRIC_KEYS = [
+  'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
+  'sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp',
+  'resting_heart_rate', 'hrv', 'weight', 'vo2_max',
+];
 var DEVICE_MAX = 40;
 
 var DAY_MS = 24 * 60 * 60 * 1000;
@@ -99,6 +107,8 @@ function normalizeSettings(raw) {
       : '',
     swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
     tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',
+    units: UNITS.indexOf(source.units) >= 0 ? source.units : 'auto',
+    metrics: normalizeMetrics(source.metrics),
   };
 }
 
@@ -149,6 +159,34 @@ function swipeValue(settings) {
 function tapValue(settings) {
   var index = TAPS.indexOf(settings.tap);
   return index >= 0 ? index : 0;
+}
+
+function unitsValue(settings) {
+  var index = UNITS.indexOf(settings.units);
+  return index >= 0 ? index : 0;
+}
+
+/**
+ * Undefined means "not chosen yet", so the first successful refresh can detect availability.
+ * Once it is an object, every known key is a boolean and unknown keys are dropped.
+ */
+function normalizeMetrics(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  var metrics = {};
+  METRIC_KEYS.forEach(function (key) {
+    metrics[key] = raw[key] === true;
+  });
+  return metrics;
+}
+
+/** A 32-bit mask whose bit order is METRIC_KEYS. */
+function metricsMask(metrics) {
+  var mask = 0;
+  if (!metrics || typeof metrics !== 'object') return 0;
+  METRIC_KEYS.forEach(function (key, index) {
+    if (metrics[key] === true) mask |= 1 << index;
+  });
+  return mask;
 }
 
 function readDevices() {
@@ -290,7 +328,8 @@ async function apiRequest(token, method, path, body) {
 }
 
 function errorCodeFor(status) {
-  if (status === 401 || status === 403) return 'AUTH_REQUIRED';
+  // Only 401 revokes the grant. A 403 is a refused metric, not an auth abort.
+  if (status === 401) return 'AUTH_REQUIRED';
   if (status === 429) return 'RATE_LIMITED';
   if (status === 0) return 'OFFLINE';
   return 'UNKNOWN';
@@ -315,6 +354,29 @@ function restingHeartRateQuery(now) {
   var filter = 'daily_resting_heart_rate.date >= "' + localDate(now - 6 * DAY_MS) + '"';
   return '/v4/users/me/dataTypes/daily-resting-heart-rate/dataPoints?filter=' +
     encodeURIComponent(filter) + '&pageSize=7';
+}
+
+function spo2Query(now) {
+  var filter = 'daily_oxygen_saturation.date >= "' + localDate(now - 6 * DAY_MS) + '"';
+  return '/v4/users/me/dataTypes/daily-oxygen-saturation/dataPoints?filter=' +
+    encodeURIComponent(filter) + '&pageSize=1';
+}
+
+function sleepTemperatureQuery(now) {
+  var filter = 'daily_sleep_temperature_derivations.date >= "' +
+    localDate(now - 6 * DAY_MS) + '"';
+  return '/v4/users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints?filter=' +
+    encodeURIComponent(filter) + '&pageSize=1';
+}
+
+/** Daily rollup path for one data type; the body is the shared rollup request. */
+function rollupPath(dataType) {
+  return '/v4/users/me/dataTypes/' + dataType + '/dataPoints:dailyRollUp';
+}
+
+/** Newest point of a daily type that takes no filter. */
+function latestPath(dataType) {
+  return '/v4/users/me/dataTypes/' + dataType + '/dataPoints?pageSize=1';
 }
 
 // ---------------------------------------------------------------- parsing
@@ -342,7 +404,20 @@ function parseActiveZoneMinutes(body) {
   return found ? total : null;
 }
 
-/** Minutes asleep and efficiency from the most recent reconciled sleep. */
+/** Minutes for one stage type in stagesSummary, or null when the type is absent. */
+function stageMinutes(summary, type) {
+  var stages = summary.stagesSummary;
+  if (!Array.isArray(stages)) return null;
+  for (var i = 0; i < stages.length; i += 1) {
+    var stage = stages[i];
+    if (stage && typeof stage.type === 'string' && stage.type.toUpperCase() === type) {
+      return safeParse(stage.minutes);
+    }
+  }
+  return null;
+}
+
+/** Minutes asleep, efficiency and stage minutes from the most recent reconciled sleep. */
 function parseSleep(body) {
   var points = (body && body.dataPoints) || [];
   var latest = null;
@@ -357,15 +432,136 @@ function parseSleep(body) {
       latestKey = key;
     }
   });
-  if (!latest) return { minutes: null, efficiency: null };
-  var summary = latest.summary || {};
+  var summary = (latest && latest.summary) || {};
   var minutes = safeParse(summary.minutesAsleep);
   var period = safeParse(summary.minutesInSleepPeriod);
   var efficiency = null;
   if (minutes !== null && period !== null && period > 0) {
     efficiency = Math.min(100, Math.max(0, Math.round(minutes / period * 100)));
   }
-  return { minutes: minutes, efficiency: efficiency };
+  var stages = {
+    deep: stageMinutes(summary, 'DEEP'),
+    light: stageMinutes(summary, 'LIGHT'),
+    rem: stageMinutes(summary, 'REM'),
+    awake: stageMinutes(summary, 'AWAKE'),
+  };
+  var awake = safeParse(summary.minutesAwake);
+  if (awake === null) awake = stages.awake;
+  return { minutes: minutes, efficiency: efficiency, stages: stages, minutesAwake: awake };
+}
+
+/** A value in tenths of a unit, or null when the field is absent. */
+function tenths(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
+    return null;
+  }
+  var number = Number(value);
+  return isFinite(number) ? Math.round(number * 10) : null;
+}
+
+/** Daily oxygen saturation as tenths of a percent, from the newest point. */
+function parseDailySpo2(body) {
+  var point = body && Array.isArray(body.dataPoints) && body.dataPoints[0];
+  var average = point && point.dailyOxygenSaturation
+    ? point.dailyOxygenSaturation.averagePercentage
+    : null;
+  return tenths(average);
+}
+
+/** Nightly skin temperature and its delta from baseline, both in tenths of a Celsius. */
+function parseSleepTemperature(body) {
+  var point = body && Array.isArray(body.dataPoints) && body.dataPoints[0];
+  var daily = point && point.dailySleepTemperatureDerivations;
+  var nightly = tenths(daily && daily.nightlyTemperatureCelsius);
+  var baseline = tenths(daily && daily.baselineTemperatureCelsius);
+  var delta = nightly !== null && baseline !== null ? nightly - baseline : null;
+  return { nightly: nightly, baseline: baseline, delta: delta };
+}
+
+/** A finite number rounded to an integer, or null; strings and booleans are guarded. */
+function roundValue(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
+    return null;
+  }
+  var number = Number(value);
+  return isFinite(number) ? Math.round(number) : null;
+}
+
+function rollupPoint(body, name) {
+  var point = body && Array.isArray(body.rollupDataPoints) && body.rollupDataPoints[0];
+  return point && point[name] ? point[name] : null;
+}
+
+/** Distance today in metres; the API reports millimetres as int64. */
+function parseDistanceMetres(body) {
+  var distance = rollupPoint(body, 'distance');
+  var millimetres = distance ? safeParse(distance.millimetersSum) : null;
+  return millimetres === null ? null : Math.round(millimetres / 1000);
+}
+
+/** Floors climbed today. */
+function parseFloors(body) {
+  var floors = rollupPoint(body, 'floors');
+  return floors ? safeParse(floors.countSum) : null;
+}
+
+/** Active minutes today, summed over every activity level the rollup returns. */
+function parseActiveMinutes(body) {
+  var active = rollupPoint(body, 'activeMinutes');
+  var levels = active && active.activeMinutesRollupByActivityLevel;
+  if (!Array.isArray(levels)) return null;
+  var total = 0;
+  var found = false;
+  levels.forEach(function (level) {
+    var minutes = safeParse(level && level.activeMinutesSum);
+    if (minutes !== null) {
+      total += minutes;
+      found = true;
+    }
+  });
+  return found ? total : null;
+}
+
+/** Total calories today, rounded to whole kcal. */
+function parseCalories(body) {
+  var calories = rollupPoint(body, 'totalCalories');
+  return calories ? roundValue(calories.kcalSum) : null;
+}
+
+/** Breaths per minute while asleep, in tenths; full sleep stats first, light sleep as fallback. */
+function parseRespiratoryRate(body) {
+  var point = body && Array.isArray(body.dataPoints) && body.dataPoints[0];
+  var summary = point && point.respiratoryRateSleepSummary;
+  var value = summary && summary.fullSleepStats
+    ? summary.fullSleepStats.breathsPerMinute
+    : null;
+  if (value === null || value === undefined) {
+    value = summary && summary.lightSleepStats
+      ? summary.lightSleepStats.breathsPerMinute
+      : null;
+  }
+  return tenths(value);
+}
+
+/** Heart-rate variability in whole milliseconds. */
+function parseHrv(body) {
+  var point = body && Array.isArray(body.dataPoints) && body.dataPoints[0];
+  var daily = point && point.dailyHeartRateVariability;
+  return daily ? roundValue(daily.averageHeartRateVariabilityMilliseconds) : null;
+}
+
+/** Body weight in grams. */
+function parseWeightGrams(body) {
+  var point = body && Array.isArray(body.dataPoints) && body.dataPoints[0];
+  var weight = point && point.weight;
+  return weight ? safeParse(weight.weightGrams) : null;
+}
+
+/** VO2 max in tenths of ml/kg/min. */
+function parseVo2Max(body) {
+  var point = body && Array.isArray(body.dataPoints) && body.dataPoints[0];
+  var vo2 = point && point.vo2Max;
+  return vo2 ? tenths(vo2.vo2Max) : null;
 }
 
 /** Full device name, trimmed; empty when the point names no device. */
@@ -472,23 +668,40 @@ async function loadSummary(token, now, settings) {
     apiRequest(token, 'GET', sleepQuery(now)),
     apiRequest(token, 'GET', heartRateQuery(now)),
     apiRequest(token, 'GET', restingHeartRateQuery(now)),
+    apiRequest(token, 'GET', spo2Query(now)),
+    apiRequest(token, 'GET', sleepTemperatureQuery(now)),
+    apiRequest(token, 'POST', rollupPath('distance'), rollup),
+    apiRequest(token, 'POST', rollupPath('floors'), rollup),
+    apiRequest(token, 'POST', rollupPath('active-minutes'), rollup),
+    apiRequest(token, 'POST', rollupPath('total-calories'), rollup),
+    apiRequest(token, 'GET', latestPath('respiratory-rate-sleep-summary')),
+    apiRequest(token, 'GET', latestPath('daily-heart-rate-variability')),
+    apiRequest(token, 'GET', latestPath('weight')),
+    apiRequest(token, 'GET', latestPath('vo2-max')),
   ]);
 
+  // The first five requests are the summary. SpO2 and skin temperature are extras: one of
+  // them failing leaves the rest usable and does not mark the whole refresh stale.
+  var CORE = 5;
   var answered = 0;
   var failed = false;
+  var complete = true;
   var auth = false;
   var status = 0;
-  var bodies = results.map(function (result) {
+  var bodies = results.map(function (result, index) {
+    var ok = result.status === 'fulfilled' && result.value.ok;
+    if (!ok) complete = false;
+    if (index >= CORE) return ok ? result.value.json : null;
     if (result.status !== 'fulfilled') {
       failed = true;
       return null;
     }
-    if (result.value.ok) {
+    if (ok) {
       answered += 1;
       return result.value.json;
     }
     failed = true;
-    if (result.value.status === 401 || result.value.status === 403) auth = true;
+    if (result.value.status === 401) auth = true;
     else if (result.value.status === 429 || !status) status = result.value.status;
     return null;
   });
@@ -496,27 +709,111 @@ async function loadSummary(token, now, settings) {
   if (auth) throw { code: 'AUTH_REQUIRED' };
   if (!answered) throw { code: errorCodeFor(status) };
 
-  // A failed heart-rate request must not erase the devices the settings page already offers.
-  if (bodies[3]) saveDevices(collectDevices(bodies[3]));
+  // Device names are a union of what the watch has seen. An empty heart result refreshes
+  // nothing, so it must not wipe the list the settings page already offers.
+  var devices = bodies[3] ? collectDevices(bodies[3]) : [];
+  if (devices.length) saveDevices(devices);
 
   var sleep = parseSleep(bodies[2]);
+  var temperature = parseSleepTemperature(bodies[6]);
+  var spo2Device = pointDevice((bodies[5] || {}).dataPoints && bodies[5].dataPoints[0]);
+  var temperatureDevice = pointDevice(
+    (bodies[6] || {}).dataPoints && bodies[6].dataPoints[0]);
   return {
     stale: failed,
+    // Every request, core and optional, succeeded. Only then is detection trustworthy.
+    complete: complete,
     values: {
       steps: parseSteps(bodies[0]),
       activeZoneMinutes: parseActiveZoneMinutes(bodies[1]),
       sleepMinutes: sleep.minutes,
       sleepEfficiency: sleep.efficiency,
+      sleepLight: sleep.stages.light,
+      sleepDeep: sleep.stages.deep,
+      sleepRem: sleep.stages.rem,
+      sleepAwake: sleep.minutesAwake,
       latestHeartRate: parseLatestHeartRate(bodies[3], device),
       restingHeartRate: parseRestingHeartRate(bodies[4], device),
       heartSource: parseHeartSource(bodies[3], device),
       restingSource: parseRestingSource(bodies[4], device),
+      // Only a fallback name for the provenance line; heart sources always win.
+      vitalsSource: spo2Device || temperatureDevice,
+      spo2: parseDailySpo2(bodies[5]),
+      skinTemp: temperature.nightly,
+      skinTempDelta: temperature.delta,
+      distanceM: parseDistanceMetres(bodies[7]),
+      floors: parseFloors(bodies[8]),
+      activeMinutes: parseActiveMinutes(bodies[9]),
+      calories: parseCalories(bodies[10]),
+      respiratoryRate: parseRespiratoryRate(bodies[11]),
+      hrv: parseHrv(bodies[12]),
+      weightG: parseWeightGrams(bodies[13]),
+      vo2Max: parseVo2Max(bodies[14]),
     },
   };
 }
 
+/** Which metrics the last successful fetch actually produced, in METRIC_KEYS shape. */
+function detectMetrics(values) {
+  return {
+    distance: values.distanceM !== null && values.distanceM !== undefined,
+    floors: values.floors !== null && values.floors !== undefined,
+    active_minutes: values.activeMinutes !== null && values.activeMinutes !== undefined,
+    calories: values.calories !== null && values.calories !== undefined,
+    active_zone_minutes: values.activeZoneMinutes !== null &&
+      values.activeZoneMinutes !== undefined,
+    // Awake minutes alone is classic sleep, not a staged night.
+    sleep_stages: known(values.sleepLight) || known(values.sleepDeep) ||
+      known(values.sleepRem),
+    sleep_awake: values.sleepAwake !== null && values.sleepAwake !== undefined,
+    respiratory_rate: values.respiratoryRate !== null &&
+      values.respiratoryRate !== undefined,
+    spo2: values.spo2 !== null && values.spo2 !== undefined,
+    skin_temp: values.skinTemp !== null && values.skinTemp !== undefined,
+    resting_heart_rate: values.restingHeartRate !== null &&
+      values.restingHeartRate !== undefined,
+    hrv: values.hrv !== null && values.hrv !== undefined,
+    weight: values.weightG !== null && values.weightG !== undefined,
+    vo2_max: values.vo2Max !== null && values.vo2Max !== undefined,
+  };
+}
+
+function saveDetected(metrics) {
+  try {
+    localStorage.setItem(DETECTED_KEY, JSON.stringify(metrics));
+  } catch (e) {}
+}
+
+/** Availability from the last parsed summary; empty until one has been stored. */
+function readDetected() {
+  var raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(DETECTED_KEY));
+  } catch (e) {
+    raw = null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return normalizeMetrics(raw) || {};
+}
+
+/**
+ * A first install has no metrics setting, so the first successful fetch fills it from what the
+ * account actually returned. After that the object exists and the user's choice is never
+ * touched again.
+ */
+function ensureMetrics(settings, values) {
+  if (settings.metrics !== undefined) return settings;
+  settings.metrics = detectMetrics(values);
+  writeSettings(settings);
+  return settings;
+}
+
 function numericProperty(value, unit, text) {
   return { numericValue: { value: value, unit: unit }, shortText: { text: text } };
+}
+
+function known(value) {
+  return value !== null && value !== undefined;
 }
 
 /** The user's configured goal, never a Google value. */
@@ -540,6 +837,15 @@ function buildProperties(values, goal, status, updatedAtMs) {
       shortText: { text: values.sleepEfficiency + '%' },
     };
   }
+  ['sleep_light', 'sleep_deep', 'sleep_rem', 'sleep_awake'].forEach(function (name) {
+    var key = name === 'sleep_light' ? 'sleepLight'
+      : name === 'sleep_deep' ? 'sleepDeep'
+      : name === 'sleep_rem' ? 'sleepRem' : 'sleepAwake';
+    var minutes = values[key];
+    if (minutes !== null && minutes !== undefined) {
+      properties[name] = numericProperty(minutes, 'minutes', minutes + 'm');
+    }
+  });
   if (values.latestHeartRate !== null) {
     properties.latest_heart_rate = numericProperty(
       values.latestHeartRate, 'bpm', values.latestHeartRate + ' bpm');
@@ -548,7 +854,70 @@ function buildProperties(values, goal, status, updatedAtMs) {
     properties.resting_heart_rate = numericProperty(
       values.restingHeartRate, 'bpm', values.restingHeartRate + ' bpm');
   }
-  if (values.heartSource) properties.source = { shortText: { text: values.heartSource } };
+  if (known(values.distanceM)) {
+    var km = values.distanceM / 1000;
+    properties.distance = {
+      numericValue: { value: km, unit: 'kilometers' },
+      shortText: { text: km.toFixed(1) + ' km' },
+    };
+  }
+  if (known(values.floors)) {
+    properties.floors = numericProperty(values.floors, 'floors', String(values.floors));
+  }
+  if (known(values.activeMinutes)) {
+    properties.active_minutes = numericProperty(
+      values.activeMinutes, 'minutes', values.activeMinutes + ' min');
+  }
+  if (known(values.calories)) {
+    properties.calories = numericProperty(values.calories, 'kilocalories', values.calories + ' kcal');
+  }
+  if (known(values.respiratoryRate)) {
+    properties.respiratory_rate = {
+      numericValue: { value: values.respiratoryRate / 10, unit: 'breaths_per_minute' },
+      shortText: { text: (values.respiratoryRate / 10).toFixed(1) + '/min' },
+    };
+  }
+  if (known(values.hrv)) {
+    properties.hrv = numericProperty(values.hrv, 'milliseconds', values.hrv + ' ms');
+  }
+  if (known(values.weightG)) {
+    properties.weight = {
+      numericValue: { value: values.weightG / 1000, unit: 'kilograms' },
+      shortText: { text: (values.weightG / 1000).toFixed(1) + ' kg' },
+    };
+  }
+  if (known(values.vo2Max)) {
+    properties.vo2_max = {
+      numericValue: { value: values.vo2Max / 10, unit: 'ml/kg/min' },
+      shortText: { text: (values.vo2Max / 10).toFixed(1) },
+    };
+  }
+  if (values.spo2 !== null && values.spo2 !== undefined) {
+    properties.spo2 = {
+      numericValue: { value: values.spo2 / 10, unit: 'percent', min: 0, max: 100 },
+      shortText: { text: (values.spo2 / 10).toFixed(1) + '%' },
+    };
+  }
+  if (values.skinTemp !== null && values.skinTemp !== undefined) {
+    properties.skin_temp = {
+      numericValue: { value: values.skinTemp / 10, unit: 'celsius' },
+      shortText: { text: (values.skinTemp / 10).toFixed(1) + '°C' },
+    };
+  }
+  if (values.skinTempDelta !== null && values.skinTempDelta !== undefined) {
+    properties.skin_temp_delta = {
+      numericValue: { value: values.skinTempDelta / 10, unit: 'celsius' },
+      shortText: {
+        text: (values.skinTempDelta > 0 ? '+' : '') +
+          (values.skinTempDelta / 10).toFixed(1) + '°',
+      },
+    };
+  }
+  if (values.heartSource) {
+    properties.source = { shortText: { text: values.heartSource } };
+  } else if (!values.restingSource && values.vitalsSource) {
+    properties.source = { shortText: { text: values.vitalsSource } };
+  }
   if (values.restingSource) {
     properties.resting_source = { shortText: { text: values.restingSource } };
   }
@@ -607,6 +976,12 @@ if (typeof Pebble !== 'undefined') {
 
     try {
       var summary = await loadSummary(token, now, settings);
+      // Detection runs on a fresh, fully answered fetch only. Anything less leaves metrics
+      // undefined so the next refresh retries.
+      if (summary.complete) {
+        ensureMetrics(settings, summary.values);
+        saveDetected(detectMetrics(summary.values));
+      }
       var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok', now);
       if (!summary.stale) cacheWrite(key, { values: summary.values, updatedAtMs: now }, now);
       respond.data(envelope(properties));
@@ -635,6 +1010,10 @@ if (typeof Pebble !== 'undefined') {
     var settings = readSettings();
     try {
       var summary = await loadSummary(token, now, settings);
+      if (summary.complete) {
+        ensureMetrics(settings, summary.values);
+        saveDetected(detectMetrics(summary.values));
+      }
       if (!summary.stale) {
         cacheWrite(cacheKey(now, settings.heartDevice), { values: summary.values, updatedAtMs: now }, now);
       }
@@ -658,6 +1037,7 @@ if (typeof Pebble !== 'undefined') {
       stepGoal: stepGoal(),
       settings: readSettings(),
       devices: readDevices(),
+      detected: readDetected(),
     };
   }
 
@@ -757,6 +1137,10 @@ if (typeof module !== 'undefined' && module.exports) {
     accentValue: accentValue,
     swipeValue: swipeValue,
     tapValue: tapValue,
+    unitsValue: unitsValue,
+    METRIC_KEYS: METRIC_KEYS,
+    normalizeMetrics: normalizeMetrics,
+    metricsMask: metricsMask,
     readDevices: readDevices,
     saveDevices: saveDevices,
     collectDevices: collectDevices,
@@ -766,9 +1150,22 @@ if (typeof module !== 'undefined' && module.exports) {
     errorCodeFor: errorCodeFor,
     heartRateQuery: heartRateQuery,
     restingHeartRateQuery: restingHeartRateQuery,
+    spo2Query: spo2Query,
+    sleepTemperatureQuery: sleepTemperatureQuery,
     parseSteps: parseSteps,
     parseActiveZoneMinutes: parseActiveZoneMinutes,
     parseSleep: parseSleep,
+    parseDailySpo2: parseDailySpo2,
+    parseSleepTemperature: parseSleepTemperature,
+    parseDistanceMetres: parseDistanceMetres,
+    parseFloors: parseFloors,
+    parseActiveMinutes: parseActiveMinutes,
+    parseCalories: parseCalories,
+    parseRespiratoryRate: parseRespiratoryRate,
+    parseHrv: parseHrv,
+    parseWeightGrams: parseWeightGrams,
+    parseVo2Max: parseVo2Max,
+    detectMetrics: detectMetrics,
     parseLatestHeartRate: parseLatestHeartRate,
     parseRestingHeartRate: parseRestingHeartRate,
     parseHeartSource: parseHeartSource,

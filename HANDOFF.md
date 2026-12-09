@@ -721,7 +721,7 @@ Gate: no crashes, no runaway battery drain, and all controls usable without touc
 
 ### Milestone 5 — Legacy platforms and release
 
-Status: customization release 0.2.0 built and tested locally (page order, header toggles, theme, accent, heart-device filter); 0.1.1 remains the last unlisted store release with menu icon and screenshots on all seven platforms. Google app still in Testing with the developer as the only test user.
+Status: 0.3.0 built and tested locally (per-metric Stats toggles with first-fetch detection, sleep stages, blood oxygen, skin temperature, and further daily metrics); 0.1.1 remains the last unlisted store release with menu icon and screenshots on all seven platforms. Google app still in Testing with the developer as the only test user.
 
 - Add aplite, basalt, chalk, and diorite only if the build and plugin path work.
 - Run layout checks at 144x168 and 180x180.

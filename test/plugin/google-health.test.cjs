@@ -52,12 +52,22 @@ test('active zone minutes: no zones at all is no reading', () => {
 });
 
 test('sleep: the most recent sleep gives minutes asleep and a rounded efficiency', () => {
-  assert.deepStrictEqual(health.parseSleep(sleepFixture), { minutes: 412, efficiency: 91 });
+  assert.deepStrictEqual(health.parseSleep(sleepFixture), {
+    minutes: 412,
+    efficiency: 91,
+    stages: { deep: 88, light: 196, rem: 104, awake: 40 },
+    minutesAwake: 40,
+  });
 });
 
 test('sleep: without minutesInSleepPeriod the minutes still parse and efficiency is omitted', () => {
   const body = { dataPoints: [{ sleep: { summary: { minutesAsleep: '400' } } }] };
-  assert.deepStrictEqual(health.parseSleep(body), { minutes: 400, efficiency: null });
+  assert.deepStrictEqual(health.parseSleep(body), {
+    minutes: 400,
+    efficiency: null,
+    stages: { deep: null, light: null, rem: null, awake: null },
+    minutesAwake: null,
+  });
 });
 
 test('sleep: efficiency is clamped to a percentage', () => {
@@ -66,14 +76,25 @@ test('sleep: efficiency is clamped to a percentage', () => {
       sleep: { interval: { startTime: '2026-12-07T23:00:00Z' }, summary: { minutesAsleep: '500', minutesInSleepPeriod: '400' } },
     }],
   };
-  assert.deepStrictEqual(health.parseSleep(body), { minutes: 500, efficiency: 100 });
+  assert.deepStrictEqual(health.parseSleep(body), {
+    minutes: 500,
+    efficiency: 100,
+    stages: { deep: null, light: null, rem: null, awake: null },
+    minutesAwake: null,
+  });
 });
 
 test('sleep: a zero or negative sleep period gives no efficiency', () => {
   const zero = { dataPoints: [{ sleep: { summary: { minutesAsleep: '400', minutesInSleepPeriod: '0' } } }] };
   const negative = { dataPoints: [{ sleep: { summary: { minutesAsleep: '400', minutesInSleepPeriod: '-10' } } }] };
-  assert.deepStrictEqual(health.parseSleep(zero), { minutes: 400, efficiency: null });
-  assert.deepStrictEqual(health.parseSleep(negative), { minutes: 400, efficiency: null });
+  for (const body of [zero, negative]) {
+    assert.deepStrictEqual(health.parseSleep(body), {
+      minutes: 400,
+      efficiency: null,
+      stages: { deep: null, light: null, rem: null, awake: null },
+      minutesAwake: null,
+    });
+  }
 });
 
 test('sleep: the latest sleep wins even when the list is oldest first', () => {
@@ -83,7 +104,12 @@ test('sleep: the latest sleep wins even when the list is oldest first', () => {
       { sleep: { interval: { startTime: '2026-12-07T23:00:00Z', endTime: '2026-12-08T07:00:00Z' }, summary: { minutesAsleep: '450' } } },
     ],
   };
-  assert.deepStrictEqual(health.parseSleep(body), { minutes: 450, efficiency: null });
+  assert.deepStrictEqual(health.parseSleep(body), {
+    minutes: 450,
+    efficiency: null,
+    stages: { deep: null, light: null, rem: null, awake: null },
+    minutesAwake: null,
+  });
 });
 
 test('sleep: a later nap does not displace the night before it', () => {
@@ -93,12 +119,23 @@ test('sleep: a later nap does not displace the night before it', () => {
       { sleep: { interval: { startTime: '2026-12-08T13:00:00Z', endTime: '2026-12-08T13:30:00Z' }, summary: { minutesAsleep: '25' } } },
     ],
   };
-  assert.deepStrictEqual(health.parseSleep(body), { minutes: 25, efficiency: null });
+  assert.deepStrictEqual(health.parseSleep(body), {
+    minutes: 25,
+    efficiency: null,
+    stages: { deep: null, light: null, rem: null, awake: null },
+    minutesAwake: null,
+  });
 });
 
 test('sleep: no reconciled sleep is no reading', () => {
-  assert.deepStrictEqual(health.parseSleep({ dataPoints: [] }), { minutes: null, efficiency: null });
-  assert.deepStrictEqual(health.parseSleep(null), { minutes: null, efficiency: null });
+  const empty = {
+    minutes: null,
+    efficiency: null,
+    stages: { deep: null, light: null, rem: null, awake: null },
+    minutesAwake: null,
+  };
+  assert.deepStrictEqual(health.parseSleep({ dataPoints: [] }), empty);
+  assert.deepStrictEqual(health.parseSleep(null), empty);
 });
 
 test('heart rate: the latest sample parses', () => {
@@ -183,7 +220,8 @@ test('cache: a forced fetch ignores a fresh entry', () => {
 
 test('errors: HTTP status maps to the plugin error code', () => {
   assert.strictEqual(health.errorCodeFor(401), 'AUTH_REQUIRED');
-  assert.strictEqual(health.errorCodeFor(403), 'AUTH_REQUIRED');
+  // A 403 is a refused metric, not a revoked grant.
+  assert.strictEqual(health.errorCodeFor(403), 'UNKNOWN');
   assert.strictEqual(health.errorCodeFor(429), 'RATE_LIMITED');
   assert.strictEqual(health.errorCodeFor(500), 'UNKNOWN');
   assert.strictEqual(health.errorCodeFor(0), 'OFFLINE');
@@ -295,4 +333,378 @@ test('query filters use snake_case data type names', () => {
   assert.match(decodeURIComponent(health.heartRateQuery(now)), /heart_rate\.sample_time\.physical_time/);
   assert.match(decodeURIComponent(health.restingHeartRateQuery(now)), /daily_resting_heart_rate\.date/);
   assert.doesNotMatch(decodeURIComponent(health.heartRateQuery(now)), /heart-rate\./);
+});
+
+test('sleep stages: absent stages are null and minutesAwake falls back to AWAKE', () => {
+  const absent = { dataPoints: [{ sleep: { summary: { minutesAsleep: '400' } } }] };
+  assert.deepStrictEqual(health.parseSleep(absent).stages,
+    { deep: null, light: null, rem: null, awake: null });
+
+  const fallback = {
+    dataPoints: [{
+      sleep: {
+        summary: {
+          minutesAsleep: '400',
+          stagesSummary: [{ type: 'AWAKE', minutes: '40' }],
+        },
+      },
+    }],
+  };
+  assert.strictEqual(health.parseSleep(fallback).minutesAwake, 40);
+  assert.strictEqual(health.parseSleep(fallback).stages.light, null);
+});
+
+test('sleep stages: stages come from the latest sleep only', () => {
+  const body = {
+    dataPoints: [
+      {
+        sleep: {
+          interval: { endTime: '2026-12-08T07:00:00Z' },
+          summary: {
+            minutesAsleep: '450',
+            stagesSummary: [
+              { type: 'LIGHT', minutes: '200' },
+              { type: 'DEEP', minutes: '90' },
+              { type: 'REM', minutes: '100' },
+              { type: 'AWAKE', minutes: '30' },
+            ],
+          },
+        },
+      },
+      {
+        sleep: {
+          interval: { endTime: '2026-12-07T07:00:00Z' },
+          summary: {
+            minutesAsleep: '400',
+            stagesSummary: [{ type: 'LIGHT', minutes: '999', count: 1 }],
+          },
+        },
+      },
+    ],
+  };
+  assert.deepStrictEqual(health.parseSleep(body).stages,
+    { deep: 90, light: 200, rem: 100, awake: 30 });
+});
+
+test('spo2: the daily average is tenths of a percent, rounded once', () => {
+  const body = { dataPoints: [{ dailyOxygenSaturation: { averagePercentage: 95.4 } }] };
+  assert.strictEqual(health.parseDailySpo2(body), 954);
+
+  const half = { dataPoints: [{ dailyOxygenSaturation: { averagePercentage: 95.46 } }] };
+  assert.strictEqual(health.parseDailySpo2(half), 955);
+
+  const typed = { dataPoints: [{ dailyOxygenSaturation: { averagePercentage: '95.5' } }] };
+  assert.strictEqual(health.parseDailySpo2(typed), 955);
+});
+
+test('spo2: an empty result is null, never zero', () => {
+  assert.strictEqual(health.parseDailySpo2({ dataPoints: [] }), null);
+  assert.strictEqual(health.parseDailySpo2({}), null);
+  assert.strictEqual(health.parseDailySpo2(null), null);
+  assert.strictEqual(health.parseDailySpo2({ dataPoints: [{ dailyOxygenSaturation: {} }] }), null);
+});
+
+test('skin temperature: nightly and baseline are tenths of a degree and the delta keeps its sign', () => {
+  const body = {
+    dataPoints: [{
+      dailySleepTemperatureDerivations: {
+        nightlyTemperatureCelsius: 32.44,
+        baselineTemperatureCelsius: 31.59,
+      },
+    }],
+  };
+  assert.deepStrictEqual(health.parseSleepTemperature(body),
+    { nightly: 324, baseline: 316, delta: 8 });
+
+  const colder = {
+    dataPoints: [{
+      dailySleepTemperatureDerivations: {
+        nightlyTemperatureCelsius: 31.3,
+        baselineTemperatureCelsius: 31.6,
+      },
+    }],
+  };
+  assert.deepStrictEqual(health.parseSleepTemperature(colder),
+    { nightly: 313, baseline: 316, delta: -3 });
+});
+
+test('skin temperature: an empty result is null, never zero', () => {
+  const empty = { nightly: null, baseline: null, delta: null };
+  assert.deepStrictEqual(health.parseSleepTemperature({ dataPoints: [] }), empty);
+  assert.deepStrictEqual(health.parseSleepTemperature({}), empty);
+  assert.deepStrictEqual(health.parseSleepTemperature(null), empty);
+});
+
+test('properties: sleep stages, spo2 and skin temperature use the contract units and text', () => {
+  const values = {
+    steps: 8234,
+    activeZoneMinutes: 42,
+    sleepMinutes: 412,
+    sleepEfficiency: 91,
+    sleepLight: 196,
+    sleepDeep: 88,
+    sleepRem: 104,
+    sleepAwake: 40,
+    latestHeartRate: 68,
+    restingHeartRate: 57,
+    spo2: 955,
+    skinTemp: 324,
+    skinTempDelta: 8,
+  };
+  const properties = health.buildProperties(values, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32));
+
+  assert.deepStrictEqual(properties.sleep_light.numericValue, { value: 196, unit: 'minutes' });
+  assert.strictEqual(properties.sleep_light.shortText.text, '196m');
+  assert.deepStrictEqual(properties.sleep_deep.numericValue, { value: 88, unit: 'minutes' });
+  assert.deepStrictEqual(properties.sleep_rem.numericValue, { value: 104, unit: 'minutes' });
+  assert.deepStrictEqual(properties.sleep_awake.numericValue, { value: 40, unit: 'minutes' });
+
+  assert.deepStrictEqual(properties.spo2.numericValue, { value: 95.5, unit: 'percent', min: 0, max: 100 });
+  assert.strictEqual(properties.spo2.shortText.text, '95.5%');
+  assert.deepStrictEqual(properties.skin_temp.numericValue, { value: 32.4, unit: 'celsius' });
+  assert.strictEqual(properties.skin_temp.shortText.text, '32.4°C');
+  assert.deepStrictEqual(properties.skin_temp_delta.numericValue, { value: 0.8, unit: 'celsius' });
+  assert.strictEqual(properties.skin_temp_delta.shortText.text, '+0.8°');
+});
+
+test('properties: a negative skin temperature delta keeps its sign and missing values are omitted', () => {
+  const values = {
+    steps: 0,
+    activeZoneMinutes: null,
+    sleepMinutes: null,
+    sleepEfficiency: null,
+    sleepLight: null,
+    sleepDeep: null,
+    sleepRem: null,
+    sleepAwake: null,
+    latestHeartRate: null,
+    restingHeartRate: null,
+    spo2: null,
+    skinTemp: 313,
+    skinTempDelta: -3,
+  };
+  const properties = health.buildProperties(values, 10000, 'stale', Date.now());
+
+  assert.strictEqual(properties.skin_temp_delta.shortText.text, '-0.3°');
+  assert.deepStrictEqual(properties.skin_temp_delta.numericValue, { value: -0.3, unit: 'celsius' });
+  for (const name of ['sleep_light', 'sleep_deep', 'sleep_rem', 'sleep_awake', 'spo2']) {
+    assert.strictEqual(properties[name], undefined);
+  }
+});
+
+test('spO2 and skin temperature queries use snake_case data type filters', () => {
+  const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  const spo2 = decodeURIComponent(health.spo2Query(now));
+  assert.match(spo2, /\/dataTypes\/daily-oxygen-saturation\/dataPoints\?/);
+  assert.match(spo2, /daily_oxygen_saturation\.date >= "2026-12-02"/);
+  assert.match(spo2, /pageSize=1/);
+
+  const temp = decodeURIComponent(health.sleepTemperatureQuery(now));
+  assert.match(temp, /\/dataTypes\/daily-sleep-temperature-derivations\/dataPoints\?/);
+  assert.match(temp, /daily_sleep_temperature_derivations\.date >= "2026-12-02"/);
+  assert.match(temp, /pageSize=1/);
+});
+
+test('distance: millimetres become whole metres, and empty is null', () => {
+  const body = { rollupDataPoints: [{ distance: { millimetersSum: '5234600' } }] };
+  assert.strictEqual(health.parseDistanceMetres(body), 5235);
+  assert.strictEqual(health.parseDistanceMetres({ rollupDataPoints: [{}] }), null);
+  assert.strictEqual(health.parseDistanceMetres({ rollupDataPoints: [] }), null);
+  assert.strictEqual(health.parseDistanceMetres(null), null);
+});
+
+test('floors: the daily rollup count parses and empty stays null', () => {
+  const body = { rollupDataPoints: [{ floors: { countSum: '12' } }] };
+  assert.strictEqual(health.parseFloors(body), 12);
+  assert.strictEqual(health.parseFloors({ rollupDataPoints: [{}] }), null);
+  assert.strictEqual(health.parseFloors({}), null);
+});
+
+test('active minutes: every activity level adds up, missing levels count as none', () => {
+  const body = {
+    rollupDataPoints: [{
+      activeMinutes: {
+        activeMinutesRollupByActivityLevel: [
+          { activityLevel: 'LIGHT', activeMinutesSum: '20' },
+          { activityLevel: 'MODERATE', activeMinutesSum: '15' },
+          { activityLevel: 'VIGOROUS', activeMinutesSum: '7' },
+        ],
+      },
+    }],
+  };
+  assert.strictEqual(health.parseActiveMinutes(body), 42);
+
+  const partial = {
+    rollupDataPoints: [{
+      activeMinutes: { activeMinutesRollupByActivityLevel: [{ activeMinutesSum: '9' }] },
+    }],
+  };
+  assert.strictEqual(health.parseActiveMinutes(partial), 9);
+  assert.strictEqual(health.parseActiveMinutes({ rollupDataPoints: [{}] }), null);
+  assert.strictEqual(health.parseActiveMinutes({ rollupDataPoints: [{ activeMinutes: {} }] }), null);
+});
+
+test('calories: the rounded kcal sum parses and empty is null', () => {
+  const body = { rollupDataPoints: [{ totalCalories: { kcalSum: 512.6 } }] };
+  assert.strictEqual(health.parseCalories(body), 513);
+  assert.strictEqual(health.parseCalories({ rollupDataPoints: [{ totalCalories: {} }] }), null);
+  assert.strictEqual(health.parseCalories({ rollupDataPoints: [] }), null);
+});
+
+test('respiratory rate: full sleep stats win, light sleep is the fallback', () => {
+  const full = {
+    dataPoints: [{
+      respiratoryRateSleepSummary: {
+        fullSleepStats: { breathsPerMinute: 14.54 },
+        lightSleepStats: { breathsPerMinute: 15.9 },
+      },
+    }],
+  };
+  assert.strictEqual(health.parseRespiratoryRate(full), 145);
+
+  const light = {
+    dataPoints: [{
+      respiratoryRateSleepSummary: { lightSleepStats: { breathsPerMinute: 13.7 } },
+    }],
+  };
+  assert.strictEqual(health.parseRespiratoryRate(light), 137);
+
+  assert.strictEqual(health.parseRespiratoryRate({ dataPoints: [] }), null);
+  assert.strictEqual(health.parseRespiratoryRate({}), null);
+});
+
+test('hrv: the daily average parses as whole milliseconds', () => {
+  const body = {
+    dataPoints: [{ dailyHeartRateVariability: { averageHeartRateVariabilityMilliseconds: 41.6 } }],
+  };
+  assert.strictEqual(health.parseHrv(body), 42);
+  assert.strictEqual(health.parseHrv({ dataPoints: [{ dailyHeartRateVariability: {} }] }), null);
+  assert.strictEqual(health.parseHrv({ dataPoints: [] }), null);
+});
+
+test('weight: grams parse from an int64 string or a number', () => {
+  assert.strictEqual(health.parseWeightGrams({ dataPoints: [{ weight: { weightGrams: '72400' } }] }), 72400);
+  assert.strictEqual(health.parseWeightGrams({ dataPoints: [{ weight: { weightGrams: 68000 } }] }), 68000);
+  assert.strictEqual(health.parseWeightGrams({ dataPoints: [{}] }), null);
+  assert.strictEqual(health.parseWeightGrams({ dataPoints: [] }), null);
+});
+
+test('vo2 max: the value parses as tenths and empty is null', () => {
+  const body = { dataPoints: [{ vo2Max: { vo2Max: 44.26 } }] };
+  assert.strictEqual(health.parseVo2Max(body), 443);
+  assert.strictEqual(health.parseVo2Max({ dataPoints: [{ vo2Max: {} }] }), null);
+  assert.strictEqual(health.parseVo2Max({ dataPoints: [] }), null);
+});
+
+test('availability: only metrics with a real reading are detected', () => {
+  const values = {
+    distanceM: 5235,
+    floors: null,
+    activeMinutes: 42,
+    calories: 512,
+    activeZoneMinutes: 42,
+    sleepLight: 196,
+    sleepDeep: null,
+    sleepRem: null,
+    sleepAwake: 40,
+    respiratoryRate: null,
+    spo2: 955,
+    skinTemp: 324,
+    restingHeartRate: 57,
+    hrv: null,
+    weightG: 72400,
+    vo2Max: null,
+  };
+  assert.deepStrictEqual(health.detectMetrics(values), {
+    distance: true,
+    floors: false,
+    active_minutes: true,
+    calories: true,
+    active_zone_minutes: true,
+    sleep_stages: true,
+    sleep_awake: true,
+    respiratory_rate: false,
+    spo2: true,
+    skin_temp: true,
+    resting_heart_rate: true,
+    hrv: false,
+    weight: true,
+    vo2_max: false,
+  });
+
+  const none = health.detectMetrics({});
+  for (const key of health.METRIC_KEYS) assert.strictEqual(none[key], false);
+});
+
+test('availability: awake minutes alone do not enable the sleep stages bar', () => {
+  const classic = health.detectMetrics({
+    sleepLight: null, sleepDeep: null, sleepRem: null, sleepAwake: 40,
+  });
+  assert.strictEqual(classic.sleep_stages, false);
+  assert.strictEqual(classic.sleep_awake, true);
+
+  for (const stage of ['sleepLight', 'sleepDeep', 'sleepRem']) {
+    const values = { sleepLight: null, sleepDeep: null, sleepRem: null, sleepAwake: null };
+    values[stage] = 30;
+    assert.strictEqual(health.detectMetrics(values).sleep_stages, true, stage);
+  }
+});
+
+test('properties: the newer metrics use their contract units and text', () => {
+  const values = {
+    steps: 8234,
+    step_goal: 10000,
+    activeZoneMinutes: 42,
+    sleepMinutes: 412,
+    sleepEfficiency: 91,
+    sleepLight: 196,
+    sleepDeep: 88,
+    sleepRem: 104,
+    sleepAwake: 40,
+    latestHeartRate: 68,
+    restingHeartRate: 57,
+    distanceM: 5235,
+    floors: 12,
+    activeMinutes: 45,
+    calories: 512,
+    respiratoryRate: 145,
+    spo2: 955,
+    skinTemp: 324,
+    skinTempDelta: 8,
+    hrv: 42,
+    weightG: 72400,
+    vo2Max: 443,
+  };
+  const properties = health.buildProperties(values, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32));
+
+  assert.deepStrictEqual(properties.distance.numericValue, { value: 5.235, unit: 'kilometers' });
+  assert.strictEqual(properties.distance.shortText.text, '5.2 km');
+  assert.deepStrictEqual(properties.floors.numericValue, { value: 12, unit: 'floors' });
+  assert.deepStrictEqual(properties.active_minutes.numericValue, { value: 45, unit: 'minutes' });
+  assert.deepStrictEqual(properties.calories.numericValue, { value: 512, unit: 'kilocalories' });
+  assert.deepStrictEqual(properties.respiratory_rate.numericValue,
+    { value: 14.5, unit: 'breaths_per_minute' });
+  assert.deepStrictEqual(properties.hrv.numericValue, { value: 42, unit: 'milliseconds' });
+  assert.strictEqual(properties.weight.shortText.text, '72.4 kg');
+  assert.deepStrictEqual(properties.vo2_max.numericValue, { value: 44.3, unit: 'ml/kg/min' });
+});
+
+test('properties: newer metrics with no reading are omitted, not zero', () => {
+  const properties = health.buildProperties(
+    { steps: 0, distanceM: null, floors: null, activeMinutes: null, calories: null,
+      respiratoryRate: null, hrv: null, weightG: null, vo2Max: null },
+    10000, 'stale', Date.now());
+
+  for (const name of ['distance', 'floors', 'active_minutes', 'calories',
+    'respiratory_rate', 'hrv', 'weight', 'vo2_max']) {
+    assert.strictEqual(properties[name], undefined, name);
+  }
+});
+
+test('queries: the newer daily types use pageSize=1 and no filter where specified', () => {
+  assert.match(decodeURIComponent(health.spo2Query(Date.now())),
+    /daily_oxygen_saturation\.date/);
+  const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  assert.match(decodeURIComponent(health.sleepTemperatureQuery(now)),
+    /daily_sleep_temperature_derivations\.date >= "2026-12-02"/);
 });

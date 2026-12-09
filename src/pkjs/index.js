@@ -15,6 +15,17 @@ var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
 var TAPS = ['bottom', 'anywhere', 'off'];
+var UNITS = ['auto', 'metric', 'imperial'];
+// gh.settings.metrics keys, in EnabledMask bit order (must match the plugin and storage.h).
+var METRIC_KEYS = [
+  'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
+  'sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp',
+  'resting_heart_rate', 'hrv', 'weight', 'vo2_max',
+];
+
+// The watch stores these as tenths of a unit, and -1 means unknown. A tenths field that is
+// missing goes out as -1 too, except the temperature delta where -1 is a real reading.
+var INT16_MIN = -32768;
 
 // Property name -> AppMessage key. A value that is missing or not a finite number goes out
 // as -1, so zero stays a real measurement.
@@ -26,6 +37,29 @@ var NUMERIC = {
   sleep_efficiency: 'SleepEfficiency',
   latest_heart_rate: 'LatestHeartRate',
   resting_heart_rate: 'RestingHeartRate',
+  sleep_light: 'SleepLight',
+  sleep_deep: 'SleepDeep',
+  sleep_rem: 'SleepRem',
+  sleep_awake: 'SleepAwake',
+  floors: 'Floors',
+  active_minutes: 'ActiveMinutes',
+  calories: 'Calories',
+  hrv: 'Hrv',
+};
+
+// Property name -> AppMessage key for a value the watch wants in tenths.
+var TENTHS = {
+  spo2: 'Spo2',
+  skin_temp: 'SkinTemp',
+  skin_temp_delta: 'SkinTempDelta',
+  respiratory_rate: 'Respiratory',
+  vo2_max: 'Vo2Max',
+};
+
+// Property name -> AppMessage key for a value the watch wants in thousandths.
+var THOUSANDTHS = {
+  distance: 'DistanceM',
+  weight: 'WeightG',
 };
 
 var STRINGS = {
@@ -85,7 +119,29 @@ function readSettings() {
     accent: ACCENTS.indexOf(raw.accent) >= 0 ? raw.accent : 'auto',
     swipe: SWIPES.indexOf(raw.swipe) >= 0 ? raw.swipe : 'horizontal',
     tap: TAPS.indexOf(raw.tap) >= 0 ? raw.tap : 'bottom',
+    units: UNITS.indexOf(raw.units) >= 0 ? raw.units : 'auto',
+    metrics: normalizeMetrics(raw.metrics),
   };
+}
+
+/** Undefined stays undefined so the plugin's first-fetch detection still applies. */
+function normalizeMetrics(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  var metrics = {};
+  METRIC_KEYS.forEach(function (key) {
+    metrics[key] = raw[key] === true;
+  });
+  return metrics;
+}
+
+/** EnabledMask bit order follows METRIC_KEYS. */
+function metricsMask(metrics) {
+  var mask = 0;
+  if (!metrics || typeof metrics !== 'object') return 0;
+  METRIC_KEYS.forEach(function (key, index) {
+    if (metrics[key] === true) mask |= 1 << index;
+  });
+  return mask;
 }
 
 /** PageOrder, Flags, Theme, Accent, Swipe and Tap go with every message, so a restart
@@ -101,6 +157,8 @@ function settingsPayload() {
     Accent: ACCENTS.indexOf(settings.accent),
     Swipe: SWIPES.indexOf(settings.swipe),
     Tap: TAPS.indexOf(settings.tap),
+    Units: UNITS.indexOf(settings.units),
+    EnabledMask: metricsMask(settings.metrics),
   };
 }
 
@@ -126,10 +184,23 @@ function reading(properties, name) {
   return numeric && isNumber(numeric.value) ? Math.round(numeric.value) : -1;
 }
 
+/** The same reading scaled, or [missing] when the property is absent. */
+function readingScaled(properties, name, scale, missing) {
+  var numeric = (properties[name] || {}).numericValue;
+  return numeric && isNumber(numeric.value) ? Math.round(numeric.value * scale) : missing;
+}
+
 function dataPayload(properties) {
   var payload = {};
   Object.keys(NUMERIC).forEach(function (name) {
     payload[NUMERIC[name]] = reading(properties, name);
+  });
+  Object.keys(TENTHS).forEach(function (name) {
+    payload[TENTHS[name]] = readingScaled(
+      properties, name, 10, name === 'skin_temp_delta' ? INT16_MIN : -1);
+  });
+  Object.keys(THOUSANDTHS).forEach(function (name) {
+    payload[THOUSANDTHS[name]] = readingScaled(properties, name, 1000, -1);
   });
   var updated = (properties.updated_at || {}).timestamp;
   payload.UpdatedAt = updated && isNumber(updated.value)
@@ -171,6 +242,16 @@ function errorPayload(err) {
   Object.keys(NUMERIC).forEach(function (name) {
     var value = cached[NUMERIC[name]];
     payload[NUMERIC[name]] = isNumber(value) ? value : -1;
+  });
+  Object.keys(TENTHS).forEach(function (name) {
+    var value = cached[TENTHS[name]];
+    payload[TENTHS[name]] = isNumber(value)
+      ? value
+      : (name === 'skin_temp_delta' ? INT16_MIN : -1);
+  });
+  Object.keys(THOUSANDTHS).forEach(function (name) {
+    var value = cached[THOUSANDTHS[name]];
+    payload[THOUSANDTHS[name]] = isNumber(value) ? value : -1;
   });
   Object.keys(STRINGS).forEach(function (name) {
     payload[STRINGS[name]] = cached[STRINGS[name]] || '';
@@ -232,8 +313,23 @@ function subscribe() {
       'active_zone_minutes',
       'sleep_minutes',
       'sleep_efficiency',
+      'sleep_light',
+      'sleep_deep',
+      'sleep_rem',
+      'sleep_awake',
       'latest_heart_rate',
       'resting_heart_rate',
+      'spo2',
+      'skin_temp',
+      'skin_temp_delta',
+      'distance',
+      'floors',
+      'active_minutes',
+      'calories',
+      'respiratory_rate',
+      'hrv',
+      'weight',
+      'vo2_max',
       'updated_at',
       'status',
       'source',

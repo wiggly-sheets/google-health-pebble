@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -49,7 +49,24 @@
       "Theme",
       "Accent",
       "Swipe",
-      "Tap"
+      "Tap",
+      "EnabledMask",
+      "DistanceM",
+      "Floors",
+      "ActiveMinutes",
+      "Calories",
+      "Respiratory",
+      "Hrv",
+      "WeightG",
+      "Vo2Max",
+      "SleepLight",
+      "SleepDeep",
+      "SleepRem",
+      "SleepAwake",
+      "Spo2",
+      "SkinTemp",
+      "SkinTempDelta",
+      "Units"
     ],
     "resources": {
       "media": [
@@ -106,6 +123,66 @@
               "numericValue",
               "shortText"
             ],
+            "sleep_light": [
+              "numericValue",
+              "shortText"
+            ],
+            "sleep_deep": [
+              "numericValue",
+              "shortText"
+            ],
+            "sleep_rem": [
+              "numericValue",
+              "shortText"
+            ],
+            "sleep_awake": [
+              "numericValue",
+              "shortText"
+            ],
+            "spo2": [
+              "numericValue",
+              "shortText"
+            ],
+            "skin_temp": [
+              "numericValue",
+              "shortText"
+            ],
+            "skin_temp_delta": [
+              "numericValue",
+              "shortText"
+            ],
+            "distance": [
+              "numericValue",
+              "shortText"
+            ],
+            "floors": [
+              "numericValue",
+              "shortText"
+            ],
+            "active_minutes": [
+              "numericValue",
+              "shortText"
+            ],
+            "calories": [
+              "numericValue",
+              "shortText"
+            ],
+            "respiratory_rate": [
+              "numericValue",
+              "shortText"
+            ],
+            "hrv": [
+              "numericValue",
+              "shortText"
+            ],
+            "weight": [
+              "numericValue",
+              "shortText"
+            ],
+            "vo2_max": [
+              "numericValue",
+              "shortText"
+            ],
             "latest_heart_rate": [
               "numericValue",
               "shortText"
@@ -154,6 +231,6 @@
         "google-health": {}
       }
     },
-    "version": "0.2.1"
+    "version": "0.3.0"
   }
 }

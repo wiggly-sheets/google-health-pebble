@@ -26,6 +26,8 @@ const DEFAULTS = {
   heartDevice: '',
   swipe: 'horizontal',
   tap: 'bottom',
+  units: 'auto',
+  metrics: undefined,
 };
 
 function heartBody(points) {
@@ -158,6 +160,17 @@ test('settings: stored settings without swipe or tap keep the defaults', () => {
   }
 });
 
+test('settings: units default to auto and encode for AppMessage', () => {
+  assert.strictEqual(health.normalizeSettings({}).units, 'auto');
+  assert.strictEqual(health.normalizeSettings({ units: 'metric' }).units, 'metric');
+  assert.strictEqual(health.normalizeSettings({ units: 'imperial' }).units, 'imperial');
+  assert.strictEqual(health.normalizeSettings({ units: 'nautical' }).units, 'auto');
+  assert.strictEqual(health.unitsValue({ units: 'auto' }), 0);
+  assert.strictEqual(health.unitsValue({ units: 'metric' }), 1);
+  assert.strictEqual(health.unitsValue({ units: 'imperial' }), 2);
+  assert.strictEqual(health.unitsValue(DEFAULTS), 0);
+});
+
 test('settings: swipe and tap encode as 0-based ints for AppMessage', () => {
   assert.strictEqual(health.swipeValue({ swipe: 'horizontal' }), 0);
   assert.strictEqual(health.swipeValue({ swipe: 'vertical' }), 1);
@@ -170,6 +183,58 @@ test('settings: swipe and tap encode as 0-based ints for AppMessage', () => {
   assert.strictEqual(health.tapValue(DEFAULTS), 0);
   assert.strictEqual(health.swipeValue({ swipe: 'diagonal' }), 0);
   assert.strictEqual(health.tapValue({ tap: 'nowhere' }), 0);
+});
+
+test('settings: metrics stays undefined until the first successful fetch', () => {
+  assert.strictEqual(health.normalizeSettings(undefined).metrics, undefined);
+  assert.strictEqual(health.normalizeSettings({}).metrics, undefined);
+  assert.strictEqual(health.normalizeSettings({ metrics: null }).metrics, undefined);
+  assert.strictEqual(health.normalizeSettings({ metrics: 'all' }).metrics, undefined);
+  assert.strictEqual(health.normalizeSettings({ metrics: [] }).metrics, undefined);
+});
+
+test('settings: an existing metrics object is honoured and missing keys become false', () => {
+  const metrics = health.normalizeSettings({
+    metrics: { distance: true, spo2: true, hrv: 'yes', weight: 1, unknown_key: true },
+  }).metrics;
+  assert.deepStrictEqual(metrics, {
+    distance: true,
+    floors: false,
+    active_minutes: false,
+    calories: false,
+    active_zone_minutes: false,
+    sleep_stages: false,
+    sleep_awake: false,
+    respiratory_rate: false,
+    spo2: true,
+    skin_temp: false,
+    resting_heart_rate: false,
+    hrv: false,
+    weight: false,
+    vo2_max: false,
+  });
+  assert.strictEqual('unknown_key' in metrics, false);
+
+  const empty = health.normalizeSettings({ metrics: {} }).metrics;
+  assert.deepStrictEqual(Object.keys(empty).length, health.METRIC_KEYS.length);
+  for (const key of health.METRIC_KEYS) assert.strictEqual(empty[key], false);
+});
+
+test('settings: the EnabledMask bit order follows METRIC_KEYS', () => {
+  assert.strictEqual(health.metricsMask(undefined), 0);
+  assert.strictEqual(health.metricsMask({}), 0);
+
+  assert.strictEqual(health.metricsMask({ distance: true }), 1);
+  assert.strictEqual(health.metricsMask({ floors: true }), 2);
+  assert.strictEqual(health.metricsMask({ active_zone_minutes: true }), 1 << 4);
+  assert.strictEqual(health.metricsMask({ spo2: true }), 1 << 8);
+  assert.strictEqual(health.metricsMask({ hrv: true }), 1 << 11);
+  assert.strictEqual(health.metricsMask({ vo2_max: true }), 1 << 13);
+
+  const mask = health.metricsMask({
+    distance: true, spo2: true, vo2_max: true, floors: false,
+  });
+  assert.strictEqual(mask, 1 + (1 << 8) + (1 << 13));
 });
 
 test('heart filter: the newest sample from the chosen device wins', () => {

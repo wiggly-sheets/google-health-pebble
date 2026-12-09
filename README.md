@@ -4,10 +4,19 @@ A Pebble watchapp that shows a health summary from Google Health for any device 
 
 ## What it shows
 
+Always shown:
+
 - Steps today and your step goal (progress bar)
-- Active zone minutes today
 - Sleep duration and efficiency for the last sleep
-- Latest heart rate and resting heart rate
+- Latest heart rate
+
+Chosen in the Stats settings, drawn as a compact two-column grid on each page:
+
+- **Today** — distance, floors, active minutes, calories, active zone minutes
+- **Sleep** — a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, skin temperature
+- **Heart** — resting heart rate, heart-rate variability, weight, VO2 max
+
+Skin temperature is the nightly value relative to your own baseline, so the delta matters more than the absolute number. Blood oxygen is a sleep average, and respiratory rate is measured while asleep. The watch app does not read any sensor itself.
 
 Data is labelled as coming from Google Health, not from a watch sensor. Fitbit trackers, Wear OS watches via Health Connect, and apps that write to Google Health all count.
 
@@ -17,6 +26,8 @@ The settings page (Pebble app → Google Health) controls:
 
 - **Pages** — order of Today, Sleep, and Heart, by drag or the up/down buttons. All three stay on.
 - **Display** — page dots, header clock, and header battery, each independent.
+- **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
+- **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables only the metrics your account actually returned; after that your choice is kept. *Use detected values* restores that detected set.
 - **Theme** — Auto (the dark look), Always dark, or Always light.
 - **Heart-rate accent** — colour of the heart BPM figure: Auto, white, green, orange, blue, or pink. Monochrome watches draw it as ink.
 - **Swipe to change page** — Horizontal (default), Vertical, or Both. A swipe up or left goes to the next page, down or right to the previous one.
@@ -25,6 +36,17 @@ The settings page (Pebble app → Google Health) controls:
 - **Daily step goal** — also used to colour the progress bar: red under 34%, orange under 67%, green at or above, on colour watches.
 
 Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A settings change drops the cached summary so the new device filter applies immediately.
+
+## Screenshots
+
+Flint (144×168), Chalk (180×180), Emery (200×228), and Gabbro (260×260). All seven platforms are in [docs/screenshots](docs/screenshots).
+
+| Platform | Today | Sleep | Heart |
+| --- | --- | --- | --- |
+| Flint | ![](docs/screenshots/flint-today.png) | ![](docs/screenshots/flint-sleep.png) | ![](docs/screenshots/flint-heart.png) |
+| Chalk | ![](docs/screenshots/chalk-today.png) | ![](docs/screenshots/chalk-sleep.png) | ![](docs/screenshots/chalk-heart.png) |
+| Emery | ![](docs/screenshots/emery-today.png) | ![](docs/screenshots/emery-sleep.png) | ![](docs/screenshots/emery-heart.png) |
+| Gabbro | ![](docs/screenshots/gabbro-today.png) | ![](docs/screenshots/gabbro-sleep.png) | ![](docs/screenshots/gabbro-heart.png) |
 
 ## Architecture
 
@@ -72,7 +94,9 @@ pebble install --emulator emery
 - The watch shows stored data immediately on launch and marks it stale after 15 minutes.
 - Select (or a tap on the status line) requests a fresh summary.
 - On failure the watch keeps the last good summary and shows `Offline`, `Reconnect in settings`, or `Error`.
-- Missing heart-rate readings show `No recent reading`, never `0`.
+- Missing readings show `--` or `No recent reading`, never `0`.
+- An optional metric that fails or returns nothing is dropped on its own; it never discards the rest of the summary.
+- The phone sends every reading it has, so enabling a metric the watch has never shown appears after the next refresh or from the cached summary.
 
 ## Live API check
 

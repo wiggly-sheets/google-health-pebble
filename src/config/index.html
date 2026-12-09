@@ -24,6 +24,7 @@
   main { max-width: 560px; margin: 0 auto; }
   h1 { font-size: 22px; margin: 0 0 2px; }
   h2 { font-size: 16px; margin: 0 0 8px; }
+  h3.group { font-size: 13px; font-weight: 600; margin: 10px 0 6px; color: var(--muted); }
   .ver { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
   .card {
     background: var(--surface); border: 1px solid var(--line);
@@ -134,7 +135,26 @@
       <option value="blue">Blue</option>
       <option value="pink">Pink</option>
     </select>
+    <label for="units">Units</label>
+    <select id="units" class="settings-input">
+      <option value="auto">Auto (system)</option>
+      <option value="metric">Metric</option>
+      <option value="imperial">Imperial</option>
+    </select>
     <p id="settingsMsg" class="msg" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-labelledby="statsTitle">
+    <h2 id="statsTitle">Stats</h2>
+    <p class="hint">Choose the extra readings on each page. Steps, sleep length and efficiency, and the heart-rate figure are always shown.</p>
+    <h3 class="group">Today</h3>
+    <div id="statsToday"></div>
+    <h3 class="group">Sleep</h3>
+    <div id="statsSleep"></div>
+    <h3 class="group">Heart</h3>
+    <div id="statsHeart"></div>
+    <button id="useDetected" class="secondary" type="button" disabled>Use detected values</button>
+    <p class="hint">Detected from the last refresh: only readings your account actually returned.</p>
   </section>
 
   <section class="card" aria-labelledby="gesturesTitle">
@@ -190,14 +210,14 @@
     <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Manage Google access</a>
   </section>
 
-  <p id="diag" class="diag">Version 0.2.1. No reply from the plugin yet.</p>
+  <p id="diag" class="diag">Version 0.3.0. No reply from the plugin yet.</p>
 </main>
 
 <script>
 (function () {
   'use strict';
 
-  var VERSION = '0.2.1';
+  var VERSION = '0.3.0';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
@@ -209,10 +229,32 @@
   var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
   var SWIPES = ['horizontal', 'vertical', 'both'];
   var TAPS = ['bottom', 'anywhere', 'off'];
+  var UNITS = ['auto', 'metric', 'imperial'];
+  var METRIC_KEYS = [
+    'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
+    'sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp',
+    'resting_heart_rate', 'hrv', 'weight', 'vo2_max'
+  ];
+  var METRIC_LABELS = {
+    distance: 'Distance', floors: 'Floors', active_minutes: 'Active minutes',
+    calories: 'Calories', active_zone_minutes: 'Active zone minutes',
+    sleep_stages: 'Sleep stages', sleep_awake: 'Awake minutes',
+    respiratory_rate: 'Respiratory rate', spo2: 'Blood oxygen',
+    skin_temp: 'Skin temperature', resting_heart_rate: 'Resting heart rate',
+    hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max'
+  };
+  var METRIC_GROUPS = [
+    { title: 'Today', host: 'statsToday',
+      keys: ['distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes'] },
+    { title: 'Sleep', host: 'statsSleep',
+      keys: ['sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'] },
+    { title: 'Heart', host: 'statsHeart',
+      keys: ['resting_heart_rate', 'hrv', 'weight', 'vo2_max'] }
+  ];
   var DEFAULT_SETTINGS = {
     pages: PAGE_IDS.slice(), dots: true, time: true, battery: true,
     theme: 'auto', accent: 'auto', heartDevice: '',
-    swipe: 'horizontal', tap: 'bottom'
+    swipe: 'horizontal', tap: 'bottom', units: 'auto', metrics: undefined
   };
 
   function $(id) { return document.getElementById(id); }
@@ -234,6 +276,9 @@
   var batteryEl = $('battery');
   var themeEl = $('theme');
   var accentEl = $('accent');
+  var unitsEl = $('units');
+  var statsEl = document.getElementById('statsToday').parentElement;
+  var useDetectedBtn = $('useDetected');
   var swipeEl = $('swipe');
   var tapEl = $('tap');
   var heartDeviceEl = $('heartDevice');
@@ -249,8 +294,10 @@
   var savedTimer = 0;
   var settings = cloneSettings(DEFAULT_SETTINGS);
   var devices = [];
+  var detected = {};
   var settingsReady = false;
   var settingsTimer = 0;
+  var saveSeq = 0;
   var settingsFade = 0;
 
   $('version').textContent = VERSION;
@@ -259,7 +306,8 @@
     return {
       pages: value.pages.slice(), dots: value.dots, time: value.time, battery: value.battery,
       theme: value.theme, accent: value.accent, heartDevice: value.heartDevice,
-      swipe: value.swipe, tap: value.tap
+      swipe: value.swipe, tap: value.tap, units: value.units,
+      metrics: value.metrics ? cloneMetrics(value.metrics) : undefined
     };
   }
 
@@ -284,8 +332,24 @@
       accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
       heartDevice: typeof source.heartDevice === 'string' ? source.heartDevice : '',
       swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
-      tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom'
+      tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',
+      units: UNITS.indexOf(source.units) >= 0 ? source.units : 'auto',
+      metrics: normaliseMetrics(source.metrics)
     };
+  }
+
+  /** Undefined means "not chosen yet"; the plugin then detects on its next refresh. */
+  function normaliseMetrics(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    var metrics = {};
+    METRIC_KEYS.forEach(function (key) { metrics[key] = raw[key] === true; });
+    return metrics;
+  }
+
+  function cloneMetrics(metrics) {
+    var copy = {};
+    METRIC_KEYS.forEach(function (key) { copy[key] = metrics[key] === true; });
+    return copy;
   }
 
   function short(value) {
@@ -384,9 +448,19 @@
     batteryEl.checked = settings.battery;
     themeEl.value = settings.theme;
     accentEl.value = settings.accent;
+    unitsEl.value = settings.units;
+    renderStats();
     swipeEl.value = settings.swipe;
     tapEl.value = settings.tap;
     renderDevices();
+    // Nothing can be edited before the first status reply, or a blank form would be saved
+    // over the stored settings.
+    Array.prototype.forEach.call(document.querySelectorAll('.settings-input'), function (input) {
+      input.disabled = !settingsReady;
+    });
+    Array.prototype.forEach.call(pageList.querySelectorAll('button'), function (button) {
+      button.disabled = !settingsReady;
+    });
   }
 
   function showSettingsMsg(text) {
@@ -415,16 +489,22 @@
 
   function pushSettings() {
     settingsTimer = 0;
+    if (!settingsReady) return;
+    // A reply is stale as soon as another edit has queued a newer save.
+    saveSeq += 1;
+    var seq = saveSeq;
     send({ type: 'setSettings', settings: settings }).then(function (reply) {
+      if (seq !== saveSeq) return;
       if (reply && reply.ok === true) {
         settings = normalise(reply.settings);
-        settingsReady = true;
+        renderSettings();
         showSettingsMsg('Saved');
       } else {
         showSettingsMsg('Could not save settings.' +
           (reply && reply.error ? ' ' + short(reply.error) : ''));
       }
     }, function (error) {
+      if (seq !== saveSeq) return;
       showSettingsMsg('Could not save. ' + reason(error));
     });
   }
@@ -486,6 +566,57 @@
     settings.accent = accentEl.value;
     queueSettingsSave();
   });
+  function hasDetected() {
+    return METRIC_KEYS.some(function (key) { return detected[key] === true; });
+  }
+
+  function updateDetectedButton() {
+    useDetectedBtn.disabled = !hasPebble || !hasDetected();
+  }
+
+  function renderStats() {
+    METRIC_GROUPS.forEach(function (group) {
+      var host = $(group.host);
+      host.textContent = '';
+      group.keys.forEach(function (key) {
+        var row = document.createElement('div');
+        row.className = 'row';
+        var label = document.createElement('label');
+        label.setAttribute('for', 'metric-' + key);
+        label.textContent = METRIC_LABELS[key] || key;
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.id = 'metric-' + key;
+        input.className = 'settings-input';
+        input.dataset.metric = key;
+        input.checked = !!settings.metrics && settings.metrics[key] === true;
+        row.appendChild(label);
+        row.appendChild(input);
+        host.appendChild(row);
+      });
+    });
+    updateDetectedButton();
+  }
+
+  statsEl.addEventListener('change', function (event) {
+    var input = event.target;
+    if (!input || !input.dataset || !input.dataset.metric) return;
+    if (!settings.metrics) {
+      settings.metrics = {};
+      METRIC_KEYS.forEach(function (key) { settings.metrics[key] = false; });
+    }
+    settings.metrics[input.dataset.metric] = input.checked === true;
+    queueSettingsSave();
+  });
+
+  useDetectedBtn.addEventListener('click', function () {
+    if (!hasPebble) return;
+    var metrics = {};
+    METRIC_KEYS.forEach(function (key) { metrics[key] = detected[key] === true; });
+    settings.metrics = metrics;
+    renderStats();
+    queueSettingsSave();
+  });
   heartDeviceEl.addEventListener('change', function () {
     settings.heartDevice = heartDeviceEl.value;
     queueSettingsSave();
@@ -496,6 +627,10 @@
   });
   tapEl.addEventListener('change', function () {
     settings.tap = tapEl.value;
+    queueSettingsSave();
+  });
+  unitsEl.addEventListener('change', function () {
+    settings.units = unitsEl.value;
     queueSettingsSave();
   });
 
@@ -544,6 +679,10 @@
     if (data.settings && typeof data.settings === 'object') {
       if (!settingsTimer) settings = normalise(data.settings);
       settingsReady = true;
+    }
+    if (data.detected && typeof data.detected === 'object') {
+      detected = data.detected;
+      updateDetectedButton();
     }
     if (Array.isArray(data.devices)) {
       devices = data.devices.filter(function (name) {
@@ -684,6 +823,7 @@
     Array.prototype.forEach.call(pageList.querySelectorAll('button'), function (button) {
       button.disabled = true;
     });
+    useDetectedBtn.disabled = true;
     setState('Not connected', 'This page needs the Pebble app.');
     lastDetail = 'no Pebble bridge in this page';
     updateDiag();
