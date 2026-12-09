@@ -19,6 +19,6 @@ Project: Pebble watchapp and phone plugin showing Google Health data. See README
 
 ## Pebble documentation for agents
 
-- `https://developer.rebble.com/llms.txt` indexes every documentation page. Fetch the `.md` version of a page before using an API.
-- `https://developer.rebble.com/api-index.json` lists every C and PebbleKit JS symbol with its signature and supported platforms.
+- `https://developer.repebble.com/llms.txt` indexes every documentation page. Fetch the `.md` version of a page before using an API.
+- `https://developer.repebble.com/api-index.json` lists every C and PebbleKit JS symbol with its signature and supported platforms.
 - The project ships the Core Devices agent skill in `.opencode/skills/pebble-watchface/`. Load it for new Pebble UI or build work.

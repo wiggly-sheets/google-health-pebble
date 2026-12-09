@@ -6,8 +6,8 @@ the tests honest, then the pitfalls that have already cost time here. Read
 few contracts on purpose.
 
 Check an API against the docs before coding:
-`https://developer.rebble.com/llms.txt` indexes every page (fetch the `.md`),
-`https://developer.rebble.com/api-index.json` lists every C and PebbleKit JS symbol, and
+`https://developer.repebble.com/llms.txt` indexes every page (fetch the `.md`),
+`https://developer.repebble.com/api-index.json` lists every C and PebbleKit JS symbol, and
 `.opencode/skills/pebble-watchface/` has the drawing, animation and watchapp references plus the
 project templates.
 
@@ -55,8 +55,8 @@ Pitfalls:
 
 ## Add a page
 
-The pages are Overview, Today, Sleep, Heart and Battery. Overview is always first; the other
-four can be turned off, so `PageOrder` is `O` plus the enabled letters (for example `OTSHB` or
+The pages are Overview, Today, Sleep, Heart, Battery and Workouts. Overview is always first; the other
+five can be turned off, so `PageOrder` is `O` plus the enabled letters (for example `OTSHBW` or
 `OB`). Steps, in order:
 
 1. `src/plugin/index.js` — add the id to `PAGE_IDS` and its letter to `PAGE_LETTER`
@@ -64,22 +64,22 @@ four can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
    the old order should still upgrade.
 2. `src/pkjs/index.js` — the same `PAGE_IDS` and `PAGE_LETTER`, because PKJS encodes
    `PageOrder` itself.
-3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O`, then 1 to 4 unique letters
-   from `T`, `S`, `H`, `B`. Add the new letter to the allowed set, or the whole order is
+3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O`, then 1 to 5 unique letters
+   from `T`, `S`, `H`, `B`, `W`. Add the new letter to the allowed set, or the whole order is
    silently rejected and the default is drawn instead.
-4. `src/c/storage.h` — `page_order` is `char[6]` for one `O` plus four optional letters and the
-   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (16 today).
+4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
+   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today).
 5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
    function, and the case in `canvas_update()`. `PAGE_COUNT` is the maximum; `page_count()`
    reads the enabled length from `Summary.page_order`, and the dots and wrap-around use it.
 6. `src/config/index.html` — `PAGE_IDS`, `PAGE_LETTER`, `PAGE_LABELS`, and the page toggle in
    `renderPageList()`. Overview's toggle is locked on and it cannot be dragged or moved.
-7. Tests — the settings tests assert the exact five-id list, so they fail until they are updated.
+7. Tests — the settings tests assert the exact six-id list, so they fail until they are updated.
 
 Pitfalls:
 
 - Four independent `PAGE_IDS` lists exist. All of them, and both `PAGE_LETTER` maps, must
-  agree or the watch draws the default order. A full order is `OTSHB`; a reduced one still
+  agree or the watch draws the default order. A full order is `OTSHBW`; a reduced one still
   starts with `O`.
 - A page persists in `Summary.page_order`, so forgetting the version bump reads old letters.
 - Overview is not a page you add: it is the first `PAGE_IDS` entry and draws the row string in
@@ -114,7 +114,7 @@ Pitfalls:
   not a copy.
 - Overview rows are a setting of their own: a letter string such as `SLHAUF`, normalised in the
   plugin and the config page and validated in `overview_rows_on()` and `draw_overview()`. The
-  battery page and the overview rows both ship in 1.0.0, so a new install gets `OTSHB` and
+  battery page and the overview rows both ship in 1.0.0, so a new install gets `OTSHBW` and
   `SLHAUF` without a migration.
 
 ## Add a procedural icon
@@ -155,9 +155,13 @@ Pitfalls:
 
 ## Storage record
 
-`STORE_VERSION` is 16. `Summary` lives under key `0x4748`, is capped at 192 bytes by the
+`STORE_VERSION` is 17. `Summary` lives under key `0x4748`, is capped at 200 bytes by the
 `_Static_assert` in `src/c/storage.c`, and ends with `checksum` and `version`. Any change to
-the struct bumps `STORE_VERSION`, which discards old records instead of reading them.
+the struct bumps `STORE_VERSION`, which discards old records instead of reading them. Persist
+ceilings: one value holds at most 256 bytes (`PERSIST_DATA_MAX_LENGTH`), and the store total is
+`persist_get_max_size()` — 4 KiB on Aplite, Basalt, Chalk and Diorite, 1 MiB elsewhere. The
+record (~192 bytes in use) plus the ≤240-byte workout blob fit under the per-value ceiling with
+little headroom; a longer record needs a second key.
 
 `checksum_of()` runs the 16-bit FNV-1a hash over every named field in declaration order. The
 table lists what must stay covered:
@@ -177,9 +181,16 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
 ## Verification and release checklist
 
 1. `npm test` — Node test runner over `test/plugin/*.test.cjs`. Fixtures only; never the live
-   API.
+   API. The host-compiled storage harness in `test/c/` runs after the JS tests, in normal and
+   Aplite variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
-3. `pebble doctor` — manifest and resource checks.
+3. `pebble doctor` — manifest and resource checks. Seven flexible-binary advisories are
+   expected (`PBL_COLOR`, `PBL_TOUCH`, `PBL_PLATFORM_APLITE`); the sanctioned
+   `pebble-doctor: ignore` comments silence them, so do not chase them: this app ships one
+   binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
+   `manifestVersion`) while the build already emits manifestVersion 2 in `build/appinfo.json`;
+   before committing a manifest change, run `pebble convert-manifest` in a scratch copy and
+   diff `build/appinfo.json` first.
 4. Emulator: `pebble install --emulator flint`, wait about 12 seconds for the app to start,
    then inject. Key IDs are in `build/appinfo.json`; `Request` is 10000 and `Refresh` is
    10001.
@@ -200,13 +211,20 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
 ## Known SDK limits
 
 - Font inventory is fixed. `FONT_KEY_ROBOTO_BOLD_SUBSET_49` is digits only, so text with
-  letters ("7h 32m") falls back to a Gothic bold face.
+  letters ("7h 32m") falls back to a Gothic bold face. `FONT_KEY_GOTHIC_09` is defined in
+  every platform header even though the font guide omits it; verify any font in
+  `api-index.json` before use.
 - There is one bold Roboto size; a five-digit figure in that font is wide enough to push the
   footprint icon off the line, so it falls back to Gothic bold.
 - LECO is digits only for the same reason; small figures step down for five digits.
-- Touch cannot be injected in the emulator. Verify swipes and taps on hardware, or accept that
-  buttons are the only tested path.
+- Touch cannot be injected in the emulator, so swipes are verified on hardware only; buttons
+  run the same handlers and are the tested path. The app reads raw `touch_event` swipes rather
+  than the SDK 4.33 recognizers: with `non_navigational` events ignored, the first swipe after
+  idle is swallowed. Migrating is optional while buttons cover touch watches.
 - `dark_mode_service` exists only on SDK 0.1.19 with firmware 4.48.1, and using it is unsafe
   for one PBW that also serves legacy watches, so theme auto stays dark. SDK 4.44 has no
   appearance API.
 - `Pebble.getVersionCode()` is unavailable; do not build logic on it.
+- PKJS message pitfalls: keys not declared in `package.json` `messageKeys` are dropped
+  silently, nested objects abort the whole send, fractional numbers are truncated, and a
+  nack arrives after 10 seconds. Keep payloads flat (ints and strings) and declare every key.

@@ -53,6 +53,10 @@ now plus the 5-minute cache TTL.
 **exercise days** — Mon-first bitmask of days this local week with an exercise session. The watch
 draws it as a MTWTFSS strip.
 
+**flexible binary** — One binary that adapts to several platforms at launch (colour, touch).
+This app ships one binary per platform instead, so `pebble doctor` flexible-binary advisories
+are expected and silenced with `pebble-doctor: ignore` comments.
+
 **fat burn / cardio / peak** — The three active-zone intensities, read from
 `sumInFatBurnHeartZone`, `sumInCardioHeartZone` and `sumInPeakHeartZone`.
 
@@ -70,6 +74,11 @@ the safe integer range.
 
 **longText** — A property shape carrying a string too long for `shortText`. Used once, for
 `heart_series`, which holds 48 hex characters.
+
+**manifestVersion** — `package.json` field selecting the manifest format. This app's
+`package.json` is legacy v1 with no `manifestVersion`; the build already emits v2 in
+`build/appinfo.json`. Convert with `pebble convert-manifest` in a scratch copy and diff
+`appinfo.json` before committing a manifest change.
 
 **message key** — A name in `package.json` `messageKeys`. The build assigns IDs in list order,
 so new keys are appended, never inserted.
@@ -109,6 +118,10 @@ separate `gh.accessToken`, `gh.brokerRefresh` and `gh.expiresAt` keys; on first 
 current epoch those values are migrated into that epoch's bundle and the legacy keys are
 removed. Nothing outside the plugin can read any of it.
 
+**segment** — The Aplite app segment: one 24 KiB region holding code, data, BSS and the
+heap pool together, so flash and RAM headroom are the same budget. `heap_bytes_free()`
+reports the pool left inside it; this app's Aplite build leaves under 1 KiB of the segment.
+
 **settings.readonly** — `https://www.googleapis.com/auth/googlehealth.settings.readonly`.
 The scope that lets the plugin read paired devices and their battery. Missing it makes the
 paired-devices request return 403, which the plugin reports as `Reconnect`.
@@ -136,7 +149,21 @@ from `UpdatedAt`; the plugin sends `status: stale` when a core metric failed.
 **timestamp** — A property shape: `{value}` in epoch seconds. Used by `updated_at` and
 `battery_sync`.
 
+**touch bridge** — The system touch-gesture session a touch window joins; interaction
+sessions deliver swipe/tap positions to the app. This app reads raw `touch_event` swipes
+instead of SDK 4.33 recognizers and ignores non-navigational events, so the first swipe
+after idle is swallowed; buttons run the same handlers, so migration is optional.
+
 **VO2 max** — Cardio fitness estimate in tenths of ml/kg/min, for example 442 for 44.2.
+
+**WatchInfo** — `Pebble.getActiveWatchInfo()` in PKJS: platform, model, language, firmware.
+No touch or colour fields. When the connected watch's platform is absent from
+`targetPlatforms` it falls back to the installed build's platform, so `watchPlatform()`
+reads the build platform, not always the hardware.
+
+**wakeup** — The wakeup API schedules a future launch (`APP_LAUNCH_WAKEUP`): at most 8 per
+app, none within 30 seconds, fired within ±60 seconds of the requested time. Unused here; a
+background-freshness feature could use it behind a setting.
 
 ## Platform codenames
 

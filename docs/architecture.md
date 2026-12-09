@@ -82,6 +82,10 @@ account is connected. See `docs/byo-oauth.md`.
 - The phone cache lives 5 minutes; both sides treat data older than 15 minutes as stale.
 - The watch keeps the last summary in persistent storage, so it has something to draw with no
   phone.
+- On-watch `HealthService` is deliberately unused: it excludes Aplite, and Google Health is
+  the only data source, so the plugin fetch covers every watch.
+- Page changes use a custom 240 ms slide transition instead of `PropertyAnimation`, which
+  needs a second layer; `window_unload` stops the transition and heartbeat timers.
 
 ## AppMessage contract
 
@@ -95,6 +99,7 @@ writes them to `build/appinfo.json`; the C code uses `MESSAGE_KEY_<Name>`.
 | Time and status | `UpdatedAt` (int seconds), `Status`, `StatusDetail` (string) |
 | Provenance | `Source`, `RestingSource` (string) |
 | Series | `HeartSeries` (24 bytes, today's average bpm per local hour) |
+| Watch blob | `WatchBlob` (≤240 bytes, recent sessions plus the 7-day forecast) |
 | Settings | `PageOrder` (`O` plus enabled letters), `OverviewRows` (row letters), `Flags`, `Theme`, `Accent`, `TextSize`, `Font`, `Swipe`, `Tap`, `Units`, `EnabledMask` |
 | Battery | `BatteryLevel`, `BatteryStatus`, `BatterySync`, `BatteryName` |
 
@@ -111,6 +116,12 @@ Rules:
   three from its own error mapping.
 - Settings keys ride with every payload, so a watch restart restores the layout before any
   reading arrives. PKJS sends them alone when it has no cached data.
+- Size budget: `health_init()` opens a 1024-byte inbox, but `app_message_open()`'s result is
+  unchecked and no `inbox_dropped` handler is registered. Guaranteed minimums are 124 bytes
+  inbox / 636 bytes outbox; larger asks can fail with `APP_MSG_OUT_OF_MEMORY`. The worst
+  payload (51 keys plus a 240-byte `WatchBlob`) is ~895 bytes, inside the 1024 ask. Check
+  `app_message_inbox_size_maximum()` and `heap_bytes_free()` on the Aplite emulator before
+  shrinking the inbox to 512 bytes.
 - `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. A watch that cannot draw the Battery page (Aplite) is never sent `B`; its order is at most `OTSHW`. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
@@ -152,7 +163,7 @@ RAM for it in the summary record.
   start minutes, duration, distance in 100 m, calories, average heart rate), then four bytes
   per day for seven days (steps, active minutes, average heart rate). `workout_apply()`
   validates the length before it writes.
-- `src/c/caps.h` compiles features out on Aplite, which has 24 KB of flash and 24 KB of RAM:
+- `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
   no Battery page, fixed appearance and Overview rows, and no session browser or forecast. The
   Workouts page and its data stay. Every other platform has the full set. The settings page
   reads the watch model from the status reply and hides the controls that model cannot use.

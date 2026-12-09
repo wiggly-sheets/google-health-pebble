@@ -412,7 +412,7 @@ bool overlay_handle_long_select(void) {
 
 #else
 
-// Aplite's 24 KB flash cannot hold the browser; the page still shows the week and latest session.
+// Aplite's 24 KiB segment cannot hold the browser; the page still shows the week and latest session.
 void overlay_draw(GContext *ctx, Layout layout) {
   (void)ctx;
   (void)layout;
