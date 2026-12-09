@@ -4,6 +4,7 @@
 #include "health.h"
 #include "icons.h"
 #include "caps.h"
+#include "workouts.h"
 
 // Six pages, wrap-around. Every coordinate below comes from the layer bounds: the same code has
 // to work from 144x168 up to 260x260, round or square.
@@ -119,8 +120,20 @@ static void theme_colors(void) {
 }
 
 /** The accent a reading can be drawn in: the white one would vanish on the light theme. */
-static GColor accent_reading(void) {
+GColor accent_reading(void) {
   return (LOOK_ACCENT == 1 && theme_is_light()) ? s_ink : s_accent;
+}
+
+GColor ui_ink(void) {
+  return s_ink;
+}
+
+GColor ui_muted(void) {
+  return s_muted;
+}
+
+GColor ui_background_color(void) {
+  return s_background;
 }
 
 /** Step goal intensity: red under a third, orange under two thirds, green at or above. */
@@ -181,7 +194,7 @@ static bool show_heartbeat(void) {
 
 // ---------------------------------------------------------------- text helpers
 
-static void text_box(GContext *ctx, const char *text, GFont font, GRect box, GColor color) {
+void text_box(GContext *ctx, const char *text, GFont font, GRect box, GColor color) {
   graphics_context_set_text_color(ctx, color);
   graphics_draw_text(ctx, text, font, box, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter,
                      NULL);
@@ -199,13 +212,13 @@ static GSize measure_text(const char *text, GFont font, int height) {
                                                GTextAlignmentCenter);
 }
 
-static GFont small_font(bool big) {
+GFont small_font(bool big) {
   if (s_text == 0) return fonts_get_system_font(FONT_KEY_GOTHIC_14);
   if (s_text == 2) return fonts_get_system_font(FONT_KEY_GOTHIC_18);
   return fonts_get_system_font(big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
 }
 
-static GFont body_font(bool big, bool tight) {
+GFont body_font(bool big, bool tight) {
   if (s_text == 0) {
     return fonts_get_system_font(big ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
   }
@@ -355,14 +368,6 @@ static void format_updated(char *out, size_t size) { format_updated_ex(out, size
 
 // ---------------------------------------------------------------- layout
 
-typedef struct {
-  GRect inner;
-  int inset;
-  bool big;
-  bool tight;
-  int line_small;
-  int line_body;
-} Layout;
 
 static Layout layout_for(GRect bounds) {
   // A round screen loses its corners, so the content box is inset rather than clipped.
@@ -394,7 +399,7 @@ static Layout layout_for(GRect bounds) {
 }
 
 /** Header keeps the time and battery off the data pages; hidden rows and 180x180 reserve none. */
-static int header_h(Layout layout) {
+int header_h(Layout layout) {
   if (layout.inner.size.h < 150) return 0;
   if (!show_time() && !show_battery()) return 0;
   return layout.line_small;
@@ -612,7 +617,7 @@ static bool imperial_units(void) {
       || ((region_a == 'L' || region_a == 'l') && (region_b == 'R' || region_b == 'r'));
 }
 
-static void format_distance(char *out, size_t size, int metres, bool big) {
+void format_distance(char *out, size_t size, int metres, bool big) {
   if (metres < 0) {
     snprintf(out, size, "--");
     return;
@@ -1806,358 +1811,6 @@ static void draw_empty(GContext *ctx, Layout layout) {
                GRect(x, y, w, 54), s_muted);
 }
 
-// ---------------------------------------------------------------- workouts
-//
-// The phone packs one blob: a count, eight bytes per session, then seven daily rows. The page
-// is a week summary; Select opens the session list and a long Select opens the forecast from any
-// page. Overlays draw into the same layer, so a held key costs no heap.
-
-#define WORKOUT_ROW_BYTES 8
-#define FORECAST_ROW_BYTES 4
-
-typedef enum {
-  OVERLAY_NONE,
-  OVERLAY_LIST,
-  OVERLAY_DETAIL,
-  OVERLAY_FORECAST,
-} OverlayKind;
-
-static OverlayKind s_overlay;
-static int s_sel;
-static int s_filter_day;  // -1 all sessions, else a day offset
-
-static const char *WORKOUT_NAMES[] = {
-    "", "Walk", "Run", "Bike", "Swim", "Hike", "Weights", "Yoga", "Workout",
-};
-
-static uint8_t session_type(const uint8_t *record) {
-  return record[0] <= 8 ? record[0] : 8;
-}
-
-static const char *session_name(const uint8_t *record) {
-  return WORKOUT_NAMES[session_type(record)];
-}
-
-static int session_day(const uint8_t *record) {
-  return record[1] < WORKOUT_DAYS ? record[1] : 0;
-}
-
-static int session_start(const uint8_t *record) {
-  return record[2] | (record[3] << 8);
-}
-
-static int session_minutes(const uint8_t *record) {
-  return record[4];
-}
-
-static int session_metres(const uint8_t *record) {
-  return record[5] * 100;
-}
-
-static int session_calories(const uint8_t *record) {
-  return record[6];
-}
-
-static int session_hr(const uint8_t *record) {
-  return record[7];
-}
-
-/** One forecast row, oldest first: steps, active minutes, average BPM. */
-static const uint8_t *forecast_row(int day) {
-  const uint8_t *rows = workout_forecast();
-  return rows ? rows + day * FORECAST_ROW_BYTES : NULL;
-}
-
-static void day_label(int offset, char *out, size_t size) {
-  if (offset <= 0) {
-    snprintf(out, size, "Today");
-    return;
-  }
-  if (offset == 1) {
-    snprintf(out, size, "Yesterday");
-    return;
-  }
-  time_t at = time(NULL) - (time_t)offset * 86400;
-  struct tm *local = localtime(&at);
-  if (local) {
-    strftime(out, size, "%a %d", local);
-  } else {
-    snprintf(out, size, "%d days ago", offset);
-  }
-}
-
-static void short_day_label(int offset, char *out, size_t size) {
-  if (offset <= 0) {
-    snprintf(out, size, "Today");
-    return;
-  }
-  time_t at = time(NULL) - (time_t)offset * 86400;
-  struct tm *local = localtime(&at);
-  if (local) {
-    strftime(out, size, "%a", local);
-  } else {
-    snprintf(out, size, "-%d", offset);
-  }
-}
-
-static void session_length(int minutes, char *out, size_t size) {
-  if (minutes < 60) {
-    snprintf(out, size, "%dm", minutes);
-  } else {
-    snprintf(out, size, "%dh%02d", minutes / 60, minutes % 60);
-  }
-}
-
-static void session_clock(int minutes_of_day, char *out, size_t size) {
-  snprintf(out, size, "%02d:%02d", minutes_of_day / 60, minutes_of_day % 60);
-}
-
-/** Sessions that belong to the current filter, newest first. */
-static int visible_count(void) {
-  int total = 0;
-  for (uint8_t i = 0; i < workout_count(); i++) {
-    if (s_filter_day < 0 || session_day(workout_record(i)) == s_filter_day) total++;
-  }
-  return total;
-}
-
-static const uint8_t *visible_session(int position) {
-  int seen = 0;
-  for (uint8_t i = 0; i < workout_count(); i++) {
-    const uint8_t *record = workout_record(i);
-    if (s_filter_day >= 0 && session_day(record) != s_filter_day) continue;
-    if (seen++ == position) return record;
-  }
-  return NULL;
-}
-
-static void draw_workouts(GContext *ctx, Layout layout) {
-  GRect inner = layout.inner;
-  int x = inner.origin.x;
-  int w = inner.size.w;
-  int y = inner.origin.y + header_h(layout);
-  GFont small = small_font(layout.big);
-
-  uint8_t count = workout_count();
-  int total = 0;
-  for (uint8_t i = 0; i < count; i++) total += session_minutes(workout_record(i));
-
-  char line[32];
-  if (!count) {
-    text_box(ctx, "No workouts", body_font(layout.big, layout.tight),
-             GRect(x, y + inner.size.h / 4, w, layout.line_body + 6), s_ink);
-    text_box(ctx, "in the last 7 days", small,
-             GRect(x, y + inner.size.h / 4 + layout.line_body + 8, w, layout.line_small), s_muted);
-    return;
-  }
-
-  session_length(total, line, sizeof(line));
-  text_box(ctx, line, body_font(layout.big, layout.tight),
-           GRect(x, y, w, layout.line_body + 6), accent_reading());
-  y += layout.line_body + 8;
-
-  snprintf(line, sizeof(line), "%d workout%s this week", count, count == 1 ? "" : "s");
-  text_box(ctx, line, small, GRect(x, y, w, layout.line_small), s_muted);
-  y += layout.line_small + 2;
-
-  const uint8_t *latest = workout_record(0);
-  char length[12];
-  session_length(session_minutes(latest), length, sizeof(length));
-  snprintf(line, sizeof(line), "%s %s", session_name(latest), length);
-  text_box(ctx, line, small, GRect(x, y, w, layout.line_small), s_ink);
-  y += layout.line_small + 2;
-
-  if (session_metres(latest) > 0) {
-    char distance[16];
-    format_distance(distance, sizeof(distance), session_metres(latest), true);
-    snprintf(line, sizeof(line), "%s \xC2\xB7 %d kcal", distance, session_calories(latest));
-    text_box(ctx, line, small, GRect(x, y, w, layout.line_small), s_muted);
-    y += layout.line_small;
-  }
-
-#if CAP_WORKOUT_OVERLAY
-  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
-  if (y < hint_top) {
-    text_box(ctx, "Hold Select for the week", small,
-             GRect(x, hint_top, w, layout.line_small), s_muted);
-  }
-#endif
-}
-
-/** One list row: inverted while selected. */
-#if CAP_WORKOUT_OVERLAY
-
-static void draw_row(GContext *ctx, GRect row, const char *text, GFont font, bool selected) {
-  if (selected) {
-    graphics_context_set_fill_color(ctx, s_ink);
-    graphics_fill_rect(ctx, row, 3, GCornersAll);
-  }
-  graphics_context_set_text_color(ctx, selected ? s_background : s_ink);
-  graphics_draw_text(ctx, text, font,
-                     GRect(row.origin.x + 4, row.origin.y, row.size.w - 8, row.size.h),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-}
-
-static void draw_list(GContext *ctx, Layout layout) {
-  GRect inner = layout.inner;
-  if (s_sel >= visible_count()) s_sel = visible_count() - 1;
-  if (s_sel < 0) s_sel = 0;
-  if (!visible_count()) {
-    text_box(ctx, "No workouts", body_font(layout.big, layout.tight), inner, s_muted);
-    return;
-  }
-
-  int row_h = layout.line_body;
-  int rows = inner.size.h / row_h;
-  if (rows < 1) rows = 1;
-  int first = s_sel - rows / 2;
-  if (first < 0) first = 0;
-  if (first > visible_count() - rows) first = visible_count() - rows;
-  if (first < 0) first = 0;
-
-  for (int position = first; position < visible_count() && position < first + rows; position++) {
-    const uint8_t *record = visible_session(position);
-    if (!record) break;
-    char length[12];
-    char text[40];
-    session_length(session_minutes(record), length, sizeof(length));
-    snprintf(text, sizeof(text), "%s %s", session_name(record), length);
-    GRect row = GRect(inner.origin.x, inner.origin.y + position * row_h - first * row_h,
-                      inner.size.w, row_h);
-    draw_row(ctx, row, text, body_font(layout.big, layout.tight), position == s_sel);
-  }
-}
-
-static void draw_detail(GContext *ctx, Layout layout) {
-  const uint8_t *record = visible_session(s_sel);
-  if (!record) {
-    text_box(ctx, "No workouts", body_font(layout.big, layout.tight), layout.inner, s_muted);
-    return;
-  }
-  GRect inner = layout.inner;
-  int x = inner.origin.x;
-  int w = inner.size.w;
-  int y = inner.origin.y;
-  GFont small = small_font(layout.big);
-
-  text_box(ctx, session_name(record), body_font(layout.big, layout.tight),
-           GRect(x, y, w, layout.line_body + 6), s_ink);
-  y += layout.line_body + 8;
-
-  char day[16];
-  char clock[8];
-  day_label(session_day(record), day, sizeof(day));
-  session_clock(session_start(record), clock, sizeof(clock));
-  char line[32];
-  snprintf(line, sizeof(line), "%s \xC2\xB7 %s", day, clock);
-  text_box(ctx, line, small, GRect(x, y, w, layout.line_small), s_muted);
-  y += layout.line_small + 4;
-
-  char length[12];
-  session_length(session_minutes(record), length, sizeof(length));
-  snprintf(line, sizeof(line), "Time %s", length);
-  text_box(ctx, line, small, GRect(x, y, w, layout.line_small), s_ink);
-  y += layout.line_small;
-
-  if (session_metres(record) > 0) {
-    char distance[16];
-    format_distance(distance, sizeof(distance), session_metres(record), true);
-    snprintf(line, sizeof(line), "Distance %s", distance);
-    text_box(ctx, line, small, GRect(x, y, w, layout.line_small), s_ink);
-    y += layout.line_small;
-  }
-  if (session_calories(record) > 0) {
-    snprintf(line, sizeof(line), "Calories %d", session_calories(record));
-    text_box(ctx, line, small, GRect(x, y, w, layout.line_small), s_ink);
-    y += layout.line_small;
-  }
-  if (session_hr(record) > 0) {
-    snprintf(line, sizeof(line), "Avg HR %d bpm", session_hr(record));
-    text_box(ctx, line, small, GRect(x, y, w, layout.line_small), s_ink);
-  }
-}
-
-static void draw_forecast(GContext *ctx, Layout layout) {
-  if (!workout_forecast()) return;
-  GRect inner = layout.inner;
-  int x = inner.origin.x;
-  int w = inner.size.w;
-  GFont small = small_font(layout.big);
-
-  int title_h = layout.line_small;
-  text_box(ctx, "Steps \xC2\xB7 min \xC2\xB7 bpm", small,
-           GRect(x, inner.origin.y, w, title_h), s_muted);
-  int y = inner.origin.y + title_h;
-  int row_h = (inner.size.h - title_h) / WORKOUT_DAYS;
-  if (row_h > layout.line_small + 6) row_h = layout.line_small + 6;
-
-  for (int day = 0; day < WORKOUT_DAYS; day++) {
-    const uint8_t *row = forecast_row(day);
-    if (!row) break;
-    int steps = row[0] | (row[1] << 8);
-    int offset = WORKOUT_DAYS - 1 - day;
-    char label[16];
-    char text[32];
-    short_day_label(offset, label, sizeof(label));
-    snprintf(text, sizeof(text), "%s  %d  %dm  %d", label, steps, row[2], row[3]);
-    GRect box = GRect(x, y + day * row_h, w, row_h);
-    draw_row(ctx, box, text, small, day == s_sel);
-  }
-}
-
-static void draw_overlay(GContext *ctx, Layout layout) {
-  switch (s_overlay) {
-    case OVERLAY_LIST:
-      draw_list(ctx, layout);
-      break;
-    case OVERLAY_DETAIL:
-      draw_detail(ctx, layout);
-      break;
-    case OVERLAY_FORECAST:
-      draw_forecast(ctx, layout);
-      break;
-    default:
-      break;
-  }
-}
-
-static void overlay_open_list(int day) {
-  s_overlay = OVERLAY_LIST;
-  s_filter_day = day;
-  s_sel = 0;
-  ui_redraw();
-}
-
-static void overlay_open_detail(void) {
-  s_overlay = OVERLAY_DETAIL;
-  ui_redraw();
-}
-
-static void overlay_close(void) {
-  s_overlay = OVERLAY_NONE;
-  s_filter_day = -1;
-  s_sel = 0;
-  ui_redraw();
-}
-
-static bool overlay_needs_data(void) {
-  return s_overlay == OVERLAY_LIST || s_overlay == OVERLAY_DETAIL;
-}
-
-#else
-
-// Aplite's 24 KB flash cannot hold the browser; the page still shows the week and latest session.
-static void draw_overlay(GContext *ctx, Layout layout) {
-  (void)ctx;
-  (void)layout;
-}
-
-static void overlay_close(void) {
-  s_overlay = OVERLAY_NONE;
-}
-
-#endif
-
 static void draw_page_content(GContext *ctx, Layout layout, int page) {
   if (!health_has_data()) {
     draw_empty(ctx, layout);
@@ -2171,7 +1824,7 @@ static void draw_page_content(GContext *ctx, Layout layout, int page) {
       draw_today(ctx, layout);
       break;
     case PAGE_WORKOUTS:
-      draw_workouts(ctx, layout);
+      workouts_draw(ctx, layout);
       break;
     case PAGE_SLEEP:
       draw_sleep(ctx, layout);
@@ -2194,8 +1847,8 @@ static void page_update(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   Layout layout = layout_for(bounds);
   // An overlay owns the whole screen; the page keeps its header and dots for later.
-  if (s_overlay != OVERLAY_NONE) {
-    draw_overlay(ctx, layout);
+  if (overlay_is_open()) {
+    overlay_draw(ctx, layout);
     return;
   }
   draw_header(ctx, layout);
@@ -2355,24 +2008,10 @@ void ui_redraw(void) {
 #endif
 }
 
-#if CAP_WORKOUT_OVERLAY
-/** Up/Down inside an overlay moves the selection; the page never changes there. */
-static void overlay_move(int delta) {
-  int count = s_overlay == OVERLAY_FORECAST ? WORKOUT_DAYS : visible_count();
-  if (count <= 0) return;
-  s_sel += delta;
-  if (s_sel < 0) s_sel = 0;
-  if (s_sel >= count) s_sel = count - 1;
-  ui_redraw();
-}
-#endif
-
 static void change_page(int delta, int axis) {
   int count = page_count();
   if (count <= 1) return;
-  s_overlay = OVERLAY_NONE;
-  s_filter_day = -1;
-  s_sel = 0;
+  overlay_reset();
 #if PAGE_ANIMATION
   // Finish the current slide before starting another; a queued stack of slides feels broken.
   if (s_transition_active) return;
@@ -2391,69 +2030,28 @@ static void change_page(int delta, int axis) {
 }
 
 static void up_click(ClickRecognizerRef recognizer, void *context) {
-#if CAP_WORKOUT_OVERLAY
-  if (s_overlay != OVERLAY_NONE) {
-    overlay_move(-1);
-    return;
-  }
-#endif
+  if (overlay_handle_key(BUTTON_ID_UP, page_type_at(s_page) == PAGE_WORKOUTS)) return;
   change_page(-1, 0);
 }
 
 static void down_click(ClickRecognizerRef recognizer, void *context) {
-#if CAP_WORKOUT_OVERLAY
-  if (s_overlay != OVERLAY_NONE) {
-    overlay_move(1);
-    return;
-  }
-#endif
+  if (overlay_handle_key(BUTTON_ID_DOWN, page_type_at(s_page) == PAGE_WORKOUTS)) return;
   change_page(1, 0);
 }
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
-#if CAP_WORKOUT_OVERLAY
-  if (s_overlay == OVERLAY_LIST) {
-    if (visible_count() > 0) overlay_open_detail();
-    return;
-  }
-  if (s_overlay == OVERLAY_DETAIL) {
-    s_overlay = OVERLAY_LIST;
-    ui_redraw();
-    return;
-  }
-  if (s_overlay == OVERLAY_FORECAST) {
-    overlay_open_list(WORKOUT_DAYS - 1 - s_sel);
-    return;
-  }
-#endif
-#if CAP_WORKOUT_OVERLAY
-  if (page_type_at(s_page) == PAGE_WORKOUTS && workout_count() > 0) {
-    overlay_open_list(-1);
-    return;
-  }
-#endif
+  if (overlay_handle_key(BUTTON_ID_SELECT, page_type_at(s_page) == PAGE_WORKOUTS)) return;
   health_refresh();
 }
 
 #if CAP_WORKOUT_OVERLAY
 static void select_long_click(ClickRecognizerRef recognizer, void *context) {
-  if (!workout_forecast()) return;
-  s_overlay = OVERLAY_FORECAST;
-  s_sel = WORKOUT_DAYS - 1;
-  ui_redraw();
+  (void)overlay_handle_long_select();
 }
 #endif
 
 static void back_click(ClickRecognizerRef recognizer, void *context) {
-  if (s_overlay == OVERLAY_DETAIL) {
-    s_overlay = OVERLAY_LIST;
-    ui_redraw();
-    return;
-  }
-  if (s_overlay != OVERLAY_NONE) {
-    overlay_close();
-    return;
-  }
+  if (overlay_handle_key(BUTTON_ID_BACK, false)) return;
   window_stack_pop(true);
 }
 
