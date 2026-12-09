@@ -62,10 +62,11 @@ reinstall; the app provides a Disconnect button and the user can also revoke acc
 <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
 
 <h2>Retention and deletion</h2>
-<p>The phone cache expires after five minutes and the app keeps only the current summary.
+<p>The phone treats the cached summary as fresh for five minutes and keeps only the
+current summary. The watch keeps the last good summary until a newer one replaces it.
 Disconnecting in settings clears the tokens and the cached readings from the phone. Removing
-the app removes its local storage. To revoke the Google grant itself, remove the app under
-Google Account permissions.</p>
+the app removes its normal local storage, but secure storage can outlive a reinstall, so revoke
+access at Google Account permissions if the phone is reused or the app is removed.</p>
 
 <h2>Children</h2>
 <p>The app is not directed at children and does not knowingly collect data from children.</p>
