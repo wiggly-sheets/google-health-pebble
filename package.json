@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -250,6 +250,6 @@
         "google-health": {}
       }
     },
-    "version": "0.4.2"
+    "version": "0.4.3"
   }
 }

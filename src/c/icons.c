@@ -51,6 +51,43 @@ void icons_draw_steps(GContext *ctx, GPoint origin, int size, GColor colour, GCo
   }
 }
 
+// A barbell reads as activity at 16 px where a walking figure turns to mush: two plates, a bar.
+static const char *const BARBELL_ROWS[] = {
+    "..............",
+    ".XXX......XXX.",
+    ".XXX......XXX.",
+    "XXXXXXXXXXXXXX",
+    "XXXXXXXXXXXXXX",
+    ".XXX......XXX.",
+    ".XXX......XXX.",
+    "..............",
+};
+
+void icons_draw_active(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
+  (void)background;
+  graphics_context_set_fill_color(ctx, colour);
+
+  int rows = sizeof(BARBELL_ROWS) / sizeof(BARBELL_ROWS[0]);
+  int scale = size >= rows * 2 + 8 ? 2 : 1;
+  int ox = origin.x;
+  int oy = origin.y + (size - rows * scale) / 2;
+  for (int y = 0; y < rows; y++) {
+    const char *row = BARBELL_ROWS[y];
+    int x = 0;
+    while (row[x]) {
+      if (row[x] == 'X') {
+        int run = 1;
+        while (row[x + run] == 'X') run++;
+        graphics_fill_rect(ctx, GRect(ox + x * scale, oy + y * scale, run * scale, scale), 0,
+                           GCornerNone);
+        x += run;
+      } else {
+        x++;
+      }
+    }
+  }
+}
+
 void icons_draw_sleep(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
   graphics_context_set_fill_color(ctx, colour);
   graphics_fill_circle(ctx, at(origin, size, 44, 46), size * 38 / 100);

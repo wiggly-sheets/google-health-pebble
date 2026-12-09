@@ -225,7 +225,7 @@ static void format_updated(char *out, size_t size) {
   long age = (long)(time(NULL) - summary->updated_at);
   int minutes = age > 0 ? (int)(age / 60) : 0;
   if (minutes >= 1) {
-    snprintf(out, size, "Updated %s %dm", clock, minutes);
+    snprintf(out, size, "Updated %s \xC2\xB7 %dm", clock, minutes);
   } else {
     snprintf(out, size, "Updated %s", clock);
   }
@@ -685,6 +685,7 @@ static int heart_cells(MetricCell *cells, bool big) {
 #define ROW_ICON_STEPS 1
 #define ROW_ICON_SLEEP 2
 #define ROW_ICON_HEART 3
+#define ROW_ICON_ACTIVE 4
 
 static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const char *label,
                         const char *value, const char *compact, int icon) {
@@ -700,6 +701,8 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
       icons_draw_steps(ctx, at, icon_size, s_muted, s_background);
     } else if (icon == ROW_ICON_SLEEP) {
       icons_draw_sleep(ctx, at, icon_size, s_muted, s_background);
+    } else if (icon == ROW_ICON_ACTIVE) {
+      icons_draw_active(ctx, at, icon_size, s_muted, s_background);
     } else {
       icons_draw_heart(ctx, at, icon_size, s_muted, s_background);
     }
@@ -801,7 +804,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
 
   // Plain active minutes read without a glossary; the zone split lives on Today.
   cell_minutes(value, sizeof(value), summary->active_minutes, layout.big);
-  y = overview_row(ctx, layout, x, w, y, "Active", value, value, ROW_ICON_NONE);
+  y = overview_row(ctx, layout, x, w, y, "Active", value, value, ROW_ICON_ACTIVE);
 
   draw_footer(ctx, layout, true);
 }
