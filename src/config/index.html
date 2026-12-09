@@ -1514,6 +1514,9 @@
       }
       finishCustomConnect();
     }, function (error) {
+      // Secrets are not kept in the page whatever the outcome.
+      clientSecretEl.value = '';
+      refreshTokenEl.value = '';
       setState('Error', 'Custom connect failed. ' + reason(error));
       finishCustomConnect();
     });

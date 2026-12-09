@@ -98,10 +98,11 @@ For personal use, publish the app without verification:
 On a computer with Node.js 18 or newer, from this repository:
 
 ```bash
-node tools/byo-token.mjs --client-id YOUR_CLIENT_ID --client-secret YOUR_CLIENT_SECRET
+GOOGLE_CLIENT_ID=YOUR_CLIENT_ID GOOGLE_CLIENT_SECRET=YOUR_CLIENT_SECRET node tools/byo-token.mjs
 ```
 
-The helper opens Google in your browser. Sign in, accept the unverified-app warning, and
+Environment variables keep the secret out of shell history and process lists; the
+`--client-id`/`--client-secret` flags also work. The helper opens Google in your browser. Sign in, accept the unverified-app warning, and
 approve the four read-only permissions. The terminal then prints:
 
 ```json
@@ -116,7 +117,7 @@ approve the four read-only permissions. The terminal then prints:
 Keep this output private. To save it to a file with owner-only permissions instead:
 
 ```bash
-node tools/byo-token.mjs --client-id ... --client-secret ... --out ~/pebble-health-oauth.json
+GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... node tools/byo-token.mjs --out ~/pebble-health-oauth.json
 ```
 
 ### 7. Paste it into the app
@@ -157,8 +158,9 @@ directly into the settings page, or use a secret card if the agent tool provides
    literally; a trailing slash is a different URI.
 6. Publish the consent screen to **In production** for personal use, or warn the user that
    Testing-mode refresh tokens expire weekly.
-7. Have the user run `node tools/byo-token.mjs --client-id ... --client-secret ...`. Never
-   run it with the user's secret in a shared shell history; prefer their own terminal.
+7. Have the user run the helper with `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` in the
+   environment (see step 6). Never run it with the user's secret in a shared shell history;
+   prefer their own terminal.
 8. In the app settings, choose **Custom OAuth client**, fill the three fields, and connect.
    The plugin first exchanges the refresh token, then checks `/v4/users/me/identity`.
 9. Verify live data with `node tools/spike.mjs` only if a token is available. Never print

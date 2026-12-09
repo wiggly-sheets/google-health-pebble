@@ -149,6 +149,12 @@ static HealthStatus status_from_text(const char *text) {
   return HEALTH_OK;
 }
 
+/** A cstring tuple whose terminator sits inside its own length; %s and strcmp read past it otherwise. Length counts the NUL, so the last byte decides. */
+static bool cstring_ok(const Tuple *tuple) {
+  return tuple->type == TUPLE_CSTRING && tuple->length > 0 &&
+         ((const char *)tuple->value->cstring)[tuple->length - 1] == '\0';
+}
+
 static void inbox_received(DictionaryIterator *iter, void *context) {
   int32_t value;
   bool touched = false;
@@ -309,43 +315,43 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     updated_seen = true;
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Status)) && tuple->type == TUPLE_CSTRING) {
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Status)) && cstring_ok(tuple)) {
     s_status = status_from_text(tuple->value->cstring);
     status_ok = s_status == HEALTH_OK;
     // A status without a detail must not keep showing the previous error's string.
     s_detail[0] = '\0';
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_StatusDetail)) && tuple->type == TUPLE_CSTRING) {
+  if ((tuple = dict_find(iter, MESSAGE_KEY_StatusDetail)) && cstring_ok(tuple)) {
     snprintf(s_detail, sizeof(s_detail), "%s", tuple->value->cstring);
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_Source)) && tuple->type == TUPLE_CSTRING) {
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Source)) && cstring_ok(tuple)) {
     snprintf(s_summary.source, sizeof(s_summary.source), "%s", tuple->value->cstring);
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_RestingSource)) && tuple->type == TUPLE_CSTRING) {
+  if ((tuple = dict_find(iter, MESSAGE_KEY_RestingSource)) && cstring_ok(tuple)) {
     snprintf(s_summary.resting_source, sizeof(s_summary.resting_source), "%s",
              tuple->value->cstring);
     touched = true;
   }
 #if CAP_BATTERY
   // A word outside the six the plugin sends is not a battery state, so it is dropped.
-  if ((tuple = dict_find(iter, MESSAGE_KEY_BatteryStatus)) && tuple->type == TUPLE_CSTRING) {
+  if ((tuple = dict_find(iter, MESSAGE_KEY_BatteryStatus)) && cstring_ok(tuple)) {
     int code = battery_status_code(tuple->value->cstring);
     if (code >= 0) {
       s_summary.battery_status = (uint8_t)code;
       touched = true;
     }
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_BatteryName)) && tuple->type == TUPLE_CSTRING &&
+  if ((tuple = dict_find(iter, MESSAGE_KEY_BatteryName)) && cstring_ok(tuple) &&
       strlen(tuple->value->cstring) <= 20) {
     snprintf(s_summary.battery_name, sizeof(s_summary.battery_name), "%s",
              tuple->value->cstring);
     touched = true;
   }
 #endif
-  if ((tuple = dict_find(iter, MESSAGE_KEY_OverviewRows)) && tuple->type == TUPLE_CSTRING &&
+  if ((tuple = dict_find(iter, MESSAGE_KEY_OverviewRows)) && cstring_ok(tuple) &&
       strlen(tuple->value->cstring) <= 7 && storage_valid_overview_rows(tuple->value->cstring)) {
     snprintf(s_summary.overview_rows, sizeof(s_summary.overview_rows), "%s",
              tuple->value->cstring);
@@ -362,7 +368,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     series_seen = true;
     touched = true;
   }
-  if ((tuple = dict_find(iter, MESSAGE_KEY_PageOrder)) && tuple->type == TUPLE_CSTRING &&
+  if ((tuple = dict_find(iter, MESSAGE_KEY_PageOrder)) && cstring_ok(tuple) &&
       storage_valid_page_order(tuple->value->cstring)) {
     snprintf(s_summary.page_order, sizeof(s_summary.page_order), "%s", tuple->value->cstring);
     touched = true;

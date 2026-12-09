@@ -14,12 +14,13 @@ static void hash_bytes(uint32_t *hash, const void *data, size_t length) {
   }
 }
 
+// Summary stays under 200 bytes (asserted above) and no field reaches 255, so one byte each suffices.
 typedef struct {
-  uint16_t offset;
-  uint16_t size;
+  uint8_t offset;
+  uint8_t size;
 } FieldSpan;
 
-#define F(member) {offsetof(Summary, member), sizeof(((Summary *)0)->member)},
+#define F(member) {(uint8_t)offsetof(Summary, member), (uint8_t)sizeof(((Summary *)0)->member)},
 
 /** Every stored field in declaration order: the checksum walks this list. */
 static const FieldSpan FIELDS[] = {

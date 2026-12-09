@@ -3,13 +3,15 @@
 // Run it on a computer, finish the Google consent page, and paste the printed values into
 // the app's settings page. Nothing is sent anywhere except Google. No dependencies.
 //
-//   node tools/byo-token.mjs --client-id <id> --client-secret <secret>
+//   GOOGLE_CLIENT_ID=<id> GOOGLE_CLIENT_SECRET=<secret> node tools/byo-token.mjs
+// (--client-id/--client-secret flags also work, but argv shows in process lists and
+// shell history, so the environment is preferred.)
 //
 // Optional: --out <file> writes the three values as JSON with mode 600 instead of printing,
 // --port <n> changes the loopback port, --no-open prints the URL without opening a browser.
 
 import { createServer } from 'node:http';
-import { writeFileSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
@@ -30,7 +32,7 @@ const clientSecret = arg('client-secret', process.env.GOOGLE_CLIENT_SECRET || ''
 const port = Number(arg('port', '8765'));
 const out = arg('out', '');
 if (!clientId || !clientSecret) {
-  console.error('Pass --client-id and --client-secret from your Google Cloud OAuth client.');
+  console.error('Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or pass --client-id and --client-secret.');
   process.exit(1);
 }
 
@@ -76,6 +78,7 @@ function finish(code, error) {
     };
     if (out) {
       writeFileSync(out, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
+      chmodSync(out, 0o600);  // mode only applies when the file is created; tighten existing ones too
       console.log('Wrote ' + out + '. Keep it private; delete it after pasting.');
     } else {
       console.log(JSON.stringify(result, null, 2));

@@ -2335,6 +2335,7 @@ if (typeof Pebble !== 'undefined') {
           respond({ connected: true, error: 'Disconnect before switching accounts.' });
           return;
         }
+        var claimedEpoch = accountEpoch();
         try {
           var exchanged = await withTimeout(refreshCustomToken(custom), REFRESH_TIMEOUT_MS);
           if (!exchanged.bundle) throw { code: 'CUSTOM_DENIED' };
@@ -2343,22 +2344,30 @@ if (typeof Pebble !== 'undefined') {
           if (!customLink.ok && customLink.code !== 'UNKNOWN') {
             throw { code: customLink.code };
           }
-          bumpAccountEpoch();
-          var customEpoch = accountEpoch();
-          await writeTokenBundle(customEpoch, custom);
-          try { clearAccountState(); } catch (e) {}
-          try {
-            var saved = readSettings();
-            saved.connection = 'custom';
-            writeSettings(saved);
-          } catch (e) {}
-          await removeLegacyTokens();
+          // Claimed under the lock like the managed connect: a disconnect that landed
+          // during the exchange bumped the epoch, and this connect must not undo it.
+          await withTokenLock(async function () {
+            if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
+            bumpAccountEpoch();
+            var customEpoch = accountEpoch();
+            await writeTokenBundle(customEpoch, custom);
+            if (accountEpoch() !== customEpoch) throw { code: 'ACCOUNT_CHANGED' };
+            try { clearAccountState(); } catch (e) {}
+            try {
+              var saved = readSettings();
+              saved.connection = 'custom';
+              writeSettings(saved);
+            } catch (e) {}
+            await removeLegacyTokens();
+          });
         } catch (error) {
           respond({
             connected: false,
             error: error && error.code === 'NOT_LINKED'
               ? 'Open the Google Health app and sign in, then connect again.'
-              : 'Google rejected these credentials.',
+              : error && error.code === 'ACCOUNT_CHANGED'
+                ? 'The account changed while connecting. Try again.'
+                : 'Google rejected these credentials.',
           });
           return;
         }
@@ -2377,10 +2386,12 @@ if (typeof Pebble !== 'undefined') {
         try { clearAccountState(); } catch (e) {}
         try {
           await withTokenLock(async function () {
-            // Only this account's keys: the epoch that held its bundle, and the switch's own
-            // epoch. Another account's bundle is a different key and is never named here.
-            await removeTokenBundle(heldEpoch);
-            if (switchedEpoch !== heldEpoch) await removeTokenBundle(switchedEpoch);
+            // Every epoch up to the switch is dead once the disconnect lands: the epoch only
+            // moves forward, so no reader can name those keys again. Bundles left behind by
+            // cancelled connects sit at epochs below it and must not survive either.
+            for (var epoch = 0; epoch <= switchedEpoch; epoch += 1) {
+              await removeTokenBundle(epoch);
+            }
             await removeLegacyTokens();
             // Same second bump as connect: a request that started while the switch was in
             // flight must fail its final check, not answer the old account's readings.

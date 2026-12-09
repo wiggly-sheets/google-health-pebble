@@ -6,3 +6,4 @@ node_modules/
 .lock-waf*
 /screenshots/
 /shots/
+/pebble-health-oauth.json
