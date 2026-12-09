@@ -9,14 +9,26 @@ var OAUTH_SLUG = 'google-health';
 var SOURCE = 'googlehealth/summary';
 var API_BASE = 'https://health.googleapis.com';
 
-var TOKEN_KEY = 'gh.accessToken';
-var BROKER_KEY = 'gh.brokerRefresh';
-var EXPIRES_KEY = 'gh.expiresAt';
+// One secure-storage key per account epoch holds the whole token bundle: two plugin
+// instances write the epoch they captured, so a late write cannot touch the current account.
+// Accepted limits: secureStorage can outlive a reinstall, so epoch 0 may find old tokens, and
+// two instances on the same epoch still last-write-wins inside that epoch. Epoch keys remove
+// cross-account collisions, not those two.
+var TOKEN_BUNDLE_PREFIX = 'gh.tokens.v1.';
+// Single keys of older versions. They are migrated into the current epoch's bundle once,
+// then removed; only the migration and the removal ever name them.
+var LEGACY_TOKEN_KEY = 'gh.accessToken';
+var LEGACY_BROKER_KEY = 'gh.brokerRefresh';
+var LEGACY_EXPIRES_KEY = 'gh.expiresAt';
 var GOAL_KEY = 'gh.stepGoal';
 var SETTINGS_KEY = 'gh.settings';
 var DETECTED_KEY = 'gh.detected';
 var DEVICES_KEY = 'gh.devices';
 var CACHE_PREFIX = 'gh.summary:';
+var ACCOUNT_KEY = 'gh.accountEpoch';
+// PKJS caches its last AppMessage payload under this key. localStorage is shared with PKJS,
+// so the plugin clears it too: a lost config-side clear would leave old readings.
+var LAST_MESSAGE_KEY = 'gh.lastAppMessage';
 
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
 var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H' };
@@ -34,7 +46,43 @@ var METRIC_KEYS = [
   'resting_heart_rate', 'hrv', 'weight', 'vo2_max',
   'active_hours', 'exercise_days',
 ];
-var DEVICE_MAX = 40;
+var DEVICE_MAX = 64;
+var DEVICE_DISPLAY_MAX = 20;
+var DEVICES_MAX = 32;
+
+// The five summary requests in loadSummary(); everything after them is optional.
+var CORE = 5;
+// Request index -> the gh.settings.metrics keys it produces. An empty list always runs: the
+// hourly heart line feeds the Heart page, which always draws.
+var REQUEST_METRICS = [
+  [],
+  ['active_zone_minutes'],
+  ['sleep_stages', 'sleep_awake'],
+  [],
+  ['resting_heart_rate'],
+  ['spo2'],
+  ['skin_temp'],
+  ['distance'],
+  ['floors'],
+  ['active_minutes'],
+  ['calories'],
+  ['respiratory_rate'],
+  ['hrv'],
+  ['weight'],
+  ['vo2_max'],
+  [],
+  ['active_hours'],
+  ['exercise_days'],
+];
+// Only these metrics change what the plugin fetches. The core-backed ones change nothing but
+// the EnabledMask, so a change to them must not throw the cache away.
+var REQUEST_GATING = [];
+REQUEST_METRICS.forEach(function (keys, index) {
+  if (index < CORE) return;
+  keys.forEach(function (key) {
+    if (REQUEST_GATING.indexOf(key) < 0) REQUEST_GATING.push(key);
+  });
+});
 
 var DAY_MS = 24 * 60 * 60 * 1000;
 var CACHE_TTL_MS = 5 * 60 * 1000;
@@ -104,6 +152,29 @@ function thousands(number) {
 
 function durationText(minutes) {
   return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
+}
+
+var SANE_SINCE_MS = Date.UTC(2000, 0, 1);
+
+/** A physical timestamp inside a plausible range, or null. */
+function saneTime(text) {
+  if (typeof text !== 'string') return null;
+  var at = Date.parse(text);
+  if (!isFinite(at) || at < SANE_SINCE_MS || at > Date.now() + DAY_MS) return null;
+  return at;
+}
+
+/** A civil date inside a plausible range as UTC ms, or null. */
+function saneDate(year, month, day) {
+  if (year === null || month === null || day === null) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  var at = Date.UTC(year, month - 1, day);
+  var date = new Date(at);
+  // Date.UTC rolls 31 February into March, so the parts must round-trip.
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day) return null;
+  if (at < SANE_SINCE_MS || at > Date.now() + DAY_MS) return null;
+  return at;
 }
 
 // ---------------------------------------------------------------- settings
@@ -202,8 +273,34 @@ function tapValue(settings) {
 }
 
 function unitsValue(settings) {
-  var index = UNITS.indexOf(settings.units);
+  var index = UNITS.indexOf(settings && settings.units);
   return index >= 0 ? index : 0;
+}
+
+/** {category:'preferences',item:'units'} reply -> 1 metric, 2 imperial, 0 unknown. */
+function unitsFromPreference(envelope) {
+  var instance = ((envelope && envelope.instances) || [])[0];
+  var properties = (instance && instance.properties) || {};
+  var text = (properties.distance || {}).shortText || {};
+  var unit = String(text.text || '').trim().toLowerCase();
+  if (unit === 'mi') return 2;
+  if (unit === 'km') return 1;
+  return 0;
+}
+
+/** 0 auto, 1 metric, 2 imperial: an explicit setting wins, else the watch's own locale. */
+async function resolveUnits(settings) {
+  var chosen = unitsValue(settings);
+  if (chosen) return chosen;
+  try {
+    if (typeof Pebble === 'undefined' || typeof Pebble.readSource !== 'function') return 0;
+    return unitsFromPreference(await Pebble.readSource({
+      category: 'preferences',
+      item: 'units',
+    }));
+  } catch (e) {
+    return 0;
+  }
 }
 
 /**
@@ -217,6 +314,24 @@ function normalizeMetrics(raw) {
     metrics[key] = raw[key] === true;
   });
   return metrics;
+}
+
+/** A mask over only the metrics that gate a request, in REQUEST_GATING order. */
+function requestMask(metrics) {
+  var mask = 0;
+  if (!metrics || typeof metrics !== 'object') return mask;
+  REQUEST_GATING.forEach(function (key, index) {
+    if (metrics[key] === true) mask |= 1 << index;
+  });
+  return mask;
+}
+
+/** True when a settings change alters what the plugin fetches, so the cache is stale. */
+function needsRefetch(before, after) {
+  if (!before || !after) return true;
+  if (before.heartDevice !== after.heartDevice) return true;
+  if ((before.metrics === undefined) !== (after.metrics === undefined)) return true;
+  return requestMask(before.metrics) !== requestMask(after.metrics);
 }
 
 /** A 32-bit mask whose bit order is METRIC_KEYS. */
@@ -240,20 +355,17 @@ function readDevices() {
   return raw.filter(function (name) { return typeof name === 'string' && name; });
 }
 
+/** Merge with the known list: a page that saw no device must never shrink it. */
 function saveDevices(names) {
+  var known = readDevices();
+  (names || []).forEach(function (name) {
+    var trimmed = typeof name === 'string' ? name.trim().slice(0, DEVICE_MAX) : '';
+    if (trimmed && known.indexOf(trimmed) < 0) known.push(trimmed);
+  });
+  known.sort();
   try {
-    localStorage.setItem(DEVICES_KEY, JSON.stringify(names));
+    localStorage.setItem(DEVICES_KEY, JSON.stringify(known.slice(0, DEVICES_MAX)));
   } catch (e) {}
-}
-
-/** Remember a device name seen in a reading, so settings can offer it. */
-function addDevice(name) {
-  if (!name) return;
-  var names = readDevices();
-  if (names.indexOf(name) >= 0) return;
-  names.push(name);
-  names.sort();
-  saveDevices(names);
 }
 
 // ---------------------------------------------------------------- cache
@@ -263,7 +375,10 @@ function cacheKey(ms, heartDevice) {
   return CACHE_PREFIX + localDate(ms) + (heartDevice ? ':' + heartDevice : '');
 }
 
-/** The cached summary for [key] unless it is older than the TTL; a forced fetch ignores it. */
+/**
+ * The cached summary for [key] unless it is older than the TTL; a forced fetch ignores it.
+ * Resolves to { value, stale }: a partial fetch is cached and stays marked stale.
+ */
 function getCached(key, now, force) {
   if (force) return null;
   var entry = null;
@@ -277,16 +392,18 @@ function getCached(key, now, force) {
   if (typeof value.updatedAtMs !== 'number' || !value.values || typeof value.values !== 'object') {
     return null;
   }
-  return now - entry.savedAt < CACHE_TTL_MS ? value : null;
+  if (now - entry.savedAt >= CACHE_TTL_MS) return null;
+  return { value: value, stale: entry.stale === true };
 }
 
-function cacheWrite(key, value, now) {
+function cacheWrite(key, value, now, stale) {
   try {
     for (var i = localStorage.length - 1; i >= 0; i -= 1) {
       var old = localStorage.key(i);
       if (old && old.indexOf(CACHE_PREFIX) === 0 && old !== key) localStorage.removeItem(old);
     }
-    localStorage.setItem(key, JSON.stringify({ savedAt: now, value: value }));
+    localStorage.setItem(key,
+      JSON.stringify({ savedAt: now, stale: stale === true, value: value }));
   } catch (e) {}
 }
 
@@ -297,6 +414,51 @@ function clearCache() {
       if (key && key.indexOf(CACHE_PREFIX) === 0) localStorage.removeItem(key);
     }
   } catch (e) {}
+}
+
+/**
+ * Everything scoped to the signed-in account; display preferences and goals survive.
+ * Each step is guarded so one storage failure cannot leave the account half-wiped.
+ */
+function clearAccountState() {
+  try { clearCache(); } catch (e) {}
+  try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
+  try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
+  try { localStorage.removeItem(DETECTED_KEY); } catch (e) {}
+  try {
+    var settings = readSettings();
+    settings.metrics = undefined;
+    settings.heartDevice = '';
+    // Clear before the rewrite: a failed write must not leave the old account's metrics or
+    // heart device behind, so the watched values go first and only preferences come back.
+    localStorage.removeItem(SETTINGS_KEY);
+    writeSettings(settings);
+  } catch (e) {}
+}
+
+/** The current account epoch. It only moves forward, on connect and on disconnect. */
+function accountEpoch() {
+  try {
+    var epoch = Number(localStorage.getItem(ACCOUNT_KEY));
+    return Number.isSafeInteger(epoch) && epoch > 0 ? epoch : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+/**
+ * Move to the next epoch. The value is never written back to an earlier one: an epoch that
+ * someone already moved past can never become current again, so an old writer cannot land on
+ * the account that is signed in now.
+ */
+function bumpAccountEpoch() {
+  // A storage failure must never cost the user the connect or disconnect reply.
+  try { localStorage.setItem(ACCOUNT_KEY, String(accountEpoch() + 1)); } catch (e) {}
+}
+
+/** True when the epoch moved since [epoch], so the caller's data belongs to someone else. */
+function accountChanged(epoch) {
+  return epoch !== undefined && accountEpoch() !== epoch;
 }
 
 // ---------------------------------------------------------------- tokens
@@ -311,51 +473,184 @@ function shouldRefresh(expiresAt, now) {
   return now >= at - REFRESH_MARGIN_MS;
 }
 
-async function saveTokenBundle(bundle) {
-  var token = String((bundle && bundle.access_token) || '').trim();
-  if (!token) throw new Error('No access token returned.');
-  await Pebble.secureStorage.setItem(TOKEN_KEY, token);
-  var brokerRefresh = String((bundle && bundle.broker_refresh) || '').trim();
-  if (brokerRefresh) await Pebble.secureStorage.setItem(BROKER_KEY, brokerRefresh);
-  else await Pebble.secureStorage.removeItem(BROKER_KEY);
-  var expiresIn = Number((bundle && bundle.expires_in) || 0);
-  if (isFinite(expiresIn) && expiresIn > 0) {
-    localStorage.setItem(EXPIRES_KEY, String(Date.now() + expiresIn * 1000));
-  } else {
-    localStorage.removeItem(EXPIRES_KEY);
-  }
+function tokenKey(epoch) {
+  return TOKEN_BUNDLE_PREFIX + epoch;
 }
 
-async function clearTokens() {
-  await Pebble.secureStorage.removeItem(TOKEN_KEY);
-  await Pebble.secureStorage.removeItem(BROKER_KEY);
-  localStorage.removeItem(EXPIRES_KEY);
+function emptyBundle() {
+  return { accessToken: '', brokerRefresh: '', expiresAt: 0 };
 }
 
-/** A usable access token, refreshed through the broker when it is near expiry. */
-async function ensureAccessToken() {
-  var token = await secureItem(TOKEN_KEY);
-  var expiresAt = Number(localStorage.getItem(EXPIRES_KEY) || 0);
-  if (token && !shouldRefresh(expiresAt, Date.now())) return token;
-  var brokerRefresh = await secureItem(BROKER_KEY);
-  if (!brokerRefresh) return token;
-  var bundle = null;
+/** The stored shape, guarded: anything unreadable is an empty bundle, never a throw. */
+function parseBundle(raw) {
+  var parsed = null;
   try {
-    bundle = await Pebble.oauth.refresh(OAUTH_SLUG, brokerRefresh);
-  } catch (error) {
-    // Another request may have refreshed already; never erase its fresh token.
-    var current = await secureItem(BROKER_KEY);
-    if (current && current !== brokerRefresh) return (await secureItem(TOKEN_KEY)) || token;
-    if (error && error.code === 'REFRESH_REVOKED') {
-      await clearTokens();
-      return '';
-    }
-    return token;
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return emptyBundle();
   }
-  var after = await secureItem(BROKER_KEY);
-  if (after && after !== brokerRefresh) return (await secureItem(TOKEN_KEY)) || token;
-  await saveTokenBundle(bundle);
-  return secureItem(TOKEN_KEY);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return emptyBundle();
+  var expiresAt = Number(parsed.expiresAt);
+  return {
+    accessToken: typeof parsed.accessToken === 'string' ? parsed.accessToken.trim() : '',
+    brokerRefresh: typeof parsed.brokerRefresh === 'string' ? parsed.brokerRefresh.trim() : '',
+    expiresAt: isFinite(expiresAt) && expiresAt > 0 ? expiresAt : 0,
+  };
+}
+
+async function readStoredBundle(epoch) {
+  try {
+    return parseBundle(await Pebble.secureStorage.getItem(tokenKey(epoch)));
+  } catch (e) {
+    return emptyBundle();
+  }
+}
+
+/** One key, one write: a failure leaves the previous bundle exactly as it was. */
+async function writeTokenBundle(epoch, bundle) {
+  await Pebble.secureStorage.setItem(tokenKey(epoch), JSON.stringify({
+    accessToken: bundle.accessToken,
+    brokerRefresh: bundle.brokerRefresh,
+    expiresAt: bundle.expiresAt,
+  }));
+}
+
+/** One epoch's bundle, never another's: a late writer stays on the key it captured. */
+async function removeTokenBundle(epoch) {
+  try { await Pebble.secureStorage.removeItem(tokenKey(epoch)); } catch (e) {}
+}
+
+async function removeLegacyTokens() {
+  try { await Pebble.secureStorage.removeItem(LEGACY_BROKER_KEY); } catch (e) {}
+  try { await Pebble.secureStorage.removeItem(LEGACY_TOKEN_KEY); } catch (e) {}
+  try { localStorage.removeItem(LEGACY_EXPIRES_KEY); } catch (e) {}
+}
+
+/**
+ * The bundle for [epoch], migrating the legacy single keys once. Only the current account
+ * migrates: a stale epoch must not adopt tokens that belong to whoever is signed in now.
+ */
+async function readTokenBundle(epoch) {
+  var stored = await readStoredBundle(epoch);
+  if (stored.accessToken || stored.brokerRefresh) return stored;
+  if (accountEpoch() !== epoch) return stored;
+  var legacy = emptyBundle();
+  try {
+    legacy.accessToken = await secureItem(LEGACY_TOKEN_KEY);
+    legacy.brokerRefresh = await secureItem(LEGACY_BROKER_KEY);
+  } catch (e) {}
+  var legacyExpires = 0;
+  try { legacyExpires = Number(localStorage.getItem(LEGACY_EXPIRES_KEY) || 0); } catch (e) {}
+  if (isFinite(legacyExpires) && legacyExpires > 0) legacy.expiresAt = legacyExpires;
+  if (!legacy.accessToken && !legacy.brokerRefresh) return stored;
+  try {
+    await writeTokenBundle(epoch, legacy);
+    await removeLegacyTokens();
+  } catch (e) {}
+  return legacy;
+}
+
+/** Put [bundle] at [epoch], or clear that key when it holds no credential. */
+async function holdTokenBundle(epoch, bundle) {
+  try {
+    if (bundle && (bundle.accessToken || bundle.brokerRefresh)) {
+      await writeTokenBundle(epoch, bundle);
+    } else {
+      await removeTokenBundle(epoch);
+    }
+  } catch (e) {}
+}
+
+/**
+ * An OAuth response as a stored bundle. A refresh response may omit broker_refresh, so the
+ * stored broker survives it; an authorize on connect replaces it, or the old account's broker
+ * would outlive the switch.
+ */
+function bundleFromResponse(response, prior, options) {
+  var accessToken = String((response && response.access_token) || '').trim();
+  if (!accessToken) throw new Error('No access token returned.');
+  var brokerRefresh = String((response && response.broker_refresh) || '').trim();
+  if (!brokerRefresh) {
+    var replaceBroker = !!(options && options.replaceBroker);
+    brokerRefresh = replaceBroker ? '' : (prior && prior.brokerRefresh) || '';
+  }
+  var expiresIn = Number((response && response.expires_in) || 0);
+  var expiresAt = isFinite(expiresIn) && expiresIn > 0 ? Date.now() + expiresIn * 1000 : 0;
+  return { accessToken: accessToken, brokerRefresh: brokerRefresh, expiresAt: expiresAt };
+}
+
+// One writer at a time inside this module instance. Cross-instance safety comes from the
+// epoch key, not from this lock: another instance never queues here.
+var tokenLock = Promise.resolve();
+
+function withTokenLock(task) {
+  var result = tokenLock.then(function () { return task(); });
+  tokenLock = result.then(function () {}, function () {});
+  return result;
+}
+
+// A broker refresh that never resolves must not hold the lock: disconnect would wait for it
+// for ever. The abandoned call is ignored; nothing writes its result.
+var REFRESH_TIMEOUT_MS = 30000;
+
+/** [promise] unless it takes longer than [ms]; the timer never outlives the race. */
+function withTimeout(promise, ms) {
+  var timer = null;
+  var timeout = new Promise(function (resolve, reject) {
+    timer = setTimeout(function () { reject({ code: 'REFRESH_TIMEOUT' }); }, ms);
+  });
+  function done() { clearTimeout(timer); }
+  return Promise.race([promise, timeout]).then(function (value) {
+    done();
+    return value;
+  }, function (error) {
+    done();
+    throw error;
+  });
+}
+
+/**
+ * A usable access token for the account this call started on, refreshed through the broker
+ * when it is near expiry. The bundle is read and written under that epoch, so a concurrent
+ * switch writes a different key: a late write lands on the old epoch and stays unread, and
+ * the caller gets '' rather than a token that belongs to someone else.
+ */
+async function ensureAccessToken() {
+  return withTokenLock(async function () {
+    var epoch = accountEpoch();
+    var bundle = await readTokenBundle(epoch);
+    var token = bundle.accessToken;
+    if (token && !shouldRefresh(bundle.expiresAt, Date.now())) {
+      return accountChanged(epoch) ? '' : token;
+    }
+    if (!bundle.brokerRefresh) return accountChanged(epoch) ? '' : token;
+
+    var response = null;
+    try {
+      response = await withTimeout(Pebble.oauth.refresh(OAUTH_SLUG, bundle.brokerRefresh),
+        REFRESH_TIMEOUT_MS);
+    } catch (error) {
+      // A switched account gets nothing back, and its tokens are not ours to clear.
+      if (accountChanged(epoch)) return '';
+      if (error && error.code === 'REFRESH_REVOKED') {
+        // Only this epoch's bundle: another account's tokens are another key.
+        await removeTokenBundle(epoch);
+        await removeLegacyTokens();
+        return '';
+      }
+      return token;
+    }
+    if (accountChanged(epoch)) return '';
+    var next = bundleFromResponse(response, bundle, { replaceBroker: false });
+    try {
+      await writeTokenBundle(epoch, next);
+    } catch (e) {
+      // One key, one write: the stored bundle is untouched, so its token still works.
+      return token;
+    }
+    // A write that lost the account landed on the old epoch's key, which nothing reads.
+    return accountChanged(epoch) ? '' : next.accessToken;
+  });
 }
 
 // ---------------------------------------------------------------- API
@@ -373,12 +668,17 @@ async function apiRequest(token, method, path, body) {
     if (!response.ok) return { ok: false, status: response.status, json: null };
     return { ok: true, status: response.status, json: await response.json() };
   } catch (e) {
+    // A blocked fetch rejects with NotAllowedError; that is a permission, not a network fault.
+    if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) {
+      return { ok: false, status: 0, code: 'PERMISSION_DENIED', json: null };
+    }
     return { ok: false, status: 0, json: null };
   }
 }
 
 function errorCodeFor(status) {
   // Only 401 revokes the grant. A 403 is a refused metric, not an auth abort.
+  if (status === 'PERMISSION_DENIED') return 'PERMISSION_DENIED';
   if (status === 401) return 'AUTH_REQUIRED';
   if (status === 429) return 'RATE_LIMITED';
   if (status === 0) return 'OFFLINE';
@@ -511,22 +811,48 @@ function stageMinutes(summary, type) {
   return null;
 }
 
-/** Minutes asleep, efficiency and stage minutes from the most recent reconciled sleep. */
+/** Interval end (or start) used to order sleep sessions. */
+function sleepKey(sleep) {
+  var interval = (sleep && sleep.interval) || {};
+  return interval.endTime || interval.civilEndTime || interval.startTime ||
+    interval.civilStartTime || '';
+}
+
+/** Length of a session in minutes, preferring the sleep period over time asleep. */
+function sleepLength(sleep) {
+  var summary = (sleep && sleep.summary) || {};
+  var period = safeParse(summary.minutesInSleepPeriod);
+  return period !== null ? period : safeParse(summary.minutesAsleep);
+}
+
+/**
+ * Minutes asleep, efficiency and stage minutes from the night. A nap is often the latest
+ * session, so the main sleep wins; without that flag the longest session wins.
+ */
 function parseSleep(body) {
   var points = (body && body.dataPoints) || [];
-  var latest = null;
-  var latestKey = '';
+  var main = null;
+  var mainKey = '';
+  var longest = null;
+  var longestLength = -1;
   points.forEach(function (point) {
     var sleep = point && point.sleep;
     if (!sleep) return;
-    var interval = sleep.interval || {};
-    var key = interval.endTime || interval.civilEndTime || interval.startTime || interval.civilStartTime || '';
-    if (!latest || key > latestKey) {
-      latest = sleep;
-      latestKey = key;
+    if (sleep.metadata && sleep.metadata.mainSleep === true) {
+      var key = sleepKey(sleep);
+      if (!main || key > mainKey) {
+        main = sleep;
+        mainKey = key;
+      }
+    }
+    var length = sleepLength(sleep);
+    if (length !== null && (longest === null || length > longestLength)) {
+      longest = sleep;
+      longestLength = length;
     }
   });
-  var summary = (latest && latest.summary) || {};
+  var chosen = main || longest;
+  var summary = (chosen && chosen.summary) || {};
   var minutes = safeParse(summary.minutesAsleep);
   var period = safeParse(summary.minutesInSleepPeriod);
   var efficiency = null;
@@ -544,8 +870,12 @@ function parseSleep(body) {
   return { minutes: minutes, efficiency: efficiency, stages: stages, minutesAwake: awake };
 }
 
-/** 24 hourly average bpm for today in local hours; 0 means no reading in that hour. */
+/**
+ * 24 hourly average bpm for today in local hours; 0 means no reading in that hour.
+ * Null means the request itself failed, which is different from an empty day.
+ */
 function parseHeartSeries(body, now, device) {
+  if (!body || !Array.isArray(body.dataPoints)) return null;
   var sums = [];
   var counts = [];
   for (var hour = 0; hour < 24; hour += 1) {
@@ -572,11 +902,17 @@ function parseHeartSeries(body, now, device) {
   });
 }
 
+/** Whole bpm inside one byte, rounded once so hex and numeric share the same values. */
+function heartSeriesValues(series) {
+  return series.map(function (bpm) {
+    return Math.max(0, Math.min(255, Math.round(bpm) || 0));
+  });
+}
+
 /** Two hex characters per hour, so the bridge can hand the watch a byte array. */
 function seriesHex(series) {
-  return series.map(function (bpm) {
-    var value = Math.max(0, Math.min(255, Math.round(bpm) || 0));
-    return (value < 16 ? '0' : '') + value.toString(16);
+  return heartSeriesValues(series).map(function (bpm) {
+    return (bpm < 16 ? '0' : '') + bpm.toString(16);
   }).join('');
 }
 
@@ -742,12 +1078,13 @@ function parseExerciseDays(body, now) {
 function pointDevice(point) {
   var device = point && point.dataSource && point.dataSource.device;
   var name = (device && device.displayName) || '';
-  return String(name).trim();
+  // The stored filter value is capped the same way, so a long name can still match.
+  return String(name).trim().slice(0, DEVICE_MAX);
 }
 
 /** Device behind a data point, trimmed for the watch's small string fields. */
 function deviceName(point) {
-  return pointDevice(point).slice(0, 20);
+  return pointDevice(point).slice(0, DEVICE_DISPLAY_MAX);
 }
 
 /** True when the point came from the chosen device, or when any device is accepted. */
@@ -755,22 +1092,25 @@ function matchesDevice(point, device) {
   return !device || pointDevice(point) === device;
 }
 
+/** Newest sample from [device]; a point with no reading and no usable time cannot win. */
 function latestHeartPoint(body, device) {
   var points = (body && body.dataPoints) || [];
   var latest = null;
-  var latestTime = '';
+  var latestTime = -1;
   points.forEach(function (point) {
     var heartRate = point && point.heartRate;
     if (!heartRate || !matchesDevice(point, device)) return;
-    var time = (heartRate.sampleTime && heartRate.sampleTime.physicalTime) || '';
-    if (!latest || time > latestTime) {
-      latest = point;
-      latestTime = time;
-    }
+    var bpm = safeParse(heartRate.beatsPerMinute);
+    if (bpm === null || bpm <= 0) return;
+    var at = saneTime(heartRate.sampleTime && heartRate.sampleTime.physicalTime);
+    if (at === null || at <= latestTime) return;
+    latest = point;
+    latestTime = at;
   });
   return latest;
 }
 
+/** Newest dated resting value from [device]; a point with no reading and no sane date loses. */
 function latestRestingPoint(body, device) {
   var points = (body && body.dataPoints) || [];
   var latest = null;
@@ -779,11 +1119,12 @@ function latestRestingPoint(body, device) {
     var resting = point && point.dailyRestingHeartRate;
     var date = resting && resting.date;
     if (!date || !matchesDevice(point, device)) return;
-    var value = date.year * 10000 + date.month * 100 + date.day;
-    if (!latest || value > latestDate) {
-      latest = point;
-      latestDate = value;
-    }
+    var bpm = safeParse(resting.beatsPerMinute);
+    if (bpm === null || bpm <= 0) return;
+    var at = saneDate(safeParse(date.year), safeParse(date.month), safeParse(date.day));
+    if (at === null || at <= latestDate) return;
+    latest = point;
+    latestDate = at;
   });
   return latest;
 }
@@ -828,8 +1169,11 @@ function collectDevices(body) {
 
 // ---------------------------------------------------------------- summary
 
-/** Every metric at once; a failed metric is null and leaves the rest usable. */
-async function loadSummary(token, now, settings) {
+/**
+ * Every metric at once; a failed metric is null and leaves the rest usable. [epoch] is the
+ * account the caller started on: a switch mid-fetch owns none of this result.
+ */
+async function loadSummary(token, now, settings, epoch) {
   var device = settings && settings.heartDevice ? settings.heartDevice : '';
   var rollup = {
     range: { start: { date: civilDate(now) }, end: { date: civilDate(now, 1) } },
@@ -837,72 +1181,129 @@ async function loadSummary(token, now, settings) {
     pageSize: 1,
   };
   var hourly = hourlyStepsQuery(now);
-  var results = await Promise.allSettled([
-    apiRequest(token, 'POST', '/v4/users/me/dataTypes/steps/dataPoints:dailyRollUp', rollup),
-    apiRequest(token, 'POST', '/v4/users/me/dataTypes/active-zone-minutes/dataPoints:dailyRollUp', rollup),
-    apiRequest(token, 'GET', sleepQuery(now)),
-    apiRequest(token, 'GET', heartRateQuery(now)),
-    apiRequest(token, 'GET', restingHeartRateQuery(now)),
-    apiRequest(token, 'GET', spo2Query(now)),
-    apiRequest(token, 'GET', sleepTemperatureQuery(now)),
-    apiRequest(token, 'POST', rollupPath('distance'), rollup),
-    apiRequest(token, 'POST', rollupPath('floors'), rollup),
-    apiRequest(token, 'POST', rollupPath('active-minutes'), rollup),
-    apiRequest(token, 'POST', rollupPath('total-calories'), rollup),
-    apiRequest(token, 'GET', latestPath('respiratory-rate-sleep-summary')),
-    apiRequest(token, 'GET', latestPath('daily-heart-rate-variability')),
-    apiRequest(token, 'GET', latestPath('weight')),
-    apiRequest(token, 'GET', latestPath('vo2-max')),
-    apiRequest(token, 'GET', heartSeriesQuery(now)),
-    apiRequest(token, 'POST', hourly.path, hourly.body),
-    apiRequest(token, 'GET', exerciseDaysQuery(now)),
-  ]);
+  // Request order is fixed: the first CORE are the summary, the rest are optional.
+  var plan = [
+    ['POST', '/v4/users/me/dataTypes/steps/dataPoints:dailyRollUp', rollup],
+    ['POST', '/v4/users/me/dataTypes/active-zone-minutes/dataPoints:dailyRollUp', rollup],
+    ['GET', sleepQuery(now)],
+    ['GET', heartRateQuery(now)],
+    ['GET', restingHeartRateQuery(now)],
+    ['GET', spo2Query(now)],
+    ['GET', sleepTemperatureQuery(now)],
+    ['POST', rollupPath('distance'), rollup],
+    ['POST', rollupPath('floors'), rollup],
+    ['POST', rollupPath('active-minutes'), rollup],
+    ['POST', rollupPath('total-calories'), rollup],
+    ['GET', latestPath('respiratory-rate-sleep-summary')],
+    ['GET', latestPath('daily-heart-rate-variability')],
+    ['GET', latestPath('weight')],
+    ['GET', latestPath('vo2-max')],
+    ['GET', heartSeriesQuery(now)],
+    ['POST', hourly.path, hourly.body],
+    ['GET', exerciseDaysQuery(now)],
+  ];
+  // Once availability is known, a metric the user turned off is not requested at all. An
+  // undefined metrics object is the first run, which fetches everything so detection works.
+  var metrics = settings && settings.metrics ? settings.metrics : null;
+  var wanted = [];
+  plan.forEach(function (request, index) {
+    var gates = REQUEST_METRICS[index];
+    if (index >= CORE && gates.length && metrics &&
+      !gates.some(function (key) { return metrics[key] === true; })) return;
+    wanted.push(index);
+  });
+  var settled = await Promise.allSettled(wanted.map(function (index) {
+    return apiRequest(token, plan[index][0], plan[index][1], plan[index][2]);
+  }));
+  var results = plan.map(function () { return { status: 'skipped' }; });
+  wanted.forEach(function (index, at) { results[index] = settled[at]; });
 
-  // The first five requests are the summary. SpO2 and skin temperature are extras: one of
-  // them failing leaves the rest usable and does not mark the whole refresh stale.
-  var CORE = 5;
+  // A 403 is a refused metric: unavailable here, never an auth abort and never a stale
+  // summary. An optional 401 is the same for that metric: only a core 401 revokes the grant.
+  // Network failures, timeouts and 5xx do leave the numbers partial.
   var answered = 0;
   var failed = false;
-  var complete = true;
+  // False when a core request answered without a body: a refusal, a failure or a skip.
+  var coreOk = true;
+  var refusedCore = 0;
+  // Metrics whose request failed for a transient reason prove nothing about availability.
+  var pending = {};
   var auth = false;
+  var code = '';
   var status = 0;
   var bodies = results.map(function (result, index) {
-    var ok = result.status === 'fulfilled' && result.value.ok;
-    if (!ok) complete = false;
-    if (index >= CORE) return ok ? result.value.json : null;
-    if (result.status !== 'fulfilled') {
-      failed = true;
+    if (!result || result.status === 'skipped') {
       return null;
     }
-    if (ok) {
-      answered += 1;
-      return result.value.json;
+    var value = result.status === 'fulfilled' ? result.value : null;
+    // A refusal is final for that reading: unavailable here, never an auth abort, never stale.
+    // An optional 401 is a refusal of that metric too, so the core summary still answers.
+    if (value && !value.ok &&
+      (value.status === 403 || (index >= CORE && value.status === 401))) {
+      if (index < CORE) {
+        coreOk = false;
+        refusedCore += 1;
+        // A core request always runs, so a refusal there is no proof the account lacks the
+        // data. Recording false would hide the metric for ever with nothing left to retry it.
+        REQUEST_METRICS[index].forEach(function (key) { pending[key] = true; });
+      }
+      return null;
     }
-    failed = true;
-    if (result.value.status === 401) auth = true;
-    else if (result.value.status === 429 || !status) status = result.value.status;
-    return null;
+    if (!value || !value.ok) {
+      failed = true;
+      if (index < CORE) coreOk = false;
+      // A network failure or timeout proves nothing about the metric, so it stays unknown.
+      REQUEST_METRICS[index].forEach(function (key) { pending[key] = true; });
+      if (value) {
+        // Only a core request may revoke the grant; an optional failure never aborts.
+        if (index < CORE && value.status === 401) auth = true;
+        if (index < CORE && value.code && !code) code = value.code;
+        // The first core failure that reported a status decides the code: a 5xx and a 4xx
+        // are UNKNOWN, a dead network is OFFLINE. Without this a 500 read as offline.
+        if (index < CORE && value.status && !status) status = value.status;
+      }
+      return null;
+    }
+    // Only a real body counts as a summary answer: a refusal is never cached as "ok".
+    if (index < CORE) answered += 1;
+    return value.json;
   });
 
   if (auth) throw { code: 'AUTH_REQUIRED' };
-  if (!answered) throw { code: errorCodeFor(status) };
+  if (!answered) {
+    // A refused core is the server saying no, which is not the blocked-fetch permission
+    // error: only that one asks the user to allow Internet for the app.
+    throw { code: refusedCore >= CORE ? 'UNKNOWN' : (code || errorCodeFor(status)) };
+  }
 
   // Device names are a union of what the watch has seen. An empty heart result refreshes
   // nothing, so it must not wipe the list the settings page already offers.
   var devices = bodies[3] ? collectDevices(bodies[3]) : [];
-  if (devices.length) saveDevices(devices);
+  // Not written for a switched account: the caller drops the rest of this result.
+  if (devices.length && !accountChanged(epoch)) saveDevices(devices);
 
   var zones = parseActiveZoneParts(bodies[1]);
   var sleep = parseSleep(bodies[2]);
   var temperature = parseSleepTemperature(bodies[6]);
+  var spo2 = parseDailySpo2(bodies[5]);
   var exercise = parseExerciseDays(bodies[17], now);
-  var spo2Device = pointDevice((bodies[5] || {}).dataPoints && bodies[5].dataPoints[0]);
-  var temperatureDevice = pointDevice(
-    (bodies[6] || {}).dataPoints && bodies[6].dataPoints[0]);
+  // Fallback provenance follows the reading that is actually shown, never a device on a
+  // point that carried no value. It is a display string, so it takes the 20-character cap.
+  var vitalsSource = '';
+  if (spo2 !== null) {
+    vitalsSource = deviceName((bodies[5] || {}).dataPoints && bodies[5].dataPoints[0]);
+  } else if (temperature.nightly !== null) {
+    vitalsSource = deviceName((bodies[6] || {}).dataPoints && bodies[6].dataPoints[0]);
+  }
   return {
     stale: failed,
-    // Every request, core and optional, succeeded. Only then is detection trustworthy.
-    complete: complete,
+    // Every core request came back with a body. A 403 is a refusal, not a reading.
+    coreOk: coreOk,
+    // One real core answer is enough to detect; a refused core metric only makes its own
+    // metric unavailable instead of blocking every other one.
+    detectionReady: answered > 0,
+    // Metrics a transient failure left unknown: detection keeps them enabled and retries.
+    pendingMetrics: pending,
     values: {
       steps: parseSteps(bodies[0]),
       activeZoneMinutes: zones ? zones.total : null,
@@ -920,8 +1321,8 @@ async function loadSummary(token, now, settings) {
       heartSource: parseHeartSource(bodies[3], device),
       restingSource: parseRestingSource(bodies[4], device),
       // Only a fallback name for the provenance line; heart sources always win.
-      vitalsSource: spo2Device || temperatureDevice,
-      spo2: parseDailySpo2(bodies[5]),
+      vitalsSource: vitalsSource,
+      spo2: spo2,
       skinTemp: temperature.nightly,
       skinTempDelta: temperature.delta,
       distanceM: parseDistanceMetres(bodies[7]),
@@ -940,9 +1341,12 @@ async function loadSummary(token, now, settings) {
   };
 }
 
-/** Which metrics the last successful fetch actually produced, in METRIC_KEYS shape. */
-function detectMetrics(values) {
-  return {
+/**
+ * Which metrics the last successful fetch actually produced, in METRIC_KEYS shape. A metric
+ * listed in [pending] failed transiently, so it stays enabled rather than recording absence.
+ */
+function detectMetrics(values, pending) {
+  var detected = {
     distance: values.distanceM !== null && values.distanceM !== undefined,
     floors: values.floors !== null && values.floors !== undefined,
     active_minutes: values.activeMinutes !== null && values.activeMinutes !== undefined,
@@ -965,6 +1369,12 @@ function detectMetrics(values) {
     active_hours: values.activeHours !== null && values.activeHours !== undefined,
     exercise_days: values.exerciseDays !== null && values.exerciseDays !== undefined,
   };
+  if (pending) {
+    Object.keys(pending).forEach(function (key) {
+      if (key in detected) detected[key] = true;
+    });
+  }
+  return detected;
 }
 
 function saveDetected(metrics) {
@@ -990,10 +1400,24 @@ function readDetected() {
  * account actually returned. After that the object exists and the user's choice is never
  * touched again.
  */
-function ensureMetrics(settings, values) {
+function ensureMetrics(settings, values, pending) {
   if (settings.metrics !== undefined) return settings;
-  settings.metrics = detectMetrics(values);
-  writeSettings(settings);
+  settings.metrics = detectMetrics(values, pending);
+  // Merged into a fresh read: a settings save that landed during the fetch must not be
+  // reverted to the snapshot taken before it, and an explicit metrics choice wins.
+  var fresh = readSettings();
+  if (fresh.metrics === undefined) {
+    fresh.metrics = settings.metrics;
+    writeSettings(fresh);
+  }
+  return settings;
+}
+
+/** First-run availability detection, gated on at least one real core answer. */
+function detectOnCore(settings, summary) {
+  if (!summary.detectionReady) return settings;
+  ensureMetrics(settings, summary.values, summary.pendingMetrics);
+  saveDetected(detectMetrics(summary.values, summary.pendingMetrics));
   return settings;
 }
 
@@ -1001,12 +1425,28 @@ function numericProperty(value, unit, text) {
   return { numericValue: { value: value, unit: unit }, shortText: { text: text } };
 }
 
+/** Epoch seconds at local midnight: the first hour of the heart line. */
+function heartSeriesStart(ms) {
+  var date = new Date(ms);
+  date.setHours(0, 0, 0, 0);
+  return Math.floor(date.getTime() / 1000);
+}
+
+/** 0 auto, 1 metric, 2 imperial, as the watch's Units setting and the settings page expect. */
+function unitsProperty(resolved) {
+  var value = wholeInRange(resolved, 0, 2, 0);
+  return {
+    numericValue: { value: value, max: 2 },
+    shortText: { text: value === 1 ? 'metric' : value === 2 ? 'imperial' : 'auto' },
+  };
+}
+
 function known(value) {
   return value !== null && value !== undefined;
 }
 
 /** The user's configured goal, never a Google value. */
-function buildProperties(values, goal, status, updatedAtMs, hoursGoal) {
+function buildProperties(values, goal, status, updatedAtMs, hoursGoal, units) {
   var hoursToReach = hoursGoal || DEFAULT_ACTIVE_HOURS_GOAL;
   var properties = {};
   if (values.steps !== null) {
@@ -1075,8 +1515,18 @@ function buildProperties(values, goal, status, updatedAtMs, hoursGoal) {
       shortText: { text: (values.respiratoryRate / 10).toFixed(1) + '/min' },
     };
   }
-  if (Array.isArray(values.heartSeries) && values.heartSeries.some(function (bpm) { return bpm > 0; })) {
-    properties.heart_series = { longText: { text: seriesHex(values.heartSeries) } };
+  if (Array.isArray(values.heartSeries)) {
+    // A successful series request always emits the line, even an all-zero day; only a
+    // failed request is null and omitted.
+    var hourly = heartSeriesValues(values.heartSeries);
+    properties.heart_series = {
+      longText: { text: seriesHex(hourly) },
+      series: {
+        start: heartSeriesStart(updatedAtMs),
+        stepSec: 3600,
+        numericValue: { values: hourly, unit: 'bpm' },
+      },
+    };
   }
   if (known(values.hrv)) {
     properties.hrv = numericProperty(values.hrv, 'milliseconds', values.hrv + ' ms');
@@ -1142,6 +1592,8 @@ function buildProperties(values, goal, status, updatedAtMs, hoursGoal) {
     shortText: { text: localTime(updatedAtMs) },
   };
   properties.status = { shortText: { text: status } };
+  // Resolved once per fetch: a preference the bridge can read, or auto for the locale.
+  properties.units = unitsProperty(units);
   return properties;
 }
 
@@ -1165,8 +1617,15 @@ function summaryText(values) {
 
 // ---------------------------------------------------------------- handlers
 
+/** The reply for a request whose account switched while it was in flight. */
+function switchedReply(respond) {
+  respond.error('AUTH_REQUIRED', 'Account changed.');
+}
+
 if (typeof Pebble !== 'undefined') {
   Pebble.registerSourceHandler(async function (request, respond) {
+    // Everything below may write account state; the account must still be this one then.
+    var startEpoch = accountEpoch();
     var token = '';
     try {
       token = await ensureAccessToken();
@@ -1180,31 +1639,37 @@ if (typeof Pebble !== 'undefined') {
 
     var now = Date.now();
     var settings = readSettings();
+    var units = await resolveUnits(settings);
+    if (accountChanged(startEpoch)) {
+      switchedReply(respond);
+      return;
+    }
     var key = cacheKey(now, settings.heartDevice);
     var cached = getCached(key, now, false);
     if (cached) {
-      // Cached readings skip the API, so remember the devices they came from here.
-      addDevice(cached.values.heartSource);
-      addDevice(cached.values.restingSource);
-      // The goal is rebuilt from its current setting; the readings are as cached.
-      var age = now - cached.updatedAtMs;
-      var cachedStatus = age > STALE_MS ? 'stale' : 'ok';
-      respond.data(envelope(buildProperties(cached.values, stepGoal(), cachedStatus,
-        cached.updatedAtMs, settings.activeHoursGoal)));
+      // The goal and units are rebuilt from their current settings; the readings are cached.
+      var age = now - cached.value.updatedAtMs;
+      var cachedStatus = cached.stale || age > STALE_MS ? 'stale' : 'ok';
+      respond.data(envelope(buildProperties(cached.value.values, stepGoal(), cachedStatus,
+        cached.value.updatedAtMs, settings.activeHoursGoal, units)));
       return;
     }
 
     try {
-      var summary = await loadSummary(token, now, settings);
-      // Detection runs on a fresh, fully answered fetch only. Anything less leaves metrics
-      // undefined so the next refresh retries.
-      if (summary.complete) {
-        ensureMetrics(settings, summary.values);
-        saveDetected(detectMetrics(summary.values));
+      var summary = await loadSummary(token, now, settings, startEpoch);
+      // A switch during the fetch owns none of these readings: no detection, no cache, no
+      // reply built from the old account.
+      if (accountChanged(startEpoch)) {
+        switchedReply(respond);
+        return;
       }
+      // Detection needs only the core requests, so one missing optional metric cannot keep
+      // settings.metrics undefined for ever.
+      detectOnCore(settings, summary);
       var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok',
-        now, settings.activeHoursGoal);
-      if (!summary.stale) cacheWrite(key, { values: summary.values, updatedAtMs: now }, now);
+        now, settings.activeHoursGoal, units);
+      // Partial summaries are cached too, so a manual refresh is not repeated per cycle.
+      cacheWrite(key, { values: summary.values, updatedAtMs: now }, now, summary.stale);
       respond.data(envelope(properties));
     } catch (error) {
       respond.error((error && error.code) || 'UNKNOWN');
@@ -1216,6 +1681,7 @@ if (typeof Pebble !== 'undefined') {
       respond.error('INVALID_REQUEST', 'Unsupported Google Health action.');
       return;
     }
+    var startEpoch = accountEpoch();
     var token = '';
     try {
       token = await ensureAccessToken();
@@ -1226,18 +1692,23 @@ if (typeof Pebble !== 'undefined') {
       respond.error('AUTH_REQUIRED', 'Connect Google Health in settings.');
       return;
     }
+    if (accountChanged(startEpoch)) {
+      switchedReply(respond);
+      return;
+    }
 
     var now = Date.now();
     var settings = readSettings();
+    var units = await resolveUnits(settings);
     try {
-      var summary = await loadSummary(token, now, settings);
-      if (summary.complete) {
-        ensureMetrics(settings, summary.values);
-        saveDetected(detectMetrics(summary.values));
+      var summary = await loadSummary(token, now, settings, startEpoch);
+      if (accountChanged(startEpoch)) {
+        switchedReply(respond);
+        return;
       }
-      if (!summary.stale) {
-        cacheWrite(cacheKey(now, settings.heartDevice), { values: summary.values, updatedAtMs: now }, now);
-      }
+      detectOnCore(settings, summary);
+      cacheWrite(cacheKey(now, settings.heartDevice),
+        { values: summary.values, updatedAtMs: now }, now, summary.stale);
       // Subscribers get the new readings now rather than at their next interval.
       Pebble.refreshSources([SOURCE]);
       respond.ok({ text: summaryText(summary.values), refreshed: [SOURCE] });
@@ -1247,11 +1718,9 @@ if (typeof Pebble !== 'undefined') {
   });
 
   async function statusReply() {
-    var connected = false;
-    try {
-      connected = (await secureItem(TOKEN_KEY)).length > 0;
-    } catch (e) {}
-    var expiresAt = Number(localStorage.getItem(EXPIRES_KEY));
+    var epoch = accountEpoch();
+    var bundle = await readTokenBundle(epoch);
+    var connected = !!bundle.accessToken;
     // Settings can be opened before the first refresh, leaving the device list empty.
     // One heart sample list fills it; the result is remembered for next time.
     if (connected && !readDevices().length) {
@@ -1260,13 +1729,17 @@ if (typeof Pebble !== 'undefined') {
         if (token) {
           var result = await apiRequest(token, 'GET', heartRateQuery(Date.now()));
           var names = result.ok ? collectDevices(result.json) : [];
-          if (names.length) saveDevices(names);
+          // A switch during the request makes these names the old account's.
+          if (names.length && !accountChanged(epoch)) saveDevices(names);
         }
       } catch (e) {}
     }
+    // Read the connection state last: an overlapping connect or disconnect may have landed
+    // while the devices loaded, and the reply must describe the account that is current now.
+    var current = await readTokenBundle(accountEpoch());
     return {
-      connected: connected,
-      expiresAt: isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
+      connected: !!current.accessToken,
+      expiresAt: current.expiresAt > 0 ? current.expiresAt : null,
       stepGoal: stepGoal(),
       settings: readSettings(),
       devices: readDevices(),
@@ -1275,40 +1748,99 @@ if (typeof Pebble !== 'undefined') {
   }
 
   function pushStatus() {
-    if (typeof Pebble.sendConfigMessage !== 'function') return;
-    statusReply().then(function (reply) { Pebble.sendConfigMessage(reply); }, function () {});
+    if (typeof Pebble === 'undefined' || typeof Pebble.sendConfigMessage !== 'function') return;
+    statusReply().then(function (reply) {
+      // The config page can be gone by the time the reply is ready, and a failed send must
+      // not become an unhandled rejection.
+      if (typeof Pebble === 'undefined' || typeof Pebble.sendConfigMessage !== 'function') return;
+      Pebble.sendConfigMessage(reply);
+    }, function () {});
   }
 
   Pebble.registerConfigHandler(async function (message, respond) {
     switch (message && message.type) {
       case 'connect': {
-        var bundle;
+        // The prior account's bundle, read before anything moves, so the account the user
+        // started on stays readable while they decide. The read also migrates legacy keys.
+        var priorEpoch = accountEpoch();
+        var priorBundle = emptyBundle();
+        try { priorBundle = await readTokenBundle(priorEpoch); } catch (e) {}
+        // The claim epoch is where that bundle is held over during the authorize, and it tells
+        // every request that the account is in the middle of changing.
+        bumpAccountEpoch();
+        var claimedEpoch = accountEpoch();
+        await holdTokenBundle(claimedEpoch, priorBundle);
+        var switchEpoch = 0;
         try {
-          bundle = await Pebble.oauth.authorize(OAUTH_SLUG);
+          // The authorize waits on the user and has no timeout, so it runs outside the lock:
+          // a disconnect must never queue behind it. Nothing is replaced until the lock is held.
+          var authorized = await Pebble.oauth.authorize(OAUTH_SLUG);
+          await withTokenLock(async function () {
+            // Another instance may have connected or disconnected while the user decided.
+            if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
+            // The bundle must sit under the epoch readers use, so the bump comes first. If
+            // this bump fails, switchEpoch stays equal to claimedEpoch, and the cleanup below
+            // must not remove the bundle that is about to be the new account's only copy.
+            bumpAccountEpoch();
+            switchEpoch = accountEpoch();
+            // Replace, never merge: an authorize belongs to exactly one account.
+            await writeTokenBundle(switchEpoch,
+              bundleFromResponse(authorized, null, { replaceBroker: true }));
+            // A switch during the write left this bundle on a key nothing reads.
+            if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
+            // A new account owns none of the old account's readings, devices or detection.
+            // A storage failure here must not cost the user the reply.
+            try { clearAccountState(); } catch (e) {}
+            // Best-effort cleanup of the epochs this switch superseded, never of switchEpoch.
+            if (priorEpoch !== switchEpoch) await removeTokenBundle(priorEpoch);
+            if (claimedEpoch !== switchEpoch) await removeTokenBundle(claimedEpoch);
+            await removeLegacyTokens();
+          });
         } catch (error) {
-          respond({ connected: false, error: 'Could not connect Google Health.' });
+          // No epoch rewind: the prior account goes back under the epoch that is current, and
+          // only while this connect still owns it. Another switch keeps the epoch it took.
+          var restoreEpoch = accountEpoch();
+          if (restoreEpoch === claimedEpoch || restoreEpoch === switchEpoch) {
+            await holdTokenBundle(restoreEpoch, priorBundle);
+          }
+          var stillConnected = false;
+          try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
+          // The truth about the account, not a bare failure: a cancelled authorize leaves the
+          // account it started on connected.
+          respond({ connected: stillConnected, error: 'Could not connect Google Health.' });
+          pushStatus();
           return;
         }
-        try {
-          await saveTokenBundle(bundle);
-        } catch (error) {
-          respond({ connected: false, error: 'Google returned no access token.' });
-          return;
-        }
-        clearCache();
         Pebble.refreshSources([SOURCE]);
         respond({ connected: true, stepGoal: stepGoal() });
         pushStatus();
         return;
       }
 
-      case 'disconnect':
-        await clearTokens();
-        clearCache();
+      case 'disconnect': {
+        // Account-scoped state goes first, and neither step may silence the reply. The epoch
+        // moves before the lock so an in-flight refresh aborts rather than signing back in.
+        var heldEpoch = accountEpoch();
+        bumpAccountEpoch();
+        var switchedEpoch = accountEpoch();
+        try { clearAccountState(); } catch (e) {}
+        try {
+          await withTokenLock(async function () {
+            // Only this account's keys: the epoch that held its bundle, and the switch's own
+            // epoch. Another account's bundle is a different key and is never named here.
+            await removeTokenBundle(heldEpoch);
+            if (switchedEpoch !== heldEpoch) await removeTokenBundle(switchedEpoch);
+            await removeLegacyTokens();
+            // Same second bump as connect: a request that started while the switch was in
+            // flight must fail its final check, not answer the old account's readings.
+            bumpAccountEpoch();
+          });
+        } catch (e) {}
         Pebble.refreshSources([SOURCE]);
         respond({ connected: false, stepGoal: stepGoal() });
         pushStatus();
         return;
+      }
 
       case 'setGoal': {
         var goal = Number(message.value);
@@ -1332,6 +1864,7 @@ if (typeof Pebble !== 'undefined') {
           respond({ ok: false, error: 'Invalid settings.' });
           return;
         }
+        var before = readSettings();
         var saved;
         try {
           saved = normalizeSettings(message.settings);
@@ -1340,8 +1873,10 @@ if (typeof Pebble !== 'undefined') {
           respond({ ok: false, error: 'Could not save settings.' });
           return;
         }
-        // A cached summary belongs to the old filter; drop it and refetch now.
-        clearCache();
+        // Only a change to what the plugin fetches needs the cache dropped; a display-only
+        // setting must not cost a fresh API round.
+        if (needsRefetch(before, saved)) clearCache();
+        // Display-only changes still have to reach the watch now, not in 300 seconds.
         Pebble.refreshSources([SOURCE]);
         respond({ ok: true, settings: saved });
         return;
@@ -1376,12 +1911,29 @@ if (typeof module !== 'undefined' && module.exports) {
     METRIC_KEYS: METRIC_KEYS,
     normalizeMetrics: normalizeMetrics,
     metricsMask: metricsMask,
+    needsRefetch: needsRefetch,
     readDevices: readDevices,
     saveDevices: saveDevices,
     collectDevices: collectDevices,
+    resolveUnits: resolveUnits,
+    unitsFromPreference: unitsFromPreference,
     cacheKey: cacheKey,
     getCached: getCached,
     cacheWrite: cacheWrite,
+    clearAccountState: clearAccountState,
+    accountEpoch: accountEpoch,
+    bumpAccountEpoch: bumpAccountEpoch,
+    withTimeout: withTimeout,
+    saneTime: saneTime,
+    saneDate: saneDate,
+    tokenKey: tokenKey,
+    readTokenBundle: readTokenBundle,
+    writeTokenBundle: writeTokenBundle,
+    removeTokenBundle: removeTokenBundle,
+    removeLegacyTokens: removeLegacyTokens,
+    bundleFromResponse: bundleFromResponse,
+    ensureAccessToken: ensureAccessToken,
+    apiRequest: apiRequest,
     errorCodeFor: errorCodeFor,
     heartRateQuery: heartRateQuery,
     heartSeriesQuery: heartSeriesQuery,
@@ -1407,6 +1959,10 @@ if (typeof module !== 'undefined' && module.exports) {
     hourlyStepsQuery: hourlyStepsQuery,
     exerciseDaysQuery: exerciseDaysQuery,
     detectMetrics: detectMetrics,
+    detectOnCore: detectOnCore,
+    ensureMetrics: ensureMetrics,
+    loadSummary: loadSummary,
+    heartSeriesStart: heartSeriesStart,
     parseLatestHeartRate: parseLatestHeartRate,
     parseRestingHeartRate: parseRestingHeartRate,
     parseHeartSeries: parseHeartSeries,

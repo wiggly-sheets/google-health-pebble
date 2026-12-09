@@ -3,6 +3,7 @@
   "author": "Zeb",
   "version": "0.7.0",
   "private": true,
+  "license": "MIT",
   "keywords": [
     "pebble-app"
   ],
@@ -223,9 +224,25 @@
               "shortText"
             ],
             "heart_series": [
-              "longText"
+              "longText",
+              "series.numericValue"
             ],
             "resting_source": [
+              "shortText"
+            ],
+            "active_hours": [
+              "numericValue",
+              "shortText"
+            ],
+            "active_hours_goal": [
+              "numericValue"
+            ],
+            "exercise_days": [
+              "numericValue",
+              "shortText"
+            ],
+            "units": [
+              "numericValue",
               "shortText"
             ]
           },

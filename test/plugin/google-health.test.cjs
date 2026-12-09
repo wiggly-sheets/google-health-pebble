@@ -62,12 +62,14 @@ test('active zone minutes: no zones at all is no reading', () => {
   assert.strictEqual(health.parseActiveZoneMinutes({ rollupDataPoints: [] }), null);
 });
 
-test('sleep: the most recent sleep gives minutes asleep and a rounded efficiency', () => {
+test('sleep: without a main sleep flag the longest period gives the reading', () => {
+  // The fixture carries no metadata.mainSleep, so the longer period night wins even though it
+  // is the older one. Real reconciled data always marks the main sleep.
   assert.deepStrictEqual(health.parseSleep(sleepFixture), {
-    minutes: 412,
-    efficiency: 91,
-    stages: { deep: 88, light: 196, rem: 104, awake: 40 },
-    minutesAwake: 40,
+    minutes: 401,
+    efficiency: 86,
+    stages: { deep: 80, light: 190, rem: 99, awake: 65 },
+    minutesAwake: 65,
   });
 });
 
@@ -108,11 +110,12 @@ test('sleep: a zero or negative sleep period gives no efficiency', () => {
   }
 });
 
-test('sleep: the latest sleep wins even when the list is oldest first', () => {
+test('sleep: the longest session wins, whatever the list order', () => {
+  // The older night is the longer one, so "latest wins" and "longest wins" disagree here.
   const body = {
     dataPoints: [
-      { sleep: { interval: { startTime: '2026-12-06T23:00:00Z', endTime: '2026-12-07T07:00:00Z' }, summary: { minutesAsleep: '400' } } },
-      { sleep: { interval: { startTime: '2026-12-07T23:00:00Z', endTime: '2026-12-08T07:00:00Z' }, summary: { minutesAsleep: '450' } } },
+      { sleep: { interval: { startTime: '2026-12-06T23:00:00Z', endTime: '2026-12-07T07:00:00Z' }, summary: { minutesAsleep: '450' } } },
+      { sleep: { interval: { startTime: '2026-12-07T23:00:00Z', endTime: '2026-12-08T06:00:00Z' }, summary: { minutesAsleep: '400' } } },
     ],
   };
   assert.deepStrictEqual(health.parseSleep(body), {
@@ -126,13 +129,43 @@ test('sleep: the latest sleep wins even when the list is oldest first', () => {
 test('sleep: a later nap does not displace the night before it', () => {
   const body = {
     dataPoints: [
-      { sleep: { interval: { startTime: '2026-12-07T23:00:00Z', endTime: '2026-12-08T07:00:00Z' }, summary: { minutesAsleep: '450' } } },
+      { sleep: { metadata: { mainSleep: true }, interval: { startTime: '2026-12-07T23:00:00Z', endTime: '2026-12-08T07:00:00Z' }, summary: { minutesAsleep: '450' } } },
       { sleep: { interval: { startTime: '2026-12-08T13:00:00Z', endTime: '2026-12-08T13:30:00Z' }, summary: { minutesAsleep: '25' } } },
     ],
   };
   assert.deepStrictEqual(health.parseSleep(body), {
-    minutes: 25,
+    minutes: 450,
     efficiency: null,
+    stages: { deep: null, light: null, rem: null, awake: null },
+    minutesAwake: null,
+  });
+});
+
+test('sleep: a nap never wins, even when it is the longer session', () => {
+  const body = {
+    dataPoints: [
+      { sleep: { metadata: { mainSleep: true }, interval: { endTime: '2026-12-08T07:00:00Z' }, summary: { minutesAsleep: '410', minutesInSleepPeriod: '470' } } },
+      { sleep: { interval: { endTime: '2026-12-08T15:00:00Z' }, summary: { minutesAsleep: '95', minutesInSleepPeriod: '700' } } },
+    ],
+  };
+  assert.deepStrictEqual(health.parseSleep(body), {
+    minutes: 410,
+    efficiency: 87,
+    stages: { deep: null, light: null, rem: null, awake: null },
+    minutesAwake: null,
+  });
+});
+
+test('sleep: without a main sleep the longest session wins, not the latest', () => {
+  const body = {
+    dataPoints: [
+      { sleep: { interval: { endTime: '2026-12-08T07:00:00Z' }, summary: { minutesAsleep: '450', minutesInSleepPeriod: '500' } } },
+      { sleep: { interval: { endTime: '2026-12-08T14:00:00Z' }, summary: { minutesAsleep: '30' } } },
+    ],
+  };
+  assert.deepStrictEqual(health.parseSleep(body), {
+    minutes: 450,
+    efficiency: 90,
     stages: { deep: null, light: null, rem: null, awake: null },
     minutesAwake: null,
   });
@@ -175,6 +208,42 @@ test('resting heart rate: the most recent date wins', () => {
   assert.strictEqual(health.parseRestingHeartRate({ dataPoints: [] }), null);
 });
 
+test('heart rate: junk times, a zero or a negative bpm, or an implausible year never wins', () => {
+  const body = {
+    dataPoints: [
+      { heartRate: { sampleTime: { physicalTime: '2026-12-08T10:00:00Z' }, beatsPerMinute: '61' } },
+      // Sorts after the good time as a string, which is what made it win before.
+      { heartRate: { sampleTime: { physicalTime: 'zzz' }, beatsPerMinute: '150' } },
+      { heartRate: { sampleTime: { physicalTime: '2026-12-08T11:00:00Z' }, beatsPerMinute: '0' } },
+      { heartRate: { sampleTime: { physicalTime: '2026-12-08T12:00:00Z' }, beatsPerMinute: '-4' } },
+      { heartRate: { sampleTime: { physicalTime: '1999-12-08T10:00:00Z' }, beatsPerMinute: '140' } },
+      { heartRate: { sampleTime: { physicalTime: '9999-12-31T00:00:00Z' }, beatsPerMinute: '160' } },
+    ],
+  };
+  assert.strictEqual(health.parseLatestHeartRate(body), 61);
+  assert.strictEqual(health.parseHeartSource(body), '');
+});
+
+test('resting heart rate: an implausible date or bpm never wins', () => {
+  const point = (year, month, day, bpm, device) => ({
+    dataSource: { device: { displayName: device } },
+    dailyRestingHeartRate: { date: { year, month, day }, beatsPerMinute: String(bpm) },
+  });
+  const body = {
+    dataPoints: [
+      point(2026, 12, 7, 57, 'Fitbit Air'),
+      point(2026, 13, 7, 80, 'Bad Month'),
+      point(2026, 2, 31, 81, 'Bad Day'),
+      point(1999, 12, 8, 82, 'Too Old'),
+      point(2999, 1, 1, 83, 'Too New'),
+      point(2026, 12, 8, 0, 'Zero'),
+      point(2026, 12, 8, -3, 'Negative'),
+    ],
+  };
+  assert.strictEqual(health.parseRestingHeartRate(body), 57);
+  assert.strictEqual(health.parseRestingSource(body), 'Fitbit Air');
+});
+
 test('shouldRefresh: a token within 60 seconds of expiry is refreshed', () => {
   const now = 1000000;
   assert.strictEqual(health.shouldRefresh(now + 60000, now), true);
@@ -200,7 +269,8 @@ test('cache: a fresh entry is returned', () => {
     const now = 10000000;
     const value = { values: { steps: 1 }, updatedAtMs: now };
     health.cacheWrite('gh.summary:2026-12-08', value, now);
-    assert.deepStrictEqual(health.getCached('gh.summary:2026-12-08', now + 300000 - 1, false), value);
+    assert.deepStrictEqual(health.getCached('gh.summary:2026-12-08', now + 300000 - 1, false),
+      { value: value, stale: false });
   } finally {
     delete global.localStorage;
   }
@@ -365,14 +435,15 @@ test('sleep stages: absent stages are null and minutesAwake falls back to AWAKE'
   assert.strictEqual(health.parseSleep(fallback).stages.light, null);
 });
 
-test('sleep stages: stages come from the latest sleep only', () => {
+test('sleep stages: stages come from the chosen session, not the newest one', () => {
   const body = {
     dataPoints: [
       {
         sleep: {
-          interval: { endTime: '2026-12-08T07:00:00Z' },
+          interval: { endTime: '2026-12-07T07:00:00Z' },
           summary: {
             minutesAsleep: '450',
+            minutesInSleepPeriod: '470',
             stagesSummary: [
               { type: 'LIGHT', minutes: '200' },
               { type: 'DEEP', minutes: '90' },
@@ -384,9 +455,10 @@ test('sleep stages: stages come from the latest sleep only', () => {
       },
       {
         sleep: {
-          interval: { endTime: '2026-12-07T07:00:00Z' },
+          interval: { endTime: '2026-12-08T07:00:00Z' },
           summary: {
             minutesAsleep: '400',
+            minutesInSleepPeriod: '410',
             stagesSummary: [{ type: 'LIGHT', minutes: '999', count: 1 }],
           },
         },
@@ -722,13 +794,15 @@ test('queries: the newer daily types use pageSize=1 and no filter where specifie
     /daily_sleep_temperature_derivations\.date >= "2026-12-02"/);
 });
 test('heart series: today buckets by local hour, other days and blanks ignored', () => {
+  // Local wall-clock times, so the test holds in every time zone.
   const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute, 0).toISOString();
   const body = {
     dataPoints: [
-      { heartRate: { sampleTime: { physicalTime: '2026-12-08T09:00:00Z' }, beatsPerMinute: '60' } },
-      { heartRate: { sampleTime: { physicalTime: '2026-12-08T09:30:00Z' }, beatsPerMinute: '70' } },
-      { heartRate: { sampleTime: { physicalTime: '2026-12-07T09:00:00Z' }, beatsPerMinute: '99' } },
-      { heartRate: { sampleTime: { physicalTime: '2026-12-08T10:00:00Z' }, beatsPerMinute: 'not a number' } },
+      { heartRate: { sampleTime: { physicalTime: at(8, 9, 0) }, beatsPerMinute: '60' } },
+      { heartRate: { sampleTime: { physicalTime: at(8, 9, 30) }, beatsPerMinute: '70' } },
+      { heartRate: { sampleTime: { physicalTime: at(7, 9, 0) }, beatsPerMinute: '99' } },
+      { heartRate: { sampleTime: { physicalTime: at(8, 10, 0) }, beatsPerMinute: 'not a number' } },
       { heartRate: {} },
       {},
     ],
@@ -736,19 +810,22 @@ test('heart series: today buckets by local hour, other days and blanks ignored',
 
   const series = health.parseHeartSeries(body, now);
   assert.strictEqual(series.length, 24);
-  const hour = new Date('2026-12-08T09:00:00Z').getHours();
-  assert.strictEqual(series[hour], 65);
+  assert.strictEqual(series[9], 65);
   assert.strictEqual(series.filter((bpm) => bpm > 0).length, 1);
-  assert.strictEqual(health.parseHeartSeries({}, now).every((bpm) => bpm === 0), true);
+  // A missing body is a failed request, an empty list is a real all-zero day.
+  assert.strictEqual(health.parseHeartSeries({}, now), null);
+  assert.strictEqual(health.parseHeartSeries(null, now), null);
+  assert.deepStrictEqual(health.parseHeartSeries({ dataPoints: [] }, now), new Array(24).fill(0));
 });
 
 test('heart series: the device filter applies to the line as well', () => {
   const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  const thisMorning = new Date(2026, 11, 8, 8, 0, 0).toISOString();
   const body = {
     dataPoints: [
-      { heartRate: { sampleTime: { physicalTime: '2026-12-08T08:00:00Z' }, beatsPerMinute: '70' },
+      { heartRate: { sampleTime: { physicalTime: thisMorning }, beatsPerMinute: '70' },
         dataSource: { device: { displayName: 'Fitbit Air' } } },
-      { heartRate: { sampleTime: { physicalTime: '2026-12-08T08:00:00Z' }, beatsPerMinute: '120' },
+      { heartRate: { sampleTime: { physicalTime: thisMorning }, beatsPerMinute: '120' },
         dataSource: { device: { displayName: 'Watch' } } },
     ],
   };
@@ -771,10 +848,48 @@ test('heart series: encodes as 24 hex bytes and only ships when a reading exists
   assert.strictEqual(withSeries.heart_series.longText.text, health.seriesHex(series));
 });
 
+test('heart series: a successful empty day still emits 24 zero hours', () => {
+  const series = new Array(24).fill(0);
+  const properties = health.buildProperties({ heartSeries: series }, 10000, 'ok', Date.now());
+  assert.deepStrictEqual(properties.heart_series.numericValue, undefined);
+  assert.deepStrictEqual(properties.heart_series.series.numericValue,
+    { values: series, unit: 'bpm' });
+  assert.strictEqual(properties.heart_series.longText.text, '0'.repeat(48));
+  assert.strictEqual(properties.heart_series.series.numericValue.values.length, 24);
+});
+
+test('heart series: an empty successful day ships an all-zero line, not an omission', () => {
+  const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  const series = health.parseHeartSeries({ dataPoints: [] }, now);
+  assert.deepStrictEqual(series, new Array(24).fill(0));
+  const properties = health.buildProperties({ heartSeries: series }, 10000, 'ok', now);
+  assert.strictEqual(properties.heart_series.longText.text, '0'.repeat(48));
+  assert.deepStrictEqual(properties.heart_series.series.numericValue.values,
+    new Array(24).fill(0));
+});
+
+test('heart series: the series starts at local midnight with one-hour steps', () => {
+  const series = new Array(24).fill(0);
+  series[9] = 71;
+  const when = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  const properties = health.buildProperties({ heartSeries: series }, 10000, 'ok', when);
+  const startOfDay = new Date(2026, 11, 8, 0, 0, 0).getTime();
+
+  assert.strictEqual(health.heartSeriesStart(when), Math.floor(startOfDay / 1000));
+  assert.deepStrictEqual(properties.heart_series.series, {
+    start: Math.floor(startOfDay / 1000),
+    stepSec: 3600,
+    numericValue: { values: series, unit: 'bpm' },
+  });
+});
+
 test('queries: the heart series asks for today only, at list page size', () => {
   const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  // Local midnight, whatever UTC moment that is in this time zone.
+  const midnight = new Date(2026, 11, 8, 0, 0, 0).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const query = decodeURIComponent(health.heartSeriesQuery(now));
-  assert.match(query, /heart_rate\.sample_time\.physical_time >= "2026-12-08T/);
+  assert.ok(query.indexOf('heart_rate.sample_time.physical_time >= "' + midnight + '"') > 0,
+    'the window starts at local midnight: ' + query);
   assert.match(query, /pageSize=1000/);
 });
 
@@ -914,5 +1029,621 @@ test('queries: exercise asks for civil start times since Monday, with no zone', 
   assert.match(query, /exercise\.interval\.civil_start_time >= "2026-12-07T00:00:00"/);
   assert.doesNotMatch(query, /T00:00:00Z/);
   assert.match(query, /pageSize=100/);
+});
+
+// ------------------------------------------------------------------ network and detection
+
+const originalFetch = global.fetch;
+
+/** fetch stub: fail(url) returns a status to fail with, body(url) returns JSON. */
+function mockApi(fail, body) {
+  const calls = [];
+  global.fetch = async (url) => {
+    calls.push(String(url));
+    const status = fail ? fail(String(url)) || 0 : 0;
+    if (status) return { ok: false, status, json: async () => null };
+    return { ok: true, status: 200, json: async () => (body ? body(String(url)) : {}) };
+  };
+  return calls;
+}
+
+function clearApi() {
+  global.fetch = originalFetch;
+  delete global.localStorage;
+}
+
+test('errors: a blocked fetch reports PERMISSION_DENIED, not offline', async () => {
+  global.fetch = async () => {
+    const error = new Error('blocked');
+    error.name = 'NotAllowedError';
+    throw error;
+  };
+  try {
+    assert.deepStrictEqual(await health.apiRequest('token', 'GET', '/v4/test'),
+      { ok: false, status: 0, code: 'PERMISSION_DENIED', json: null });
+    assert.strictEqual(health.errorCodeFor('PERMISSION_DENIED'), 'PERMISSION_DENIED');
+
+    global.fetch = async () => {
+      const error = new Error('denied');
+      error.name = 'PermissionDeniedError';
+      throw error;
+    };
+    assert.strictEqual((await health.apiRequest('token', 'GET', '/v4/test')).code,
+      'PERMISSION_DENIED');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('detection: a refused optional metric is recorded as unavailable', async () => {
+  global.localStorage = fakeStorage();
+  mockApi((url) => (url.includes('daily-oxygen-saturation') ? 403 : 0));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+
+    assert.strictEqual(summary.coreOk, true);
+    assert.strictEqual(summary.detectionReady, true);
+    assert.strictEqual(summary.stale, false);
+    health.detectOnCore(settings, summary);
+    assert.deepStrictEqual(health.readSettings().metrics, health.detectMetrics(summary.values));
+    assert.strictEqual(health.readSettings().metrics.spo2, false);
+  } finally {
+    clearApi();
+  }
+});
+
+test('detection: a settings save during the first fetch is not reverted', async () => {
+  global.localStorage = fakeStorage();
+  // The user saves display settings while the first detection fetch is still running.
+  mockApi(null, () => {
+    health.writeSettings({ theme: 'light', activeHoursGoal: 5 });
+    return { rollupDataPoints: [{ steps: { countSum: '42' } }] };
+  });
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    // Read before the fetch, the way the source handler does.
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+    health.detectOnCore(settings, summary);
+
+    const saved = health.readSettings();
+    assert.strictEqual(saved.theme, 'light', 'the newer save survives detection');
+    assert.strictEqual(saved.activeHoursGoal, 5);
+    assert.notStrictEqual(saved.metrics, undefined, 'detection still lands');
+  } finally {
+    clearApi();
+  }
+});
+
+test('detection: an explicit metrics choice during the fetch survives detection', async () => {
+  global.localStorage = fakeStorage();
+  // The user turns metrics on by hand while the first detection fetch is still running.
+  mockApi(null, () => {
+    health.writeSettings({ metrics: { spo2: true, weight: true } });
+    return { rollupDataPoints: [{ steps: { countSum: '42' } }] };
+  });
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    // Read before the fetch, the way the source handler does: metrics still undefined.
+    const settings = health.normalizeSettings({});
+    assert.strictEqual(settings.metrics, undefined);
+    const summary = await health.loadSummary('token', now, settings);
+    health.detectOnCore(settings, summary);
+
+    const saved = health.readSettings();
+    assert.strictEqual(saved.metrics.spo2, true, 'the explicit choice wins over detection');
+    assert.strictEqual(saved.metrics.weight, true);
+    assert.strictEqual(saved.metrics.distance, false, 'detection did not overwrite the object');
+  } finally {
+    clearApi();
+  }
+});
+
+test('detection: a transient optional failure stays pending, the rest still detect', async () => {
+  global.localStorage = fakeStorage();
+  mockApi((url) => (url.includes('daily-oxygen-saturation') ? 500 : 0));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+
+    assert.strictEqual(summary.detectionReady, true);
+    assert.strictEqual(summary.pendingMetrics.spo2, true);
+    health.detectOnCore(settings, summary);
+
+    const metrics = health.readSettings().metrics;
+    assert.strictEqual(metrics.spo2, true, 'a failed request is pending, never absent');
+    assert.strictEqual(metrics.distance, false, 'a verified-empty metric stays off');
+  } finally {
+    clearApi();
+  }
+});
+
+test('detection: a persistent optional failure does not stop the core metrics detecting', async () => {
+  global.localStorage = fakeStorage();
+  mockApi(
+    (url) => (url.includes('daily-oxygen-saturation') ? 500 : 0),
+    (url) => {
+      if (url.includes('/active-zone-minutes/')) {
+        return { rollupDataPoints: [{ activeZoneMinutes: { sumInCardioHeartZone: '12' } }] };
+      }
+      if (url.includes('daily-resting-heart-rate')) {
+        return {
+          dataPoints: [{
+            dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 8 }, beatsPerMinute: '55' },
+          }],
+        };
+      }
+      return {};
+    });
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+    health.detectOnCore(settings, summary);
+
+    const metrics = health.readSettings().metrics;
+    assert.strictEqual(metrics.active_zone_minutes, true);
+    assert.strictEqual(metrics.resting_heart_rate, true);
+    assert.strictEqual(metrics.spo2, true, 'the failed optional stays pending');
+  } finally {
+    clearApi();
+  }
+});
+
+test('detection: a failed core request leaves only its own metric pending', async () => {
+  global.localStorage = fakeStorage();
+  mockApi((url) => (url.includes('/active-zone-minutes/') ? 500 : 0));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+
+    assert.strictEqual(summary.coreOk, false);
+    assert.strictEqual(summary.detectionReady, true);
+    health.detectOnCore(settings, summary);
+
+    const metrics = health.readSettings().metrics;
+    assert.strictEqual(metrics.active_zone_minutes, true, 'unknown, kept enabled');
+    assert.strictEqual(metrics.distance, false, 'verified-empty');
+  } finally {
+    clearApi();
+  }
+});
+
+test('detection: a refused core metric stays enabled, never hidden for good', async () => {
+  global.localStorage = fakeStorage();
+  mockApi(
+    (url) => (url.includes('/active-zone-minutes/') ? 403 : 0),
+    (url) => {
+      if (url.includes('daily-resting-heart-rate')) {
+        return {
+          dataPoints: [{
+            dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 8 }, beatsPerMinute: '55' },
+          }],
+        };
+      }
+      return {};
+    });
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+
+    assert.strictEqual(summary.detectionReady, true);
+    // A core request always runs, so a refusal there proves nothing about the account.
+    assert.strictEqual(summary.pendingMetrics.active_zone_minutes, true);
+    health.detectOnCore(settings, summary);
+
+    const metrics = health.readSettings().metrics;
+    assert.strictEqual(metrics.active_zone_minutes, true, 'kept enabled, never hidden for ever');
+    assert.strictEqual(metrics.resting_heart_rate, true, 'other metrics still detect');
+  } finally {
+    clearApi();
+  }
+});
+
+test('errors: a 403 on a core request is unavailable, not auth and not stale', async () => {
+  global.localStorage = fakeStorage();
+  mockApi((url) => (url.includes('/steps/dataPoints:dailyRollUp') ? 403 : 0));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+
+    assert.strictEqual(summary.stale, false);
+    assert.strictEqual(summary.values.steps, null);
+    // A refusal is not a summary answer, but one refused core does not sink the rest.
+    assert.strictEqual(summary.coreOk, false);
+    assert.strictEqual(summary.detectionReady, true);
+    health.detectOnCore(settings, summary);
+    const metrics = health.readSettings().metrics;
+    assert.notStrictEqual(metrics, undefined);
+    assert.strictEqual('steps' in metrics, false, 'steps is drawn from core, never a toggle');
+  } finally {
+    clearApi();
+  }
+});
+
+test('errors: a 401 on a core request aborts the whole refresh', async () => {
+  global.localStorage = fakeStorage();
+  mockApi((url) => (url.includes('daily-resting-heart-rate') ? 401 : 0));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    await assert.rejects(
+      health.loadSummary('token', now, health.normalizeSettings({})),
+      (error) => error.code === 'AUTH_REQUIRED');
+  } finally {
+    clearApi();
+  }
+});
+
+test('errors: a 401 on an optional metric is unavailable, the core summary still answers', async () => {
+  global.localStorage = fakeStorage();
+  mockApi(
+    (url) => (url.includes('daily-oxygen-saturation') ? 401 : 0),
+    (url) => (url.includes('/steps/dataPoints:dailyRollUp')
+      ? { rollupDataPoints: [{ steps: { countSum: '42' } }] }
+      : {}));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+
+    assert.strictEqual(summary.values.steps, 42, 'the core summary survives an optional 401');
+    assert.strictEqual(summary.values.spo2, null);
+    assert.strictEqual(summary.coreOk, true);
+    assert.strictEqual(summary.stale, false, 'a refusal is not a transient failure');
+    health.detectOnCore(settings, summary);
+    const metrics = health.readSettings().metrics;
+    assert.strictEqual(metrics.spo2, false, 'a refused optional metric is unavailable');
+    assert.strictEqual(metrics.active_zone_minutes, false, 'the rest still detects');
+  } finally {
+    clearApi();
+  }
+});
+
+test('requests: a disabled optional metric is not requested once availability is known', async () => {
+  global.localStorage = fakeStorage();
+  const calls = mockApi();
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({ metrics: { spo2: true } });
+    await health.loadSummary('token', now, settings);
+
+    // The five core requests always run; the heart line is not gated by a metric.
+    assert.strictEqual(calls.filter((url) => url.includes('/steps/dataPoints:dailyRollUp')).length, 1);
+    assert.strictEqual(calls.filter((url) => url.includes('/active-zone-minutes/')).length, 1);
+    assert.strictEqual(calls.filter((url) => url.includes('/sleep/')).length, 1);
+    assert.strictEqual(calls.filter((url) => url.includes('daily-oxygen-saturation')).length, 1);
+    assert.strictEqual(calls.filter((url) => url.includes('pageSize=1000')).length, 1);
+
+    for (const part of ['/distance/', '/floors/', '/active-minutes/', '/total-calories/',
+      '/respiratory-rate-sleep-summary', '/daily-heart-rate-variability', '/weight/',
+      '/vo2-max/']) {
+      assert.strictEqual(calls.filter((url) => url.includes(part)).length, 0, part);
+    }
+    assert.strictEqual(calls.length, 7);
+  } finally {
+    clearApi();
+  }
+});
+
+test('heart series: values clamp to one byte for both hex and numeric', () => {
+  const series = new Array(24).fill(0);
+  series[0] = 300;
+  series[1] = -5;
+  series[2] = 12.6;
+  const properties = health.buildProperties({ heartSeries: series }, 10000, 'ok', Date.now());
+
+  assert.strictEqual(properties.heart_series.series.numericValue.values[0], 255);
+  assert.strictEqual(properties.heart_series.series.numericValue.values[1], 0);
+  assert.strictEqual(properties.heart_series.series.numericValue.values[2], 13);
+  assert.strictEqual(properties.heart_series.longText.text.slice(0, 6), 'ff000d');
+  assert.strictEqual(properties.heart_series.longText.text.length, 48);
+});
+
+test('provenance: a vitals fallback source takes the display cap', async () => {
+  global.localStorage = fakeStorage();
+  const longName = 'Scale With A Very Long Name';
+  mockApi(null, (url) => (url.includes('daily-oxygen-saturation')
+    ? {
+      dataPoints: [{
+        dataSource: { device: { displayName: longName } },
+        dailyOxygenSaturation: { averagePercentage: 97.9 },
+      }],
+    }
+    : {}));
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}));
+
+    assert.strictEqual(summary.values.heartSource, '');
+    assert.strictEqual(summary.values.vitalsSource, longName.slice(0, 20));
+    const properties = health.buildProperties(summary.values, 10000, 'ok', now, 9, 1);
+    assert.strictEqual(properties.source.shortText.text, longName.slice(0, 20));
+  } finally {
+    clearApi();
+  }
+});
+
+test('requests: every summary body reaches its own parser', async () => {
+  global.localStorage = fakeStorage();
+  const at = (hour) => new Date(2026, 11, 8, hour, 0, 0).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  mockApi(null, (url) => {
+    if (url.includes('/steps/dataPoints:dailyRollUp')) {
+      return { rollupDataPoints: [{ steps: { countSum: '111' } }] };
+    }
+    if (url.includes('/active-zone-minutes/')) {
+      return { rollupDataPoints: [{ activeZoneMinutes: { sumInCardioHeartZone: '12' } }] };
+    }
+    if (url.includes('/sleep/')) {
+      return {
+        dataPoints: [{
+          sleep: {
+            metadata: { mainSleep: true },
+            interval: { endTime: '2026-12-08T07:00:00Z' },
+            summary: { minutesAsleep: '400' },
+          },
+        }],
+      };
+    }
+    // Checked before the heart-rate paths: this URL also contains "heart-rate/dataPoints".
+    if (url.includes('daily-resting-heart-rate')) {
+      return {
+        dataPoints: [{
+          dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 8 }, beatsPerMinute: '55' },
+        }],
+      };
+    }
+    if (url.includes('heart-rate/dataPoints') && url.includes('pageSize=1000')) {
+      return { dataPoints: [{ heartRate: { sampleTime: { physicalTime: at(9) }, beatsPerMinute: '71' } }] };
+    }
+    if (url.includes('heart-rate/dataPoints')) {
+      return { dataPoints: [{ heartRate: { sampleTime: { physicalTime: at(10) }, beatsPerMinute: '61' } }] };
+    }
+    if (url.includes('daily-oxygen-saturation')) {
+      return { dataPoints: [{ dailyOxygenSaturation: { averagePercentage: 97.9 } }] };
+    }
+    if (url.includes('daily-sleep-temperature-derivations')) {
+      return {
+        dataPoints: [{
+          dailySleepTemperatureDerivations: {
+            nightlyTemperatureCelsius: 32.5,
+            baselineTemperatureCelsius: 31.5,
+          },
+        }],
+      };
+    }
+    if (url.includes('/distance/')) {
+      return { rollupDataPoints: [{ distance: { millimetersSum: '1500' } }] };
+    }
+    if (url.includes('/floors/')) {
+      return { rollupDataPoints: [{ floors: { countSum: '3' } }] };
+    }
+    if (url.includes('/active-minutes/')) {
+      return {
+        rollupDataPoints: [{
+          activeMinutes: { activeMinutesRollupByActivityLevel: [{ activeMinutesSum: '17' }] },
+        }],
+      };
+    }
+    if (url.includes('/total-calories/')) {
+      return { rollupDataPoints: [{ totalCalories: { kcalSum: 321 } }] };
+    }
+    if (url.includes('respiratory-rate-sleep-summary')) {
+      return { dataPoints: [{ respiratoryRateSleepSummary: { fullSleepStats: { breathsPerMinute: 14.2 } } }] };
+    }
+    if (url.includes('daily-heart-rate-variability')) {
+      return { dataPoints: [{ dailyHeartRateVariability: { averageHeartRateVariabilityMilliseconds: 41 } }] };
+    }
+    if (url.includes('/weight/')) {
+      return { dataPoints: [{ weight: { weightGrams: '70000' } }] };
+    }
+    if (url.includes('/vo2-max/')) {
+      return { dataPoints: [{ vo2Max: { vo2Max: 44.2 } }] };
+    }
+    if (url.includes('/steps/dataPoints:rollUp')) {
+      return { rollupDataPoints: [{ startTime: at(9), steps: { countSum: '300' } }] };
+    }
+    if (url.includes('/exercise/')) {
+      return { dataPoints: [{ exercise: { interval: { startTime: at(8) } } }] };
+    }
+    return {};
+  });
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}));
+    const values = summary.values;
+
+    assert.strictEqual(values.steps, 111);
+    assert.strictEqual(values.activeZoneMinutes, 12);
+    assert.strictEqual(values.sleepMinutes, 400);
+    assert.strictEqual(values.latestHeartRate, 61);
+    assert.strictEqual(values.restingHeartRate, 55);
+    assert.strictEqual(values.distanceM, 2);
+    assert.strictEqual(values.floors, 3);
+    assert.strictEqual(values.activeMinutes, 17);
+    assert.strictEqual(values.calories, 321);
+    assert.strictEqual(values.respiratoryRate, 142);
+    assert.strictEqual(values.hrv, 41);
+    assert.strictEqual(values.weightG, 70000);
+    assert.strictEqual(values.vo2Max, 442);
+    assert.strictEqual(values.spo2, 979);
+    assert.strictEqual(values.skinTemp, 325);
+    assert.strictEqual(values.activeHours, 1);
+    assert.ok(values.heartSeries.some((bpm) => bpm === 71));
+    assert.ok(values.exerciseDays > 0);
+  } finally {
+    clearApi();
+  }
+});
+
+test('provenance: a later point without a reading loses to an earlier valid one', () => {
+  // The newest heart point carries no bpm; the earlier one still holds the reading.
+  const heartBody = {
+    dataPoints: [
+      {
+        dataSource: { device: { displayName: 'Fitbit Air' } },
+        heartRate: { sampleTime: { physicalTime: '2026-12-08T14:20:00Z' }, beatsPerMinute: '82' },
+      },
+      {
+        dataSource: { device: { displayName: 'Pulse Oximeter' } },
+        heartRate: { sampleTime: { physicalTime: '2026-12-08T14:35:00Z' } },
+      },
+    ],
+  };
+  assert.strictEqual(health.parseLatestHeartRate(heartBody), 82);
+  assert.strictEqual(health.parseHeartSource(heartBody), 'Fitbit Air');
+
+  const restingBody = {
+    dataPoints: [
+      {
+        dataSource: { device: { displayName: 'Fitbit Air' } },
+        dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 7 }, beatsPerMinute: '57' },
+      },
+      {
+        dataSource: { device: { displayName: 'Pulse Oximeter' } },
+        dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 8 } },
+      },
+    ],
+  };
+  assert.strictEqual(health.parseRestingHeartRate(restingBody), 57);
+  assert.strictEqual(health.parseRestingSource(restingBody), 'Fitbit Air');
+});
+
+test('provenance: a spo2 device without a value loses to a real skin-temp reading', async () => {
+  global.localStorage = fakeStorage();
+  mockApi(null, (url) => {
+    if (url.includes('daily-oxygen-saturation')) {
+      return {
+        dataPoints: [{
+          dataSource: { device: { displayName: 'Pulse Oximeter' } },
+          dailyOxygenSaturation: {},
+        }],
+      };
+    }
+    if (url.includes('daily-sleep-temperature-derivations')) {
+      return {
+        dataPoints: [{
+          dataSource: { device: { displayName: 'Sleep Pod' } },
+          dailySleepTemperatureDerivations: {
+            nightlyTemperatureCelsius: 32.5,
+            baselineTemperatureCelsius: 31.5,
+          },
+        }],
+      };
+    }
+    return {};
+  });
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}));
+
+    assert.strictEqual(summary.values.spo2, null);
+    assert.strictEqual(summary.values.skinTemp, 325);
+    assert.strictEqual(summary.values.vitalsSource, 'Sleep Pod');
+  } finally {
+    clearApi();
+  }
+});
+
+test('errors: one refused core plus four network failures is a failure, not an empty ok', async () => {
+  global.localStorage = fakeStorage();
+  global.fetch = async (url) => {
+    if (url.includes('/active-zone-minutes/')) {
+      return { ok: false, status: 403, json: async () => null };
+    }
+    throw new Error('network down');
+  };
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    await assert.rejects(
+      health.loadSummary('token', now, health.normalizeSettings({})),
+      (error) => error.code === 'OFFLINE');
+  } finally {
+    global.fetch = originalFetch;
+    delete global.localStorage;
+  }
+});
+
+test('errors: a core 5xx is UNKNOWN, never a silent offline', async () => {
+  global.localStorage = fakeStorage();
+  const core = ['/steps/dataPoints:dailyRollUp', '/active-zone-minutes/', '/sleep/',
+    'heart-rate/dataPoints', 'daily-resting-heart-rate'];
+  global.fetch = async (url) => {
+    if (core.some((part) => url.includes(part))) {
+      return { ok: false, status: 500, json: async () => null };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    await assert.rejects(
+      health.loadSummary('token', now, health.normalizeSettings({})),
+      (error) => error.code === 'UNKNOWN');
+  } finally {
+    global.fetch = originalFetch;
+    delete global.localStorage;
+  }
+});
+
+test('errors: a core 4xx other than 401 or 403 is UNKNOWN, not offline', async () => {
+  global.localStorage = fakeStorage();
+  const core = ['/steps/dataPoints:dailyRollUp', '/active-zone-minutes/', '/sleep/',
+    'heart-rate/dataPoints', 'daily-resting-heart-rate'];
+  global.fetch = async (url) => {
+    if (core.some((part) => url.includes(part))) {
+      return { ok: false, status: 400, json: async () => null };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    await assert.rejects(
+      health.loadSummary('token', now, health.normalizeSettings({})),
+      (error) => error.code === 'UNKNOWN');
+  } finally {
+    global.fetch = originalFetch;
+    delete global.localStorage;
+  }
+});
+
+test('errors: all five core requests refused is UNKNOWN, never an ok empty summary', async () => {
+  global.localStorage = fakeStorage();
+  global.fetch = async (url) => {
+    const core = ['/steps/dataPoints:dailyRollUp', '/active-zone-minutes/', '/sleep/',
+      'heart-rate/dataPoints', 'daily-resting-heart-rate'];
+    if (core.some((part) => url.includes(part))) {
+      return { ok: false, status: 403, json: async () => null };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    // The server said no. PKJS renders PERMISSION_DENIED as "allow Internet for the app",
+    // which is the wrong advice for a refusal that came back over the network.
+    await assert.rejects(
+      health.loadSummary('token', now, health.normalizeSettings({})),
+      (error) => error.code === 'UNKNOWN');
+
+    // Nothing was detected and nothing was cached: the last good payload survives.
+    assert.strictEqual(health.readSettings().metrics, undefined);
+    assert.strictEqual(global.localStorage.getItem(health.cacheKey(now)), null);
+  } finally {
+    global.fetch = originalFetch;
+    delete global.localStorage;
+  }
+});
+
+test('heart series: NaN and undefined hours become zero in both forms', () => {
+  const series = new Array(24).fill(NaN);
+  series[1] = undefined;
+  const properties = health.buildProperties({ heartSeries: series }, 10000, 'ok', Date.now());
+
+  assert.ok(properties.heart_series.series.numericValue.values.every((value) => value === 0));
+  assert.strictEqual(properties.heart_series.longText.text, '0'.repeat(48));
 });
 

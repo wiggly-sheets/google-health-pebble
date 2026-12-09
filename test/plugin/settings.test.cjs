@@ -16,6 +16,44 @@ function fakeStorage() {
   };
 }
 
+// Token bundles live in one secure-storage key per account epoch: gh.tokens.v1.<epoch>.
+function seedTokens(items, bundle, epoch) {
+  const key = 'gh.tokens.v1.' + (epoch === undefined ? health.accountEpoch() : epoch);
+  items.set(key, JSON.stringify({
+    accessToken: bundle.accessToken || '',
+    brokerRefresh: bundle.brokerRefresh || '',
+    expiresAt: bundle.expiresAt || 0,
+  }));
+}
+
+function storedTokens(items, epoch) {
+  const key = 'gh.tokens.v1.' + (epoch === undefined ? health.accountEpoch() : epoch);
+  return items.has(key) ? JSON.parse(items.get(key)) : null;
+}
+
+/** Every cached summary key currently stored, whichever date or device it names. */
+function cacheKeys() {
+  const keys = [];
+  for (let i = 0; i < global.localStorage.length; i += 1) {
+    const key = global.localStorage.key(i);
+    if (key && key.indexOf('gh.summary:') === 0) keys.push(key);
+  }
+  return keys;
+}
+
+/** Every access token held somewhere in the store, whichever epoch it sits under. */
+function tokenValues(items) {
+  return [...items.values()]
+    .map((raw) => {
+      try {
+        return JSON.parse(raw).accessToken;
+      } catch (e) {
+        return '';
+      }
+    })
+    .filter(Boolean);
+}
+
 const DEFAULTS = {
   pages: ['overview', 'today', 'sleep', 'heart'],
   dots: true,
@@ -359,9 +397,1793 @@ test('cache: a payload saved for one device is not served for another', () => {
     const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
     const value = { values: { latestHeartRate: 82 }, updatedAtMs: now };
     health.cacheWrite(health.cacheKey(now, 'Fitbit Air'), value, now);
-    assert.deepStrictEqual(health.getCached(health.cacheKey(now, 'Fitbit Air'), now, false), value);
+    assert.deepStrictEqual(health.getCached(health.cacheKey(now, 'Fitbit Air'), now, false),
+      { value: value, stale: false });
     assert.strictEqual(health.getCached(health.cacheKey(now, 'Older Band'), now, false), null);
   } finally {
+    delete global.localStorage;
+  }
+});
+
+test('devices: a page with no device never shrinks the stored list', () => {
+  global.localStorage = fakeStorage();
+  try {
+    health.saveDevices(['Fitbit Air']);
+    health.saveDevices([]);
+    assert.deepStrictEqual(health.readDevices(), ['Fitbit Air']);
+    health.saveDevices(['Older Band', 'Fitbit Air']);
+    assert.deepStrictEqual(health.readDevices(), ['Fitbit Air', 'Older Band']);
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('devices: the stored list caps at 32 names', () => {
+  global.localStorage = fakeStorage();
+  try {
+    const names = [];
+    for (let i = 0; i < 40; i += 1) names.push('Band ' + String(i).padStart(2, '0'));
+    health.saveDevices(names);
+    assert.strictEqual(health.readDevices().length, 32);
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('settings: the heart device keeps its full name; the watch string is shortened', () => {
+  const name = 'Fitbit Charge 7 Super Long Device Name Edition';
+  assert.ok(name.length > 40);
+  const settings = health.normalizeSettings({ heartDevice: '  ' + name + '  ' });
+  assert.strictEqual(settings.heartDevice, name.slice(0, 64));
+
+  const body = heartBody([sample(name, '2026-12-08T14:31:00Z', 82)]);
+  assert.strictEqual(health.parseHeartSource(body, name), name.slice(0, 20));
+});
+
+test('cache: a partial summary is cached and stays stale on the next read', () => {
+  global.localStorage = fakeStorage();
+  try {
+    const now = Date.now();
+    const value = { values: { steps: 5 }, updatedAtMs: now };
+    health.cacheWrite(health.cacheKey(now), value, now, true);
+    assert.deepStrictEqual(health.getCached(health.cacheKey(now), now + 1000, false),
+      { value: value, stale: true });
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('settings: only a fetch-affecting change needs the cached summary dropped', () => {
+  const base = health.normalizeSettings({});
+  assert.strictEqual(health.needsRefetch(base, base), false);
+
+  const display = {
+    ...base,
+    pages: ['sleep', 'today', 'heart', 'overview'],
+    theme: 'light',
+    units: 'metric',
+    textSize: 'large',
+    swipe: 'both',
+    tap: 'off',
+    activeHoursGoal: 5,
+  };
+  assert.strictEqual(health.needsRefetch(base, display), false);
+
+  assert.strictEqual(health.needsRefetch(base, { ...base, heartDevice: 'Fitbit Air' }), true);
+
+  const known = health.normalizeSettings({ metrics: { spo2: true } });
+  assert.strictEqual(health.needsRefetch(known, { ...known, theme: 'light' }), false);
+  assert.strictEqual(health.needsRefetch(base, known), true);
+  assert.strictEqual(health.needsRefetch(known, health.normalizeSettings({})), true);
+
+  const off = health.normalizeSettings({ metrics: {} });
+  // These are drawn from the core requests, so their bit alone must not drop the cache.
+  for (const key of ['active_zone_minutes', 'sleep_stages', 'sleep_awake',
+    'resting_heart_rate']) {
+    const on = health.normalizeSettings({ metrics: { [key]: true } });
+    assert.strictEqual(health.needsRefetch(off, on), false, key);
+  }
+  // These gate a request, so a change must refetch.
+  for (const key of ['distance', 'floors', 'active_minutes', 'calories',
+    'respiratory_rate', 'hrv', 'spo2', 'skin_temp', 'weight', 'vo2_max',
+    'active_hours', 'exercise_days']) {
+    const on = health.normalizeSettings({ metrics: { [key]: true } });
+    assert.strictEqual(health.needsRefetch(off, on), true, key);
+  }
+});
+
+test('settings: an account switch clears account state and keeps display preferences', () => {
+  global.localStorage = fakeStorage();
+  try {
+    health.writeSettings({
+      theme: 'light', activeHoursGoal: 7, heartDevice: 'Fitbit Air', metrics: { spo2: true },
+    });
+    global.localStorage.setItem('gh.devices', JSON.stringify(['Fitbit Air']));
+    global.localStorage.setItem('gh.detected', JSON.stringify({ spo2: true }));
+    const now = Date.now();
+    health.cacheWrite(health.cacheKey(now), { values: { steps: 5 }, updatedAtMs: now }, now, false);
+
+    health.clearAccountState();
+
+    const settings = health.readSettings();
+    assert.strictEqual(settings.theme, 'light');
+    assert.strictEqual(settings.activeHoursGoal, 7);
+    assert.strictEqual(settings.heartDevice, '');
+    assert.strictEqual(settings.metrics, undefined);
+    assert.deepStrictEqual(health.readDevices(), []);
+    assert.strictEqual(global.localStorage.getItem('gh.detected'), null);
+    assert.deepStrictEqual(cacheKeys(), [], 'every cached summary is gone');
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a refresh response without broker_refresh keeps the stored broker', async () => {
+  const items = new Map();
+  global.Pebble = tokenPebble(items);
+  global.localStorage = fakeStorage();
+  try {
+    const epoch = health.accountEpoch();
+    seedTokens(items, { accessToken: 'old', brokerRefresh: 'keep-me', expiresAt: 4321 });
+
+    const kept = health.bundleFromResponse({ access_token: 'fresh' }, storedTokens(items));
+    assert.deepStrictEqual(kept,
+      { accessToken: 'fresh', brokerRefresh: 'keep-me', expiresAt: 0 });
+
+    const rotated = health.bundleFromResponse(
+      { access_token: 'fresh2', broker_refresh: 'rotated', expires_in: 3600 },
+      storedTokens(items));
+    assert.strictEqual(rotated.brokerRefresh, 'rotated');
+    assert.ok(rotated.expiresAt > Date.now(), 'the expiry travels inside the bundle');
+
+    await health.writeTokenBundle(epoch, rotated);
+    assert.deepStrictEqual(await health.readTokenBundle(epoch), rotated);
+    assert.strictEqual(items.size, 1, 'a bundle is one key, however many fields it holds');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('units: the preference text maps only mi and km', () => {
+  const reply = (text) => ({
+    instances: [{ properties: { distance: { shortText: { text } } } }],
+  });
+  assert.strictEqual(health.unitsFromPreference(reply('km')), 1);
+  assert.strictEqual(health.unitsFromPreference(reply('mi')), 2);
+  assert.strictEqual(health.unitsFromPreference(reply('KM')), 1);
+  assert.strictEqual(health.unitsFromPreference(reply('furlongs')), 0);
+  assert.strictEqual(health.unitsFromPreference({}), 0);
+  assert.strictEqual(health.unitsFromPreference(null), 0);
+});
+
+test('units: an explicit setting wins and auto reads the watch preference', async () => {
+  assert.strictEqual(await health.resolveUnits({ units: 'metric' }), 1);
+  assert.strictEqual(await health.resolveUnits({ units: 'imperial' }), 2);
+  assert.strictEqual(await health.resolveUnits(health.normalizeSettings({})), 0);
+
+  global.Pebble = {
+    readSource: async () => ({
+      instances: [{ properties: { distance: { shortText: { text: 'mi' } } } }],
+    }),
+  };
+  try {
+    assert.strictEqual(await health.resolveUnits({ units: 'auto' }), 2);
+    global.Pebble.readSource = async () => {
+      throw { code: 'UNSUPPORTED' };
+    };
+    assert.strictEqual(await health.resolveUnits({ units: 'auto' }), 0);
+  } finally {
+    delete global.Pebble;
+  }
+});
+
+test('properties: units encode as 0 auto, 1 metric, 2 imperial', () => {
+  const auto = health.buildProperties({ steps: 1 }, 10000, 'ok', Date.now(), 9, 0);
+  assert.deepStrictEqual(auto.units.numericValue, { value: 0, max: 2 });
+  assert.strictEqual(auto.units.shortText.text, 'auto');
+
+  const metric = health.buildProperties({ steps: 1 }, 10000, 'ok', Date.now(), 9, 1);
+  assert.strictEqual(metric.units.shortText.text, 'metric');
+
+  const imperial = health.buildProperties({ steps: 1 }, 10000, 'ok', Date.now(), 9, 2);
+  assert.strictEqual(imperial.units.shortText.text, 'imperial');
+});
+
+/** Load a fresh plugin instance behind a fake Pebble so its registered handlers are callable. */
+function loadPlugin(handlers) {
+  const file = require.resolve('../../src/plugin/index.js');
+  delete require.cache[file];
+  global.Pebble = {
+    secureStorage: handlers.storage || {
+      getItem: async (key) => (handlers.items.has(key) ? handlers.items.get(key) : null),
+      setItem: async (key, value) => { handlers.items.set(key, String(value)); },
+      removeItem: async (key) => { handlers.items.delete(key); },
+    },
+    readSource: handlers.readSource,
+    registerSourceHandler: (fn) => { handlers.source = fn; },
+    registerActionHandler: (fn) => { handlers.action = fn; },
+    registerConfigHandler: (fn) => { handlers.config = fn; },
+    refreshSources: () => { handlers.refreshes += 1; },
+    sendConfigMessage: () => {},
+    oauth: handlers.oauth || {},
+  };
+  require('../../src/plugin/index.js');
+  delete require.cache[file];
+}
+
+test('devices: a name longer than 64 characters is capped where it is stored and matched', () => {
+  global.localStorage = fakeStorage();
+  const name = 'Band ' + 'X'.repeat(70);
+  const capped = name.slice(0, 64);
+  const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  try {
+    health.saveDevices([name]);
+    assert.deepStrictEqual(health.readDevices(), [capped]);
+    assert.strictEqual(health.normalizeSettings({ heartDevice: name }).heartDevice, capped);
+
+    const body = heartBody([sample(name, '2026-12-08T14:31:00Z', 82)]);
+    assert.strictEqual(health.parseLatestHeartRate(body, capped), 82);
+    assert.strictEqual(health.parseHeartSource(body, capped), capped.slice(0, 20));
+
+    const restingBody = heartBody([resting(name, 2026, 12, 8, 57)]);
+    assert.strictEqual(health.parseRestingHeartRate(restingBody, capped), 57);
+    assert.strictEqual(health.parseRestingSource(restingBody, capped), capped.slice(0, 20));
+
+    const series = {
+      dataPoints: [sample(name, new Date(2026, 11, 8, 9, 0, 0).toISOString(), 70)],
+    };
+    assert.strictEqual(health.parseHeartSeries(series, now, capped).reduce((a, b) => a + b, 0), 70);
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('settings: turning one defined metric off needs a refetch', () => {
+  const before = health.normalizeSettings({ metrics: { spo2: true } });
+  const after = health.normalizeSettings({ metrics: { spo2: false } });
+  assert.strictEqual(health.needsRefetch(before, after), true);
+  assert.strictEqual(health.needsRefetch(after, before), true);
+});
+
+test('cache: writing one summary drops the previous one', () => {
+  global.localStorage = fakeStorage();
+  try {
+    const now = Date.now();
+    health.cacheWrite('gh.summary:2026-12-07', { values: { steps: 1 }, updatedAtMs: now }, now, false);
+    health.cacheWrite('gh.summary:2026-12-08', { values: { steps: 2 }, updatedAtMs: now }, now, false);
+    assert.strictEqual(global.localStorage.getItem('gh.summary:2026-12-07'), null);
+    assert.notStrictEqual(global.localStorage.getItem('gh.summary:2026-12-08'), null);
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('tokens: an authorize without broker_refresh replaces the old broker', async () => {
+  const items = new Map();
+  global.Pebble = tokenPebble(items);
+  global.localStorage = fakeStorage();
+  try {
+    const epoch = health.accountEpoch();
+    seedTokens(items, { accessToken: 'old', brokerRefresh: 'old-account' });
+
+    // An authorize replaces the broker, or the old account would outlive the switch.
+    const bundle = health.bundleFromResponse({ access_token: 'new-token' }, storedTokens(items),
+      { replaceBroker: true });
+    assert.deepStrictEqual(bundle,
+      { accessToken: 'new-token', brokerRefresh: '', expiresAt: 0 });
+
+    await health.writeTokenBundle(epoch, bundle);
+    assert.deepStrictEqual(await health.readTokenBundle(epoch), bundle);
+
+    // A refresh response keeps the stored broker instead, so a rotation is never lost.
+    const refreshed = health.bundleFromResponse({ access_token: 'refreshed' },
+      { accessToken: 'new-token', brokerRefresh: 'from-refresh', expiresAt: 0 });
+    assert.strictEqual(refreshed.brokerRefresh, 'from-refresh');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a revoked refresh clears only its own epoch bundle', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  try {
+    // A real account is never on epoch 0, so the test runs where the keys differ.
+    health.bumpAccountEpoch();
+    const epoch = health.accountEpoch();
+    seedTokens(items, { accessToken: 'access', brokerRefresh: 'broker' }, epoch);
+    seedTokens(items, { accessToken: 'newer', brokerRefresh: 'newer-broker' }, epoch + 1);
+    // Legacy leftovers prove the REVOKED branch itself ran: nothing else clears them here.
+    items.set('gh.accessToken', 'legacy');
+    global.localStorage.setItem('gh.expiresAt', '1111');
+    global.Pebble = tokenPebble(items, {
+      refresh: async () => {
+        // The epoch does not move, so the call reaches the REVOKED branch, not the switch guard.
+        assert.strictEqual(health.accountEpoch(), epoch);
+        throw { code: 'REFRESH_REVOKED' };
+      },
+    });
+
+    assert.strictEqual(await health.ensureAccessToken(), '');
+    assert.strictEqual(storedTokens(items, epoch), null, 'its own bundle is gone');
+    assert.strictEqual(storedTokens(items, epoch + 1).accessToken, 'newer',
+      'another epoch bundle is never touched');
+    assert.strictEqual(items.has('gh.accessToken'), false, 'the legacy keys are cleared too');
+    assert.strictEqual(global.localStorage.getItem('gh.expiresAt'), null);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: the legacy single keys migrate into one epoch bundle', async () => {
+  const items = new Map([
+    ['gh.accessToken', 'legacy-token'],
+    ['gh.brokerRefresh', 'legacy-broker'],
+  ]);
+  global.localStorage = fakeStorage();
+  try {
+    const epoch = health.accountEpoch();
+    global.localStorage.setItem('gh.expiresAt', '1234');
+    global.Pebble = tokenPebble(items);
+
+    const bundle = await health.readTokenBundle(epoch);
+    assert.deepStrictEqual(bundle,
+      { accessToken: 'legacy-token', brokerRefresh: 'legacy-broker', expiresAt: 1234 });
+    assert.deepStrictEqual(storedTokens(items, epoch), bundle, 'one key holds the bundle');
+    assert.strictEqual(items.has('gh.accessToken'), false, 'the legacy keys are gone');
+    assert.strictEqual(items.has('gh.brokerRefresh'), false);
+    assert.strictEqual(global.localStorage.getItem('gh.expiresAt'), null);
+
+    // After the migration the bundle is the only thing read.
+    assert.deepStrictEqual(await health.readTokenBundle(epoch), bundle);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a failed migration keeps the legacy keys', async () => {
+  const items = new Map([
+    ['gh.accessToken', 'legacy-token'],
+    ['gh.brokerRefresh', 'legacy-broker'],
+  ]);
+  global.localStorage = fakeStorage();
+  try {
+    const epoch = health.accountEpoch();
+    global.Pebble = {
+      secureStorage: {
+        getItem: async (key) => (items.has(key) ? items.get(key) : null),
+        setItem: async () => { throw new Error('keychain locked'); },
+        removeItem: async (key) => { items.delete(key); },
+      },
+    };
+
+    assert.strictEqual((await health.readTokenBundle(epoch)).accessToken, 'legacy-token',
+      'this request still gets a token');
+    assert.strictEqual(items.get('gh.accessToken'), 'legacy-token',
+      'a failed write never drops the legacy keys');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a stale epoch never adopts the legacy keys', async () => {
+  const items = new Map([['gh.accessToken', 'legacy-token']]);
+  global.localStorage = fakeStorage();
+  try {
+    health.bumpAccountEpoch();
+    global.Pebble = tokenPebble(items);
+
+    // A request that started before the switch reads its own epoch, which has no bundle.
+    assert.deepStrictEqual(await health.readTokenBundle(health.accountEpoch() - 1),
+      { accessToken: '', brokerRefresh: '', expiresAt: 0 });
+    assert.strictEqual(items.get('gh.accessToken'), 'legacy-token', 'the legacy key is untouched');
+    // The current epoch is the one that adopts them.
+    assert.strictEqual((await health.readTokenBundle(health.accountEpoch())).accessToken,
+      'legacy-token');
+    assert.strictEqual(items.has('gh.accessToken'), false);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: a display-only save refreshes subscribers but keeps the cache', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map([['gh.accessToken', 'token']]), refreshes: 0 };
+  try {
+    health.writeSettings({ theme: 'auto' });
+    const now = Date.now();
+    health.cacheWrite(health.cacheKey(now), { values: { steps: 3 }, updatedAtMs: now }, now, false);
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config(
+      { type: 'setSettings', settings: { ...health.readSettings(), theme: 'light' } },
+      (value) => { reply = value; });
+
+    assert.strictEqual(reply.ok, true);
+    assert.strictEqual(handlers.refreshes, 1);
+    assert.notStrictEqual(health.getCached(health.cacheKey(now), now, false), null);
+    assert.strictEqual(health.readSettings().theme, 'light');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: a heart-device change clears the cache and refreshes', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map([['gh.accessToken', 'token']]), refreshes: 0 };
+  try {
+    health.writeSettings({ theme: 'auto' });
+    const now = Date.now();
+    health.cacheWrite(health.cacheKey(now), { values: { steps: 3 }, updatedAtMs: now }, now, false);
+    loadPlugin(handlers);
+
+    await handlers.config(
+      { type: 'setSettings', settings: { ...health.readSettings(), heartDevice: 'Fitbit Air' } },
+      () => {});
+
+    assert.strictEqual(handlers.refreshes, 1);
+    assert.strictEqual(health.getCached(health.cacheKey(now), now, false), null);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('cache: a served summary does not add its truncated source to the device list', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map([['gh.accessToken', 'token']]), refreshes: 0 };
+  try {
+    const now = Date.now();
+    const longName = 'Band ' + 'X'.repeat(70);
+    assert.ok(longName.length > 64);
+    health.cacheWrite(health.cacheKey(now), {
+      values: { steps: 4, heartSource: longName.slice(0, 20),
+        restingSource: ('Resting ' + 'Y'.repeat(70)).slice(0, 20) },
+      updatedAtMs: now,
+    }, now, true);
+    loadPlugin(handlers);
+
+    let envelope = null;
+    await handlers.source({}, {
+      data: (value) => { envelope = value; },
+      error: (code) => { throw new Error(code); },
+    });
+
+    assert.ok(envelope);
+    assert.deepStrictEqual(health.readDevices(), []);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+/** secureStorage fake over a Map, plus the oauth stub the caller passes in. */
+function tokenPebble(items, oauth) {
+  return {
+    secureStorage: {
+      getItem: async (key) => (items.has(key) ? items.get(key) : null),
+      setItem: async (key, value) => items.set(key, String(value)),
+      removeItem: async (key) => items.delete(key),
+    },
+    oauth: oauth || {},
+  };
+}
+
+test('tokens: a refresh write that lands after a connect is unreachable', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  let releaseWrite;
+  const gate = new Promise((resolve) => { releaseWrite = resolve; });
+  let writeStarted;
+  const started = new Promise((resolve) => { writeStarted = resolve; });
+  global.Pebble = tokenPebble(items, {
+    refresh: async () => ({ access_token: 'rotated', broker_refresh: 'rotated-broker' }),
+  });
+  global.Pebble.secureStorage = {
+    getItem: async (key) => (items.has(key) ? items.get(key) : null),
+    setItem: async (key, value) => {
+      // The refresh is inside its one-key write when the other instance connects.
+      if (key === health.tokenKey(epoch)) {
+        writeStarted();
+        await gate;
+      }
+      items.set(key, String(value));
+    },
+    removeItem: async (key) => { items.delete(key); },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    const pending = health.ensureAccessToken();
+    await started;
+
+    health.bumpAccountEpoch();
+    const connectEpoch = health.accountEpoch();
+    seedTokens(items, { accessToken: 'new-token' }, connectEpoch);
+    releaseWrite();
+
+    assert.strictEqual(await pending, '', 'the late write is not handed back');
+    assert.strictEqual((await health.readTokenBundle(connectEpoch)).accessToken, 'new-token',
+      'the new account stays readable');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'rotated',
+      'the old write only ever touched its own epoch');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a disconnect then a late refresh cannot resurrect a readable token', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  let releaseWrite;
+  const gate = new Promise((resolve) => { releaseWrite = resolve; });
+  let writeStarted;
+  const started = new Promise((resolve) => { writeStarted = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    storage: {
+      getItem: async (key) => (items.has(key) ? items.get(key) : null),
+      setItem: async (key, value) => {
+        if (key === health.tokenKey(epoch)) {
+          writeStarted();
+          await gate;
+        }
+        items.set(key, String(value));
+      },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    oauth: { refresh: async () => ({ access_token: 'late-token' }) },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    loadPlugin(handlers);
+    // The refresh runs on another instance, so the disconnect is not queued behind it.
+    const refresh = health.ensureAccessToken();
+    await started;
+
+    let reply = null;
+    await handlers.config({ type: 'disconnect' }, (value) => { reply = value; });
+    releaseWrite();
+
+    assert.strictEqual(await refresh, '');
+    assert.strictEqual(reply.connected, false);
+    assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
+      'the current epoch holds no bundle');
+
+    let status = null;
+    await handlers.config({ type: 'status' }, (value) => { status = value; });
+    assert.strictEqual(status.connected, false, 'no token is reported connected');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: REFRESH_REVOKED after a connect does not clear the new account tokens', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token'], ['gh.brokerRefresh', 'old-broker']]);
+  global.Pebble = tokenPebble(items, {
+    refresh: async () => {
+      // The authorize lands mid-refresh: it moves the epoch and replaces the tokens.
+      health.bumpAccountEpoch();
+      items.set('gh.accessToken', 'new-token');
+      items.delete('gh.brokerRefresh');
+      throw { code: 'REFRESH_REVOKED' };
+    },
+  });
+  try {
+    assert.strictEqual(await health.ensureAccessToken(), '');
+    assert.strictEqual(items.get('gh.accessToken'), 'new-token');
+    assert.strictEqual(items.has('gh.brokerRefresh'), false);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a cancelled authorize holds the prior bundle and never rewinds the epoch', async () => {
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true, 'the account it started on is still connected');
+    assert.strictEqual(typeof reply.error, 'string');
+    assert.strictEqual(health.accountEpoch(), epoch + 1, 'the epoch only moves forward');
+    assert.deepStrictEqual(await health.readTokenBundle(epoch + 1),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 0 },
+      'the prior bundle sits at the claim epoch, readable');
+    assert.strictEqual(handlers.refreshes, 0);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: a storage failure while clearing account state still replies and stores the new token', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old'], ['gh.brokerRefresh', 'old-broker']]);
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: { authorize: async () => ({ access_token: 'new-token' }) },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    health.writeSettings({ theme: 'light', heartDevice: 'Old Band', metrics: { spo2: true } });
+    // The settings write is the step that fails; everything else still has to finish.
+    const realSetItem = global.localStorage.setItem;
+    global.localStorage.setItem = (key, value) => {
+      if (key === 'gh.settings') throw new Error('storage full');
+      realSetItem(key, value);
+    };
+    global.localStorage.setItem('gh.devices', JSON.stringify(['Old Band']));
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(storedTokens(items).accessToken, 'new-token');
+    assert.strictEqual(handlers.refreshes, 1);
+    assert.deepStrictEqual(health.readDevices(), [], 'devices are cleared before the bad write');
+    const settings = health.readSettings();
+    assert.strictEqual(settings.metrics, undefined, 'a failed write cannot keep old metrics');
+    assert.strictEqual(settings.heartDevice, '', 'a failed write cannot keep the old device');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: a config connect replaces the account broker and clears old state', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  const priorEpoch = health.accountEpoch();
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: { authorize: async () => ({ access_token: 'new-token' }) },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old', brokerRefresh: 'old-broker' }, priorEpoch);
+    health.writeSettings({ theme: 'light', heartDevice: 'Old Band', metrics: { spo2: true } });
+    global.localStorage.setItem('gh.devices', JSON.stringify(['Old Band']));
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    // pushStatus runs after the reply; let its promise chain settle before cleanup.
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(storedTokens(items).accessToken, 'new-token');
+    assert.strictEqual(storedTokens(items).brokerRefresh, '');
+    assert.strictEqual(items.has(health.tokenKey(priorEpoch)), false,
+      'the prior account bundle is removed');
+    assert.strictEqual(items.has('gh.accessToken'), false, 'the legacy keys are gone');
+    assert.strictEqual(items.has('gh.brokerRefresh'), false);
+    assert.strictEqual(handlers.refreshes, 1);
+    const settings = health.readSettings();
+    assert.strictEqual(settings.theme, 'light');
+    assert.strictEqual(settings.heartDevice, '');
+    assert.strictEqual(settings.metrics, undefined);
+    assert.deepStrictEqual(health.readDevices(), []);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+/** A respond fake: data, error, detail and ok land in one record. */
+function responder() {
+  const result = { data: null, error: null, detail: null, ok: null };
+  return {
+    result,
+    handlers: {
+      data: (value) => { result.data = value; },
+      error: (code, detail) => { result.error = code; result.detail = detail || null; },
+      ok: (value) => { result.ok = value; },
+    },
+  };
+}
+
+test('tokens: an epoch change alone discards a refresh, even with the bundle untouched', async () => {
+  // The bundle itself does not move here, so only the epoch check can discard the result.
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  global.Pebble = tokenPebble(items, {
+    refresh: async () => {
+      health.bumpAccountEpoch();
+      return { access_token: 'rotated', broker_refresh: 'rotated-broker', expires_in: 3600 };
+    },
+  });
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    assert.strictEqual(await health.ensureAccessToken(), '');
+    assert.deepStrictEqual(storedTokens(items, epoch),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 0 },
+      'the old bundle is untouched');
+    assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
+      'the moved epoch has no bundle to read');
+    assert.strictEqual(tokenValues(items).includes('rotated'), false);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a bundle write failure leaves the previous bundle readable', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  global.Pebble = {
+    secureStorage: {
+      getItem: async (key) => (items.has(key) ? items.get(key) : null),
+      setItem: async (key) => {
+        if (key === health.tokenKey(epoch)) throw new Error('keychain locked');
+      },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    oauth: {
+      refresh: async () => ({
+        access_token: 'new-token', broker_refresh: 'new-broker', expires_in: 3600,
+      }),
+    },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1111 },
+      epoch);
+    // One key, one write: the stored bundle is never half updated, so its token still works.
+    assert.strictEqual(await health.ensureAccessToken(), 'old-token');
+    assert.deepStrictEqual(storedTokens(items, epoch),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1111 });
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a connect during a refresh wins and the old bundle is discarded', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token'], ['gh.brokerRefresh', 'old-broker']]);
+  let releaseRefresh;
+  const gate = new Promise((resolve) => { releaseRefresh = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      refresh: async () => {
+        await gate;
+        return { access_token: 'old-account-rotated', broker_refresh: 'old-broker-rotated' };
+      },
+      authorize: async () => ({ access_token: 'new-token' }),
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    const pending = handlers.source({}, source.handlers);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    releaseRefresh();
+    await pending;
+    await connecting;
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.strictEqual(source.result.data, null, 'the old account answers nothing');
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(storedTokens(items).accessToken, 'new-token', 'the connect wins');
+    assert.strictEqual(storedTokens(items).brokerRefresh, '');
+    assert.strictEqual(tokenValues(items).includes('old-account-rotated'), false,
+      'the old account token never lands');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a disconnect during a refresh leaves no token behind', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token'], ['gh.brokerRefresh', 'old-broker']]);
+  let releaseRefresh;
+  const gate = new Promise((resolve) => { releaseRefresh = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      refresh: async () => {
+        await gate;
+        return { access_token: 'old-account-rotated', broker_refresh: 'old-broker-rotated' };
+      },
+    },
+  };
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    const pending = handlers.source({}, source.handlers);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    let reply = null;
+    const disconnecting = handlers.config({ type: 'disconnect' }, (value) => { reply = value; });
+    releaseRefresh();
+    await pending;
+    await disconnecting;
+
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.strictEqual(reply.connected, false);
+    assert.strictEqual(items.has('gh.accessToken'), false);
+    assert.strictEqual(items.has('gh.brokerRefresh'), false);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('config: a connect whose bundle write lands but fails restores the prior bundle', async () => {
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const switchEpoch = epoch + 2;
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    storage: {
+      getItem: async (key) => (items.has(key) ? items.get(key) : null),
+      setItem: async (key, value) => {
+        // The new account's write reaches the keychain and then reports failure.
+        items.set(key, String(value));
+        if (key === health.tokenKey(switchEpoch)) throw new Error('keychain locked');
+      },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    oauth: { authorize: async () => ({ access_token: 'new-token' }) },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1111 },
+      epoch);
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true, 'the prior account is still connected');
+    assert.strictEqual(typeof reply.error, 'string');
+    assert.strictEqual(health.accountEpoch(), switchEpoch, 'no rewind');
+    assert.deepStrictEqual(await health.readTokenBundle(switchEpoch),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1111 },
+      'the failure restore overwrote the half-written bundle with the prior one');
+    assert.strictEqual(tokenValues(items).includes('new-token'), false,
+      'the new account token does not survive the failure');
+    assert.strictEqual(handlers.refreshes, 0);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('config: disconnect clears the tokens, the account state and bumps the epoch', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map();
+  const handlers = { items, refreshes: 0 };
+  try {
+    const before = health.accountEpoch();
+    seedTokens(items, { accessToken: 'token', brokerRefresh: 'broker' }, before);
+    // A bundle under a key this disconnect never owns must survive it untouched.
+    seedTokens(items, { accessToken: 'other-account' }, before + 5);
+    health.writeSettings({ theme: 'light', heartDevice: 'Old Band', metrics: { spo2: true } });
+    health.saveDevices(['Old Band']);
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'disconnect' }, (value) => { reply = value; });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    assert.strictEqual(reply.connected, false);
+    assert.strictEqual(storedTokens(items, before), null, 'this account bundle is gone');
+    assert.strictEqual(storedTokens(items, before + 5).accessToken, 'other-account',
+      'another key is never touched');
+    // One bump before the tokens are cleared, one after: anything that started mid-switch
+    // sees a different epoch at its final check.
+    assert.strictEqual(health.accountEpoch(), before + 2);
+    assert.deepStrictEqual(health.readDevices(), []);
+    const settings = health.readSettings();
+    assert.strictEqual(settings.theme, 'light', 'display preferences survive');
+    assert.strictEqual(settings.metrics, undefined);
+    assert.strictEqual(settings.heartDevice, '');
+    assert.strictEqual(handlers.refreshes, 1);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('handlers: a source request without a token replies AUTH_REQUIRED', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map(), refreshes: 0 };
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.strictEqual(source.result.data, null);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a switch during a fetch writes and answers nothing from the old account', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map([['gh.accessToken', 'old-token']]), refreshes: 0 };
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const realFetch = global.fetch;
+  global.fetch = async () => {
+    await gate;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        rollupDataPoints: [{ steps: { countSum: '111' } }],
+        dataPoints: [sample('Old Band', '2026-12-08T10:00:00Z', 70)],
+      }),
+    };
+  };
+  try {
+    const now = Date.now();
+    health.writeSettings({ heartDevice: 'Old Band' });
+    health.saveDevices(['Old Band']);
+    loadPlugin(handlers);
+
+    const source = responder();
+    const pending = handlers.source({}, source.handlers);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    // Exactly what the disconnect handler does while the fetch is in flight.
+    health.bumpAccountEpoch();
+    health.clearAccountState();
+    release();
+    await pending;
+
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.strictEqual(source.result.data, null, 'no old-account reading is answered');
+    assert.deepStrictEqual(health.readDevices(), [], 'no old device is re-added');
+    assert.deepStrictEqual(cacheKeys(), [],
+      'no old-account cache is written, under any date or device key');
+    assert.strictEqual(health.readSettings().metrics, undefined,
+      'no detection from the old account');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a switch before a cached reply answers no old data', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = {
+    items: new Map([['gh.accessToken', 'token']]),
+    refreshes: 0,
+    readSource: async () => {
+      // The account switches while the handler resolves the watch's units.
+      health.bumpAccountEpoch();
+      health.clearAccountState();
+      return { instances: [{ properties: { distance: { shortText: { text: 'km' } } } }] };
+    },
+  };
+  const realFetch = global.fetch;
+  const calls = [];
+  global.fetch = async (url) => {
+    calls.push(String(url));
+    return { ok: false, status: 0, json: async () => null };
+  };
+  try {
+    health.writeSettings({ units: 'auto' });
+    const now = Date.now();
+    health.cacheWrite(health.cacheKey(now), { values: { steps: 5 }, updatedAtMs: now }, now, false);
+    loadPlugin(handlers);
+
+    const source = responder();
+    await handlers.source({}, source.handlers);
+
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.strictEqual(source.result.data, null, 'the cached old reading is not answered');
+    assert.deepStrictEqual(calls, [], 'nothing is fetched for a switched account');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a refresh action after a switch answers no old data and caches nothing', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map([['gh.accessToken', 'old-token']]), refreshes: 0 };
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const realFetch = global.fetch;
+  global.fetch = async () => {
+    await gate;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ rollupDataPoints: [{ steps: { countSum: '222' } }] }),
+    };
+  };
+  try {
+    loadPlugin(handlers);
+    const action = responder();
+    const pending = handlers.action({ action: 'refresh' }, action.handlers);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    health.bumpAccountEpoch();
+    health.clearAccountState();
+    release();
+    await pending;
+
+    assert.strictEqual(action.result.error, 'AUTH_REQUIRED');
+    assert.strictEqual(action.result.ok, null);
+    assert.strictEqual(handlers.refreshes, 0, 'subscribers are not told about old data');
+    assert.deepStrictEqual(cacheKeys(), [], 'nothing is cached under any key');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a switch while the status devices load leaves no old device', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map([['gh.accessToken', 'token']]), refreshes: 0 };
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const realFetch = global.fetch;
+  global.fetch = async () => {
+    await gate;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ dataPoints: [sample('Old Band', '2026-12-08T10:00:00Z', 70)] }),
+    };
+  };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    const pending = handlers.config({ type: 'status' }, (value) => { reply = value; });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    health.bumpAccountEpoch();
+    health.clearAccountState();
+    release();
+    await pending;
+
+    assert.deepStrictEqual(reply.devices, []);
+    assert.deepStrictEqual(health.readDevices(), [], 'the old account device is not saved');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('config: a failed epoch write still replies to connect and disconnect', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token']]);
+  const handlers = { items, refreshes: 0, oauth: { authorize: async () => ({ access_token: 'new' }) } };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    const realSetItem = global.localStorage.setItem;
+    global.localStorage.setItem = (key, value) => {
+      if (key === 'gh.accountEpoch') throw new Error('storage full');
+      realSetItem(key, value);
+    };
+    loadPlugin(handlers);
+
+    let connected = null;
+    await handlers.config({ type: 'connect' }, (value) => { connected = value; });
+    assert.strictEqual(connected.connected, true);
+
+    let disconnected = null;
+    await handlers.config({ type: 'disconnect' }, (value) => { disconnected = value; });
+    assert.strictEqual(disconnected.connected, false);
+    assert.strictEqual(items.has('gh.accessToken'), false);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('handlers: a failed epoch read still replies to a source request', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map(), refreshes: 0 };
+  try {
+    const realGetItem = global.localStorage.getItem;
+    global.localStorage.getItem = (key) => {
+      if (key === 'gh.accountEpoch') throw new Error('storage unreadable');
+      return realGetItem(key);
+    };
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.strictEqual(source.result.data, null);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a request that spans a connect answers nothing from the old account', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token']]);
+  let releaseAuthorize;
+  const gate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        await gate;
+        return { access_token: 'new-token' };
+      },
+    },
+  };
+  // The fetch is held open, so the request is still in flight when the connect finishes.
+  let releaseFetch;
+  const fetchGate = new Promise((resolve) => { releaseFetch = resolve; });
+  const realFetch = global.fetch;
+  global.fetch = async () => {
+    await fetchGate;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ rollupDataPoints: [{ steps: { countSum: '111' } }] }),
+    };
+  };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    // The connect has already bumped the epoch once and is inside the authorize.
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    const source = responder();
+    const pending = handlers.source({}, source.handlers);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    releaseAuthorize();
+    await connecting;
+    releaseFetch();
+    await pending;
+
+    assert.strictEqual(reply.connected, true);
+    // A request that *starts and finishes* during the authorize uses the prior account; one
+    // that finishes after the switch landed captured an epoch that is no longer current.
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED',
+      'the request captured the epoch of the switch in progress');
+    assert.strictEqual(source.result.data, null);
+    assert.deepStrictEqual(cacheKeys(), [],
+      'nothing is cached for the account that just changed');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a request that starts during a disconnect answers no old reading', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token'], ['gh.brokerRefresh', 'old-broker']]);
+  let releaseRemove;
+  const gate = new Promise((resolve) => { releaseRemove = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    storage: {
+      getItem: async (key) => (items.has(key) ? items.get(key) : null),
+      setItem: async (key, value) => { items.set(key, String(value)); },
+      removeItem: async (key) => {
+        if (key === 'gh.brokerRefresh') await gate;
+        items.delete(key);
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ rollupDataPoints: [{ steps: { countSum: '111' } }] }),
+  });
+  try {
+    health.writeSettings({ heartDevice: 'Old Band' });
+    health.saveDevices(['Old Band']);
+    const now = Date.now();
+    health.cacheWrite(health.cacheKey(now, 'Old Band'),
+      { values: { steps: 9 }, updatedAtMs: now }, now, false);
+    const before = health.accountEpoch();
+    loadPlugin(handlers);
+
+    let reply = null;
+    const disconnecting = handlers.config({ type: 'disconnect' }, (value) => { reply = value; });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    const source = responder();
+    const pending = handlers.source({}, source.handlers);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    releaseRemove();
+    await disconnecting;
+    await pending;
+
+    assert.strictEqual(reply.connected, false);
+    assert.strictEqual(health.accountEpoch(), before + 2,
+      'the epoch moves again after the tokens are cleared');
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.strictEqual(source.result.data, null);
+    assert.deepStrictEqual(cacheKeys(), [], 'nothing is cached under any key');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a failed connect restores the prior account', async () => {
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    seedTokens(items,
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 9999999999999 }, epoch);
+    health.writeSettings({ theme: 'light' });
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true, 'the prior account is still connected');
+    assert.strictEqual(health.accountEpoch(), epoch + 1, 'the claim epoch stays: no rewind');
+    assert.deepStrictEqual(await health.readTokenBundle(epoch + 1),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 9999999999999 },
+      'the prior bundle is readable at the current epoch');
+    assert.strictEqual(health.readSettings().theme, 'light', 'no account state was cleared');
+
+    let status = null;
+    await handlers.config({ type: 'status' }, (value) => { status = value; });
+    assert.strictEqual(status.connected, true, 'status still reports the old account');
+    assert.strictEqual(status.expiresAt, 9999999999999);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a disconnect during the status device load reports the account state now', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'token']]);
+  const handlers = { items, refreshes: 0 };
+  let releaseFetch;
+  const gate = new Promise((resolve) => { releaseFetch = resolve; });
+  const realFetch = global.fetch;
+  global.fetch = async () => {
+    await gate;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ dataPoints: [sample('Old Band', '2026-12-08T10:00:00Z', 70)] }),
+    };
+  };
+  try {
+    global.localStorage.setItem('gh.expiresAt', String(Date.now() + 3600000));
+    loadPlugin(handlers);
+
+    let reply = null;
+    const pending = handlers.config({ type: 'status' }, (value) => { reply = value; });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    await handlers.config({ type: 'disconnect' }, () => {});
+    releaseFetch();
+    await pending;
+
+    assert.strictEqual(reply.connected, false,
+      'the reply describes the account that is current, not the one that was');
+    assert.strictEqual(reply.expiresAt, null);
+    assert.deepStrictEqual(reply.devices, []);
+    assert.deepStrictEqual(health.readDevices(), [], 'no old device is saved');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a refresh that never resolves is abandoned instead of holding the lock', async () => {
+  const hung = new Promise(() => {});
+  await assert.rejects(health.withTimeout(hung, 5),
+    (error) => error.code === 'REFRESH_TIMEOUT');
+  assert.strictEqual(await health.withTimeout(Promise.resolve('ok'), 50), 'ok');
+});
+
+test('account: connect bumps the epoch before the authorize resolves', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token']]);
+  let releaseAuthorize;
+  const gate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        await gate;
+        return { access_token: 'new-token' };
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    const before = health.accountEpoch();
+    loadPlugin(handlers);
+    const connecting = handlers.config({ type: 'connect' }, () => {});
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    // Still inside the authorize. Without this bump an in-flight request would not know the
+    // account is changing, and its final check would pass with the old account's readings.
+    assert.strictEqual(health.accountEpoch(), before + 1, 'the epoch moves on connect entry');
+
+    releaseAuthorize();
+    await connecting;
+    assert.strictEqual(health.accountEpoch(), before + 2, 'and again once the tokens land');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('config: a hung authorize does not block a disconnect', { timeout: 3000 }, async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token'], ['gh.brokerRefresh', 'old-broker']]);
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: { authorize: () => new Promise(() => {}) },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    // A connect parked in the authorize, which is where a user can leave it for ever.
+    handlers.config({ type: 'connect' }, () => {});
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    let reply = null;
+    await handlers.config({ type: 'disconnect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, false, 'the disconnect is answered regardless');
+    assert.strictEqual(items.has('gh.accessToken'), false);
+    assert.strictEqual(items.has('gh.brokerRefresh'), false);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a connect whose authorize lands after a disconnect saves nothing', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token'], ['gh.brokerRefresh', 'old-broker']]);
+  let releaseAuthorize;
+  const gate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        await gate;
+        return { access_token: 'abandoned-token' };
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    let connected = null;
+    const connecting = handlers.config({ type: 'connect' }, (value) => { connected = value; });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    let disconnected = null;
+    await handlers.config({ type: 'disconnect' }, (value) => { disconnected = value; });
+    assert.strictEqual(disconnected.connected, false);
+
+    const afterDisconnect = health.accountEpoch();
+
+    // The abandoned authorize resolves late: its bundle must not come back.
+    releaseAuthorize();
+    await connecting;
+
+    assert.strictEqual(connected.connected, false, 'the abandoned connect is not a success');
+    assert.ok(health.accountEpoch() >= afterDisconnect,
+      'the epoch never goes backwards: an old epoch cannot become current again');
+    assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
+      'no bundle is readable at the current epoch');
+    assert.strictEqual(tokenValues(items).includes('abandoned-token'), false);
+    assert.strictEqual(items.has('gh.accessToken'), false);
+    assert.strictEqual(items.has('gh.brokerRefresh'), false);
+    assert.strictEqual(handlers.refreshes, 1, 'only the disconnect refreshes subscribers');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a failed connect does not rewind an epoch another switch moved', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map([['gh.accessToken', 'old-token']]);
+  let releaseAuthorize;
+  const gate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        await gate;
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    const before = health.accountEpoch();
+    loadPlugin(handlers);
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    // Two other switches land while the user is still deciding.
+    health.bumpAccountEpoch();
+    health.bumpAccountEpoch();
+    releaseAuthorize();
+    await connecting;
+
+    assert.strictEqual(reply.connected, false, 'the epoch the other switch took holds no bundle');
+    assert.strictEqual(health.accountEpoch(), before + 3, 'the other switches keep their epoch');
+    assert.strictEqual(storedTokens(items, before + 1).accessToken, 'old-token',
+      'the holdover is still there, unread');
+    assert.strictEqual(items.has('gh.accessToken'), false, 'the legacy key was migrated');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: both epoch bumps failing still leaves the new account readable', async () => {
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: { authorize: async () => ({ access_token: 'new-token' }) },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    const realSetItem = global.localStorage.setItem;
+    global.localStorage.setItem = (key, value) => {
+      if (key === 'gh.accountEpoch') throw new Error('storage full');
+      realSetItem(key, value);
+    };
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(health.accountEpoch(), epoch, 'no bump could be stored');
+    // Both bumps failed, so the claim epoch is the current epoch and its bundle is the new
+    // account's only copy: the cleanup must never remove what it just wrote.
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'new-token');
+
+    let status = null;
+    await handlers.config({ type: 'status' }, (value) => { status = value; });
+    assert.strictEqual(status.connected, true, 'status reads the bundle it just wrote');
+    assert.strictEqual(status.expiresAt, null);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a hung authorize keeps the prior account readable and usable', async () => {
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: { authorize: () => new Promise(() => {}) },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ rollupDataPoints: [{ steps: { countSum: '7' } }] }),
+  });
+  try {
+    seedTokens(items, {
+      accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: Date.now() + 3600000,
+    }, epoch);
+    loadPlugin(handlers);
+
+    handlers.config({ type: 'connect' }, () => {});
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    assert.strictEqual(health.accountEpoch(), epoch + 1, 'the claim epoch is current');
+    assert.strictEqual(storedTokens(items, epoch + 1).accessToken, 'old-token',
+      'the holdover is readable while the user decides');
+
+    let status = null;
+    await handlers.config({ type: 'status' }, (value) => { status = value; });
+    assert.strictEqual(status.connected, true, 'the prior account is still connected');
+
+    // A request that starts and finishes during the authorize uses the prior account.
+    const source = responder();
+    await handlers.source({}, source.handlers);
+    assert.strictEqual(source.result.error, null, 'the request is not blocked');
+    assert.ok(source.result.data, 'the prior account answers it');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a cancelled connect migrates the legacy keys and keeps them readable', async () => {
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const items = new Map([
+    ['gh.accessToken', 'legacy-token'],
+    ['gh.brokerRefresh', 'legacy-broker'],
+  ]);
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  try {
+    global.localStorage.setItem('gh.expiresAt', '4444');
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true);
+    assert.deepStrictEqual(await health.readTokenBundle(epoch + 1),
+      { accessToken: 'legacy-token', brokerRefresh: 'legacy-broker', expiresAt: 4444 },
+      'the migrated bundle is readable at the claim epoch');
+    assert.strictEqual(items.has('gh.accessToken'), false,
+      'the legacy keys go only after the bundle write');
+    assert.strictEqual(global.localStorage.getItem('gh.expiresAt'), null);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a failed bump cannot make a failed connect rewind another switch', async () => {
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  let releaseAuthorize;
+  const gate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        await gate;
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    seedTokens(items, { accessToken: 'old-token' }, epoch);
+    const realSetItem = global.localStorage.setItem;
+    // The entry bump cannot be stored, so this connect claims no epoch of its own.
+    global.localStorage.setItem = (key, value) => {
+      if (key === 'gh.accountEpoch') throw new Error('storage full');
+      realSetItem(key, value);
+    };
+    loadPlugin(handlers);
+
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    // Another instance switches the account while the user is still deciding.
+    global.localStorage.setItem = realSetItem;
+    health.bumpAccountEpoch();
+    const switched = health.accountEpoch();
+    releaseAuthorize();
+    await connecting;
+
+    assert.strictEqual(reply.connected, false);
+    assert.strictEqual(health.accountEpoch(), switched,
+      'the other switch keeps the epoch it took');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('errors: a server refusal answers UNKNOWN, not a permission complaint', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map([['gh.accessToken', 'token']]), refreshes: 0 };
+  const core = ['/steps/dataPoints:dailyRollUp', '/active-zone-minutes/', '/sleep/',
+    'heart-rate/dataPoints', 'daily-resting-heart-rate'];
+  const realFetch = global.fetch;
+  global.fetch = async (url) => (core.some((part) => String(url).includes(part))
+    ? { ok: false, status: 403, json: async () => null }
+    : { ok: true, status: 200, json: async () => ({}) });
+  try {
+    global.localStorage.setItem('gh.expiresAt', String(Date.now() + 3600000));
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+
+    assert.strictEqual(source.result.error, 'UNKNOWN');
+    assert.strictEqual(source.result.data, null);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('errors: a blocked fetch still reports PERMISSION_DENIED end to end', async () => {
+  global.localStorage = fakeStorage();
+  const handlers = { items: new Map([['gh.accessToken', 'token']]), refreshes: 0 };
+  const realFetch = global.fetch;
+  global.fetch = async () => {
+    const error = new Error('blocked');
+    error.name = 'NotAllowedError';
+    throw error;
+  };
+  try {
+    global.localStorage.setItem('gh.expiresAt', String(Date.now() + 3600000));
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+
+    assert.strictEqual(source.result.error, 'PERMISSION_DENIED',
+      'a blocked permission is the one that asks the user to allow Internet');
+    assert.strictEqual(source.result.data, null);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('account: a connect write that lands after another switch is unreadable', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  // The connect stores its bundle under the epoch it claims: two bumps on from here.
+  const switchEpoch = epoch + 2;
+  let releaseWrite;
+  const writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+  let writeStarted;
+  const started = new Promise((resolve) => { writeStarted = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    storage: {
+      getItem: async (key) => (items.has(key) ? items.get(key) : null),
+      setItem: async (key, value) => {
+        if (key === health.tokenKey(switchEpoch)) {
+          writeStarted();
+          await writeGate;
+        }
+        items.set(key, String(value));
+      },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    oauth: { authorize: async () => ({ access_token: 'connect-token' }) },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    seedTokens(items, { accessToken: 'old-token' }, epoch);
+    loadPlugin(handlers);
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    await started;
+
+    // Another instance switches the account while that write is still in the air.
+    health.bumpAccountEpoch();
+    releaseWrite();
+    await connecting;
+
+    assert.strictEqual(reply.connected, false, 'the connect cannot claim the account');
+    assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
+      'no bundle is readable under the epoch that is now current');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
     delete global.localStorage;
   }
 });
