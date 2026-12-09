@@ -166,6 +166,8 @@ static const struct {
     {offsetof(Summary, vo2_max), LIMIT_TENTHS},
     {offsetof(Summary, exercise_days), LIMIT_EXERCISE_MASK},
 };
+/* The table stores offsets in uint8_t; the last clamped member bounds every row. */
+_Static_assert(offsetof(Summary, exercise_days) < 256, "clamp offsets must fit uint8_t");
 #define CLAMP8(member, high) record->member = (int8_t)clamped(record->member, -1, (high))
 
 /**

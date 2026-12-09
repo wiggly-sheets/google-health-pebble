@@ -359,6 +359,19 @@ static void check_sanitize(void) {
   CHECK(record.hrv == LIMIT_TENTHS && record.vo2_max == LIMIT_TENTHS);
   CHECK(record.floors == LIMIT_FLOORS && record.exercise_days == LIMIT_EXERCISE_MASK);
   CHECK(record.zone_peak == -1);
+  record = base_record();
+  record.zone_fat_burn = LIMIT_MINUTES + 1;
+  record.zone_cardio = LIMIT_MINUTES + 1;
+  record.sleep_light = LIMIT_MINUTES + 1;
+  record.sleep_deep = LIMIT_MINUTES + 1;
+  record.sleep_rem = LIMIT_MINUTES + 1;
+  record.sleep_awake = LIMIT_MINUTES + 1;
+  record.resting_heart_rate = LIMIT_HEART_RATE + 1;
+  storage_sanitize(&record);
+  CHECK(record.zone_fat_burn == LIMIT_MINUTES && record.zone_cardio == LIMIT_MINUTES);
+  CHECK(record.sleep_light == LIMIT_MINUTES && record.sleep_deep == LIMIT_MINUTES);
+  CHECK(record.sleep_rem == LIMIT_MINUTES && record.sleep_awake == LIMIT_MINUTES);
+  CHECK(record.resting_heart_rate == LIMIT_HEART_RATE);
 
   record = base_record();
   record.sleep_efficiency = LIMIT_PERCENT + 1;

@@ -821,7 +821,6 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
 static int today_cells(MetricCell *cells, bool big) {
   const Summary *summary = health_summary();
   int count = 0;
-  char value[24];
 
   if (metric_on(METRIC_DISTANCE)) {
     // Keep the unit even in the small grid: "3.2" alone does not say miles or kilometres.
@@ -868,7 +867,6 @@ static int today_cells(MetricCell *cells, bool big) {
 static int sleep_cells(MetricCell *cells, bool big) {
   const Summary *summary = health_summary();
   int count = 0;
-  char value[24];
 
   if (metric_on(METRIC_SLEEP_AWAKE)) {
     // Minutes are implied in the small cell; the "m" would push the label out of it.
@@ -902,7 +900,6 @@ static int sleep_cells(MetricCell *cells, bool big) {
 static int heart_cells(MetricCell *cells, bool big) {
   const Summary *summary = health_summary();
   int count = 0;
-  char value[24];
 
   if (metric_on(METRIC_RESTING_HEART_RATE)) {
     count = add_num_cell(cells, count, "Rest", summary->resting_heart_rate);
