@@ -108,6 +108,7 @@ static void theme_colors(void) {
   s_font = health_summary()->font <= 2 ? health_summary()->font : 0;
 #else
   s_text = 1;
+  s_font = 1;
 #endif
   s_background = light ? GColorWhite : GColorBlack;
   s_ink = light ? GColorBlack : GColorWhite;

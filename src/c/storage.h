@@ -154,6 +154,10 @@ bool workout_apply(const uint8_t *bytes, uint16_t length);
 /** Loads the stored blob at startup. */
 void workout_load(void);
 
+/** Narrows every field into its valid range; the one normalization point at the storage
+ * boundary, so the in-memory record is valid however it was filled. */
+void storage_sanitize(Summary *record);
+
 // Returns false when absent, the wrong size, from an older record version, or when the
 // record fails its integrity check.
 bool storage_load(Summary *out);

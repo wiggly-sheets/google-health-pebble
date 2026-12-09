@@ -99,6 +99,7 @@ int32_t storage_day_index(time_t when) {
 
 /** Each of the count letters appears once in allowed; a repeat or a stranger is not a set. */
 static bool distinct_letters(const char *text, size_t count, const char *allowed) {
+  // Both allowed sets have six letters; eight slots leave room without a second table.
   bool seen[8] = {false, false, false, false, false, false, false, false};
   for (size_t i = 0; i < count; i++) {
     const char *found = text[i] ? strchr(allowed, text[i]) : NULL;
@@ -111,16 +112,15 @@ static bool distinct_letters(const char *text, size_t count, const char *allowed
 // Aplite compiles the Battery page out, so its letter is not a page there.
 #if CAP_BATTERY
 #define PAGE_LETTERS "OTSHBW"
-#define PAGE_SHORTEST 6
 #else
 #define PAGE_LETTERS "OTSHW"
-#define PAGE_SHORTEST 6
 #endif
+#define PAGE_ORDER_MAX 6
 
 bool storage_valid_page_order(const char *text) {
   if (!text) return false;
   size_t length = strlen(text);
-  return length >= 1 && length <= PAGE_SHORTEST && text[0] == 'O' &&
+  return length >= 1 && length <= PAGE_ORDER_MAX && text[0] == 'O' &&
          distinct_letters(text, length, PAGE_LETTERS);
 }
 
@@ -144,7 +144,7 @@ static int32_t clamped(int32_t value, int32_t low, int32_t high) {
  * A record can be torn by a reset mid-write or come from a different build, so every value the
  * UI does arithmetic on is narrowed into its range before it is used.
  */
-static void sanitize(Summary *record) {
+void storage_sanitize(Summary *record) {
   record->steps = clamped(record->steps, -1, LIMIT_STEPS);
   record->step_goal = clamped(record->step_goal, -1, LIMIT_STEPS);
   record->updated_at = clamped(record->updated_at, 0, LIMIT_UPDATED_AT);
@@ -240,7 +240,7 @@ bool storage_load(Summary *out) {
   if (!memchr(record.page_order, '\0', sizeof(record.page_order))) return false;
   if (!memchr(record.battery_name, '\0', sizeof(record.battery_name))) return false;
   if (!memchr(record.overview_rows, '\0', sizeof(record.overview_rows))) return false;
-  sanitize(&record);
+  storage_sanitize(&record);
   *out = record;
   return true;
 }

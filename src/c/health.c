@@ -183,16 +183,6 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.zone_peak = (int16_t)value;
     touched = true;
   }
-#if CAP_LOOK
-  if (read_number(iter, MESSAGE_KEY_TextSize, 0, 2, false, &value)) {
-    s_summary.text_size = (uint8_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Font, 0, 2, false, &value)) {
-    s_summary.font = (uint8_t)value;
-    touched = true;
-  }
-#endif
   if (read_number(iter, MESSAGE_KEY_ActiveHours, 0, LIMIT_ACTIVE_HOURS, true, &value)) {
     s_summary.active_hours = (int8_t)value;
     touched = true;
@@ -345,14 +335,6 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     touched = true;
   }
 #endif
-#if CAP_OVERVIEW_ROWS
-  if ((tuple = dict_find(iter, MESSAGE_KEY_OverviewRows)) && tuple->type == TUPLE_CSTRING &&
-      strlen(tuple->value->cstring) <= 7 && storage_valid_overview_rows(tuple->value->cstring)) {
-    snprintf(s_summary.overview_rows, sizeof(s_summary.overview_rows), "%s",
-             tuple->value->cstring);
-    touched = true;
-  }
-#endif
   if ((tuple = dict_find(iter, MESSAGE_KEY_WatchBlob)) && tuple->type == TUPLE_BYTE_ARRAY) {
     if (workout_apply(tuple->value->data, tuple->length)) touched = true;
   }
@@ -373,16 +355,6 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.flags = (uint8_t)value;
     touched = true;
   }
-#if CAP_LOOK
-  if (read_number(iter, MESSAGE_KEY_Theme, 0, 2, false, &value)) {
-    s_summary.theme = (uint8_t)value;
-    touched = true;
-  }
-  if (read_number(iter, MESSAGE_KEY_Accent, 0, 5, false, &value)) {
-    s_summary.accent = (uint8_t)value;
-    touched = true;
-  }
-#endif
   if (read_number(iter, MESSAGE_KEY_Swipe, 0, 2, false, &value)) {
     s_summary.swipe = (uint8_t)value;
     touched = true;
@@ -422,6 +394,9 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   s_summary.series_day = (int32_t)s_series_day;
 
   updating_clear();
+  // Normalize once at the boundary: on Aplite the look/overview values reset here, so the
+  // in-memory record matches the stored one instead of per-field guards in this parser.
+  storage_sanitize(&s_summary);
   storage_save(&s_summary);
   ui_redraw();
 }
