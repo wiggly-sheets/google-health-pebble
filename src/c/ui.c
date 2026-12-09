@@ -8,6 +8,13 @@
 // to work from 144x168 up to 260x260, round or square.
 #define PAGE_COUNT 5
 
+// Aplite has no heap for a second page layer, so it jumps straight to the next page.
+#if defined(PBL_PLATFORM_APLITE)
+#define PAGE_ANIMATION 0
+#else
+#define PAGE_ANIMATION 1
+#endif
+
 typedef enum {
   PAGE_OVERVIEW,
   PAGE_TODAY,
@@ -19,6 +26,19 @@ typedef enum {
 static Window *s_window;
 static Layer *s_canvas;
 static int s_page;
+
+// Page transitions slide the whole page, like the stock menu. Aplite has no heap to spare, so it
+// jumps straight to the next page instead.
+#if PAGE_ANIMATION
+#define TRANSITION_STEP_MS 30
+static AppTimer *s_transition_timer;
+static Layer *s_next_layer;
+static GRect s_transition_bounds;
+static bool s_transition_active;
+static int s_transition_axis;  // 0 vertical, 1 horizontal
+static int s_transition_dir;   // +1 next, -1 previous
+static int s_transition_frame;
+#endif
 
 // Heart icon pulse: one short frame per beat, timed from the displayed BPM. Only runs while the
 // Heart page is visible.
@@ -492,19 +512,19 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
 }
 
 /** One dot per page down the right gutter, so the page reads without stealing text width. */
-static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds) {
+static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds, int page) {
   if (!show_dots()) return;
   int radius = layout.big ? 3 : 2;
   int gap = radius * 4;
-  int cx = bounds.size.w - PBL_IF_ROUND_ELSE(layout.inset / 2, radius + 2);
-  int cy = bounds.size.h / 2;
+  int cx = bounds.origin.x + bounds.size.w - PBL_IF_ROUND_ELSE(layout.inset / 2, radius + 2);
+  int cy = bounds.origin.y + bounds.size.h / 2;
   int count = page_count();
   graphics_context_set_stroke_color(ctx, s_muted);
   graphics_context_set_fill_color(ctx, s_ink);
   graphics_context_set_stroke_width(ctx, 1);
   for (int i = 0; i < count; i++) {
     GPoint dot = GPoint(cx, cy + (i - count / 2) * gap);
-    if (i == s_page) {
+    if (i == page) {
       graphics_fill_circle(ctx, dot, radius);
     } else {
       graphics_draw_circle(ctx, dot, radius);
@@ -607,7 +627,8 @@ static void format_weight(char *out, size_t size, int grams, bool big) {
 static int add_cell(MetricCell *cells, int count, const char *label, const char *value) {
   if (count >= CELL_MAX) return count;
   cells[count].label = label;
-  snprintf(cells[count].value, sizeof(cells[count].value), "%s", value);
+  snprintf(cells[count].value, sizeof(cells[count].value), "%.*s",
+           (int)sizeof(cells[count].value) - 1, value);
   return count + 1;
 }
 
@@ -1759,18 +1780,12 @@ static void draw_empty(GContext *ctx, Layout layout) {
                GRect(x, y, w, 54), s_muted);
 }
 
-static void canvas_update(Layer *layer, GContext *ctx) {
-  theme_colors();
-  // A settings change can remove the page the user was looking at.
-  if (s_page >= page_count()) s_page = 0;
-  Layout layout = layout_for(layer_get_bounds(layer));
-  draw_header(ctx, layout);
-
+static void draw_page_content(GContext *ctx, Layout layout, int page) {
   if (!health_has_data()) {
     draw_empty(ctx, layout);
     return;
   }
-  switch (page_type_at(s_page)) {
+  switch (page_type_at(page)) {
     case PAGE_OVERVIEW:
       draw_overview(ctx, layout);
       break;
@@ -1787,8 +1802,93 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       draw_heart(ctx, layout);
       break;
   }
-  draw_page_dots(ctx, layout, layer_get_bounds(layer));
 }
+
+static void page_update(Layer *layer, GContext *ctx) {
+  theme_colors();
+  int page = *(int *)layer_get_data(layer);
+  if (page >= page_count()) page = 0;
+  GRect bounds = layer_get_bounds(layer);
+  Layout layout = layout_for(bounds);
+  draw_header(ctx, layout);
+  draw_page_content(ctx, layout, page);
+  if (health_has_data()) draw_page_dots(ctx, layout, bounds, page);
+}
+
+#if PAGE_ANIMATION
+static Layer *page_layer_create(GRect bounds, int page) {
+  Layer *layer = layer_create_with_data(bounds, sizeof(int));
+  if (!layer) return NULL;
+  *(int *)layer_get_data(layer) = page;
+  layer_set_update_proc(layer, page_update);
+  return layer;
+}
+
+/** Ease out with a small settle past the edge, so the page lands rather than stops. */
+static const uint16_t TRANSITION_CURVE[9] = {
+    0, 300, 560, 760, 900, 990, 1040, 1030, 1024,
+};
+
+static void transition_advance(void *data) {
+  (void)data;
+  s_transition_timer = NULL;
+  if (!s_transition_active || !s_next_layer) return;
+  s_transition_frame++;
+  if (s_transition_frame >= 8) {
+    layer_destroy(s_canvas);
+    s_canvas = s_next_layer;
+    s_next_layer = NULL;
+    layer_set_frame(s_canvas, s_transition_bounds);
+    s_transition_active = false;
+    layer_mark_dirty(s_canvas);
+    return;
+  }
+
+  int travel = s_transition_axis ? s_transition_bounds.size.w : s_transition_bounds.size.h;
+  int progress = TRANSITION_CURVE[s_transition_frame] * 65535 / 1024;
+  int moved = progress * travel / 65535;
+  GRect current = s_transition_bounds;
+  GRect next = s_transition_bounds;
+  if (s_transition_axis) {
+    current.origin.x = s_transition_dir > 0 ? -moved : moved;
+    next.origin.x = s_transition_dir > 0 ? travel - moved : moved - travel;
+  } else {
+    current.origin.y = s_transition_dir > 0 ? -moved : moved;
+    next.origin.y = s_transition_dir > 0 ? travel - moved : moved - travel;
+  }
+  layer_set_frame(s_canvas, current);
+  layer_set_frame(s_next_layer, next);
+  s_transition_timer = app_timer_register(TRANSITION_STEP_MS, transition_advance, NULL);
+}
+
+static bool transition_start(int axis, int dir) {
+  s_transition_bounds = layer_get_unobstructed_bounds(window_get_root_layer(s_window));
+  s_next_layer = page_layer_create(s_transition_bounds, s_page);
+  if (!s_next_layer) return false;
+  layer_add_child(window_get_root_layer(s_window), s_next_layer);
+  GRect off = s_transition_bounds;
+  if (axis) {
+    off.origin.x += dir > 0 ? s_transition_bounds.size.w : -s_transition_bounds.size.w;
+  } else {
+    off.origin.y += dir > 0 ? s_transition_bounds.size.h : -s_transition_bounds.size.h;
+  }
+  layer_set_frame(s_next_layer, off);
+  s_transition_axis = axis;
+  s_transition_dir = dir;
+  s_transition_frame = 0;
+  s_transition_active = true;
+  s_transition_timer = app_timer_register(TRANSITION_STEP_MS, transition_advance, NULL);
+  return true;
+}
+
+static void transition_stop(void) {
+  if (s_transition_timer) {
+    app_timer_cancel(s_transition_timer);
+    s_transition_timer = NULL;
+  }
+  s_transition_active = false;
+}
+#endif
 
 // ---------------------------------------------------------------- input
 
@@ -1862,20 +1962,37 @@ void ui_redraw(void) {
     s_background_set = true;
   }
   if (s_canvas) layer_mark_dirty(s_canvas);
+#if PAGE_ANIMATION
+  if (s_next_layer) layer_mark_dirty(s_next_layer);
+#endif
 }
 
-static void set_page(int page) {
+static void change_page(int delta, int axis) {
   int count = page_count();
-  s_page = (page % count + count) % count;
+  if (count <= 1) return;
+#if PAGE_ANIMATION
+  // Finish the current slide before starting another; a queued stack of slides feels broken.
+  if (s_transition_active) return;
+#endif
+  int to = (s_page + delta) % count;
+  if (to < 0) to += count;
+  s_page = to;
+#if PAGE_ANIMATION
+  if (health_has_data() && transition_start(axis, delta > 0 ? 1 : -1)) {
+    ui_redraw();
+    return;
+  }
+#endif
+  if (s_canvas) *(int *)layer_get_data(s_canvas) = s_page;
   ui_redraw();
 }
 
 static void up_click(ClickRecognizerRef recognizer, void *context) {
-  set_page(s_page - 1);
+  change_page(-1, 0);
 }
 
 static void down_click(ClickRecognizerRef recognizer, void *context) {
-  set_page(s_page + 1);
+  change_page(1, 0);
 }
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
@@ -1920,12 +2037,12 @@ void touch_event(const TouchEvent *event, void *context) {
   bool vertical = summary->swipe == 1 || summary->swipe == 2;
 
   if (adx > ady && adx >= 30 && horizontal) {
-    set_page(dx < 0 ? s_page + 1 : s_page - 1);
+    change_page(dx < 0 ? 1 : -1, 1);
     return;
   }
   // A swipe up is a negative dy; it lands on the next page, like Down.
   if (ady > adx && ady >= 30 && vertical) {
-    set_page(dy < 0 ? s_page + 1 : s_page - 1);
+    change_page(dy < 0 ? 1 : -1, 0);
     return;
   }
   // Anything that moved is not a tap, so a rejected swipe never refreshes.
@@ -1943,14 +2060,22 @@ void touch_event(const TouchEvent *event, void *context) {
 
 static void window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
-  s_canvas = layer_create(layer_get_unobstructed_bounds(root));
-  layer_set_update_proc(s_canvas, canvas_update);
+  GRect bounds = layer_get_unobstructed_bounds(root);
+  s_canvas = layer_create_with_data(bounds, sizeof(int));
+  *(int *)layer_get_data(s_canvas) = s_page;
+  layer_set_update_proc(s_canvas, page_update);
   layer_add_child(root, s_canvas);
 }
 
 static void window_unload(Window *window) {
   layer_destroy(s_canvas);
   s_canvas = NULL;
+#if PAGE_ANIMATION
+  if (s_next_layer) {
+    layer_destroy(s_next_layer);
+    s_next_layer = NULL;
+  }
+#endif
 }
 
 void ui_init(void) {
@@ -1974,6 +2099,9 @@ void ui_init(void) {
 
 void ui_deinit(void) {
   beat_stop();
+#if PAGE_ANIMATION
+  transition_stop();
+#endif
   tick_timer_service_unsubscribe();
   battery_state_service_unsubscribe();
 #if defined(PBL_TOUCH)

@@ -22,7 +22,7 @@ Data is labelled as coming from Google Health, not from a watch sensor. Fitbit t
 
 The settings page (Pebble app → Pebble Health Connect) controls:
 
-- **Pages** — Overview is always the first page. Turn Today, Sleep, Heart, and Battery on or off, and drag or use the up/down buttons to order the enabled pages.
+- **Pages** — Overview is always the first page. Turn Today, Sleep, Heart, and Battery on or off, and drag or use the up/down buttons to order the enabled pages. Changing pages slides the new page in, like the stock menu; Aplite jumps straight to it.
 - **Overview rows** — which of Steps, Sleep, Heart, Active minutes, Active hours, and Floors appear on Overview, and their order. One row always stays on.
 - **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle; the Battery page itself is always available.
 - **Heartbeat animation** — on by default. Turn it off to keep the heart icon still.
