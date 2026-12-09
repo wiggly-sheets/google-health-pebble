@@ -536,7 +536,8 @@ static int today_cells(MetricCell *cells, bool big) {
   char value[24];
 
   if (metric_on(METRIC_DISTANCE)) {
-    format_distance(value, sizeof(value), (int)summary->distance_m, big);
+    // Keep the unit even in the small grid: "3.2" alone does not say miles or kilometres.
+    format_distance(value, sizeof(value), (int)summary->distance_m, true);
     count = add_cell(cells, count, "Dist", value);
   }
   if (metric_on(METRIC_FLOORS)) {
@@ -575,6 +576,19 @@ static int today_cells(MetricCell *cells, bool big) {
       }
       count = add_cell(cells, count, names[i], value);
     }
+  }
+  if (metric_on(METRIC_ACTIVE_HOURS)) {
+    if (summary->active_hours >= 0) {
+      if (summary->active_hours_goal > 0) {
+        snprintf(value, sizeof(value), "%d/%d", summary->active_hours,
+                 summary->active_hours_goal);
+      } else {
+        snprintf(value, sizeof(value), "%d", summary->active_hours);
+      }
+    } else {
+      snprintf(value, sizeof(value), "--");
+    }
+    count = add_cell(cells, count, "Hours", value);
   }
   return count;
 }
@@ -846,7 +860,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
       snprintf(value, sizeof(value), "%s", hours);
       snprintf(compact, sizeof(compact), "%s", hours);
     }
-    y = overview_row(ctx, layout, x, w, y, "Hourly", value, compact, ROW_ICON_CLOCK, row_h);
+    y = overview_row(ctx, layout, x, w, y, "Active hrs", value, compact, ROW_ICON_CLOCK, row_h);
   }
 
   draw_footer(ctx, layout, true);
@@ -1032,7 +1046,7 @@ static void draw_today(GContext *ctx, Layout layout) {
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
 
   // The week strip sits on the footer's shoulder; the grid yields the space above it.
-  if (metric_on(METRIC_EXERCISE_DAYS) && summary->exercise_days >= 0 && bottom - y > 60) {
+  if (metric_on(METRIC_EXERCISE_DAYS) && summary->exercise_days >= 0 && bottom - y > 40) {
     int strip_h = layout.big ? 28 : 22;
     draw_exercise_strip(ctx, layout, x, w, bottom - strip_h);
     bottom -= strip_h + 2;
