@@ -158,10 +158,10 @@ function upgradePages(pages) {
 /** The stored page order upgraded and forced to start at Overview, or the default. */
 function pageList(pages) {
   var upgraded = upgradePages(pages);
-  if (!Array.isArray(upgraded) || upgraded.length !== PAGE_IDS.length) return PAGE_IDS;
+  if (!Array.isArray(upgraded) || upgraded.length !== PAGE_IDS.length) return PAGE_IDS.slice();
   var seen = {};
   for (var i = 0; i < upgraded.length; i += 1) {
-    if (PAGE_IDS.indexOf(upgraded[i]) < 0 || seen[upgraded[i]]) return PAGE_IDS;
+    if (PAGE_IDS.indexOf(upgraded[i]) < 0 || seen[upgraded[i]]) return PAGE_IDS.slice();
     seen[upgraded[i]] = true;
   }
   var list = upgraded.slice();

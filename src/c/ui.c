@@ -11,7 +11,7 @@
 #define PAGE_COUNT 6
 
 // Aplite has no heap for a second page layer, so it jumps straight to the next page.
-#if defined(PBL_PLATFORM_APLITE)
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 #define PAGE_ANIMATION 0
 #else
 #define PAGE_ANIMATION 1
@@ -2096,6 +2096,12 @@ void touch_event(const TouchEvent *event, void *context) {
   const Summary *summary = health_summary();
   bool horizontal = summary->swipe == 0 || summary->swipe == 2;
   bool vertical = summary->swipe == 1 || summary->swipe == 2;
+
+  // An open overlay owns the screen: only a vertical swipe moves its selection.
+  if (overlay_is_open()) {
+    if (ady > adx && ady >= 30 && vertical) overlay_move(dy < 0 ? 1 : -1);
+    return;
+  }
 
   if (adx > ady && adx >= 30 && horizontal) {
     change_page(dx < 0 ? 1 : -1, 1);

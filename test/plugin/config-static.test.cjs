@@ -649,7 +649,7 @@ function letterMap(source) {
   return map;
 }
 
-test('config: five pages with Battery last, and a stored four-page order gains it', () => {
+test('config: six pages with Workouts last, and a stored four-page order gains Battery and Workouts', () => {
   const ids = arrayIn(SCRIPT, 'PAGE_IDS');
   assert.deepStrictEqual(ids, ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']);
   assert.match(SCRIPT, /pages: PAGE_IDS\.slice\(\), hiddenPages: \[\], dots: true, time: true, battery: true,/,

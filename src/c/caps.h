@@ -7,7 +7,7 @@
  * platforms that cannot afford it; the phone settings page reads the same gates from the watch
  * model so it hides the controls that would do nothing.
  */
-#if defined(PBL_PLATFORM_APLITE)
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 #define CAP_BATTERY 0
 #define CAP_LOOK 0
 #define CAP_OVERVIEW_ROWS 0

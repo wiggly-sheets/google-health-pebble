@@ -2462,7 +2462,7 @@ test('custom token: an expired access token refreshes straight against Google', 
   }
 });
 
-test('config: the status reply carries the five pages, heartbeat and overview rows', async () => {
+test('config: the status reply carries the six pages, heartbeat and overview rows', async () => {
   global.localStorage = fakeStorage();
   const handlers = { items: new Map([['gh.accessToken', 'token']]), refreshes: 0 };
   const realFetch = global.fetch;
