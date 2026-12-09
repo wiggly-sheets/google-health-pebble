@@ -57,6 +57,17 @@ shows "Updating" until a message arrives; the flag expires on its own after 30 s
 A refresh failure sends the last good numbers again with a status, so the watch keeps showing
 them.
 
+### Custom OAuth client
+
+`gh.settings.connection` is `managed` (the Pebble broker) or `custom`. A custom bundle
+also stores the user's OAuth client ID, client secret and refresh token in the same
+`secureStorage` key. `ensureAccessToken()` then refreshes directly against
+`https://oauth2.googleapis.com/token` instead of calling `Pebble.oauth.refresh()`, so no
+broker is involved. The manifest therefore declares both `health.googleapis.com` and
+`oauth2.googleapis.com`. `connectCustom` first exchanges the refresh token, then runs the
+same `/v4/users/me/identity` check as managed connect; it refuses to switch while another
+account is connected. See `docs/byo-oauth.md`.
+
 ## Lifecycle constraints that shape the code
 
 - The plugin starts fresh for each request. No module state survives. Tokens go to

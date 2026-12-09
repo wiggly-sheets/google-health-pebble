@@ -5,7 +5,7 @@ Draft copy for the RePebble app store submission. Screenshots for every page are
 
 ## Name and tagline
 
-Google Health — your health summary on your wrist
+Pebble Health Connect — your health summary on your wrist
 
 ## Short description
 
@@ -15,7 +15,7 @@ a connection.
 
 ## Full description
 
-Google Health brings the readings your devices and apps save to Google Health onto your Pebble.
+Pebble Health Connect brings the readings your devices and apps save to Google Health onto your Pebble.
 Five pages, all reorderable: Overview with the rows you choose, Today's steps and goal plus
 active zone minutes, last night's sleep and efficiency, your latest and resting heart rate, and
 the paired tracker's battery level and last sync. The phone does the talking: it signs in to
@@ -39,13 +39,14 @@ works on buttons alone.
 
 ## Privacy policy
 
-Google Health is a client for the Google Health API. It reads only the data you authorise:
+Pebble Health Connect is a client for the Google Health API. It reads only the data you authorise:
 activity and fitness, sleep, health metrics and measurements, and settings for paired devices,
 all with read-only scopes.
 
 - OAuth tokens are stored in the Pebble phone app's secure storage. The Pebble OAuth broker at
-  appstore-api.rebble.com exchanges them with Google; health readings go directly to
-  health.googleapis.com.
+  appstore-api.repebble.com exchanges them with Google; health readings go directly to
+  health.googleapis.com. In custom mode, token refreshes go directly to oauth2.googleapis.com
+  and no broker is used.
 - The latest summary is cached on the phone and on the watch so it can be shown offline.
   Older cached days are removed automatically.
 - The only third party involved is the Pebble OAuth broker, used for sign-in. No health data is
@@ -58,5 +59,5 @@ Contact: open an issue at https://github.com/wiggly-sheets/google-health-pebble/
 
 ## Permissions
 
-Internet, limited to health.googleapis.com. Used to fetch readings from Google Health and to
-refresh the OAuth token through the Pebble OAuth broker.
+Internet, limited to health.googleapis.com, oauth2.googleapis.com, and the Pebble OAuth broker, appstore-api.rebble.com.
+Used to fetch readings from Google Health and to refresh OAuth tokens, through the broker or directly for a custom client.

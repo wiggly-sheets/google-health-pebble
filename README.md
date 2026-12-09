@@ -1,4 +1,4 @@
-# Google Health for Pebble
+# Pebble Health Connect
 
 A Pebble watchapp that shows a health summary from Google Health for any device or app that syncs there. The watch never talks to Google directly. It shows a cached summary, refreshes through the phone, and keeps the last good data when the phone or network is unavailable.
 
@@ -20,7 +20,7 @@ Data is labelled as coming from Google Health, not from a watch sensor. Fitbit t
 
 ## Settings
 
-The settings page (Pebble app → Google Health) controls:
+The settings page (Pebble app → Pebble Health Connect) controls:
 
 - **Pages** — order of Overview, Today, Sleep, Heart, and Battery, by drag or the up/down buttons. All five stay on; there is no page toggle.
 - **Overview rows** — which of Steps, Sleep, Heart, Active minutes, Active hours, and Floors appear on Overview, and their order. One row always stays on.
@@ -96,7 +96,7 @@ pebble install --emulator emery
    - `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly`
    - `https://www.googleapis.com/auth/googlehealth.settings.readonly`
 3. Create an OAuth client of type **Web application** with this redirect URI:
-   `https://appstore-api.rebble.com/api/oauth/broker/callback`
+   `https://appstore-api.repebble.com/api/oauth/broker/callback`
 4. Register the client secret with the Pebble OAuth connector:
 
    ```sh
@@ -107,6 +107,14 @@ pebble install --emulator emery
 5. While the consent screen is in **Testing**, only listed test users can sign in, and broker refresh tokens expire after 7 days. Publish the app to keep refresh tokens valid.
 
 The `settings.readonly` scope is what reads the paired tracker's battery. A user who connected before 1.0.0 must reconnect once to grant it; until then the Battery page shows the reconnect hint.
+
+### Custom OAuth client
+
+If you would rather not use the shared Pebble broker, the app can use your own Google Cloud
+OAuth client. Custom mode refreshes tokens directly against Google and has no shared user cap.
+It needs a project, one OAuth client, and a refresh token. The full walkthrough, with console
+screenshots and troubleshooting, is in [docs/byo-oauth.md](docs/byo-oauth.md); the token helper
+is `tools/byo-token.mjs`.
 
 ## Refresh and offline behaviour
 
@@ -130,7 +138,7 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-303 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, and token-expiry decisions against recorded fixtures. They never call the live API.
+311 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 

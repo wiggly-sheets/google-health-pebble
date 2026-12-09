@@ -7,6 +7,7 @@ Project: Pebble watchapp and phone plugin showing Google Health data. See README
 - `docs/architecture.md` — the four parts, the data path from Google Health to the watch, AppMessage and storage contracts, build consequences, known limits.
 - `docs/glossary.md` — plugin, source, AppMessage, Google Health API terms, and the platform codenames.
 - `docs/extending.md` — step-by-step recipes for adding a metric, page, setting, or icon; safe layout rules; test, emulator, and release checklist; SDK limits.
+- `docs/byo-oauth.md` — bring-your-own Google OAuth client: human walkthrough with console screenshots, agent checklist, helper command, troubleshooting.
 
 ## Build and test
 

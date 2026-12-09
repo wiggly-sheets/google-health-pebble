@@ -101,7 +101,8 @@ call with `3600s` buckets gives the hourly steps that produce active hours.
 
 **secureStorage** — `Pebble.secureStorage`, plugin-private and asynchronous. Holds the
 token bundle under one key per account epoch, `gh.tokens.v1.<epoch>`: the access token, the
-broker refresh token and the expiry of that account, written in a single atomic write. Only the
+broker refresh token and the expiry of that account, written in a single atomic write. A custom
+OAuth bundle also holds the user's client ID, client secret and refresh token. Only the
 key of the current epoch is read, so a plugin instance that captured an older epoch writes a key
 nobody reads and cannot overwrite the account that is signed in now. Older versions used the
 separate `gh.accessToken`, `gh.brokerRefresh` and `gh.expiresAt` keys; on first read for the
