@@ -137,6 +137,23 @@
     <p id="settingsMsg" class="msg" role="status" aria-live="polite"></p>
   </section>
 
+  <section class="card" aria-labelledby="gesturesTitle">
+    <h2 id="gesturesTitle">Gestures</h2>
+    <label for="swipe">Swipe to change page</label>
+    <select id="swipe" class="settings-input">
+      <option value="horizontal">Horizontal</option>
+      <option value="vertical">Vertical</option>
+      <option value="both">Both directions</option>
+    </select>
+    <label for="tap">Tap to refresh</label>
+    <select id="tap" class="settings-input">
+      <option value="bottom">Bottom quarter</option>
+      <option value="anywhere">Anywhere on screen</option>
+      <option value="off">Off</option>
+    </select>
+    <p class="hint">Touch works on Round 2 and Time 2. The buttons always work.</p>
+  </section>
+
   <section class="card" aria-labelledby="heartTitle">
     <h2 id="heartTitle">Heart rate</h2>
     <label for="heartDevice">Device</label>
@@ -173,14 +190,14 @@
     <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Manage Google access</a>
   </section>
 
-  <p id="diag" class="diag">Version 0.2.0. No reply from the plugin yet.</p>
+  <p id="diag" class="diag">Version 0.2.1. No reply from the plugin yet.</p>
 </main>
 
 <script>
 (function () {
   'use strict';
 
-  var VERSION = '0.2.0';
+  var VERSION = '0.2.1';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
@@ -190,9 +207,12 @@
   var PAGE_LABELS = { today: 'Today', sleep: 'Sleep', heart: 'Heart' };
   var THEMES = ['auto', 'dark', 'light'];
   var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
+  var SWIPES = ['horizontal', 'vertical', 'both'];
+  var TAPS = ['bottom', 'anywhere', 'off'];
   var DEFAULT_SETTINGS = {
     pages: PAGE_IDS.slice(), dots: true, time: true, battery: true,
-    theme: 'auto', accent: 'auto', heartDevice: ''
+    theme: 'auto', accent: 'auto', heartDevice: '',
+    swipe: 'horizontal', tap: 'bottom'
   };
 
   function $(id) { return document.getElementById(id); }
@@ -214,6 +234,8 @@
   var batteryEl = $('battery');
   var themeEl = $('theme');
   var accentEl = $('accent');
+  var swipeEl = $('swipe');
+  var tapEl = $('tap');
   var heartDeviceEl = $('heartDevice');
   var settingsMsg = $('settingsMsg');
 
@@ -236,7 +258,8 @@
   function cloneSettings(value) {
     return {
       pages: value.pages.slice(), dots: value.dots, time: value.time, battery: value.battery,
-      theme: value.theme, accent: value.accent, heartDevice: value.heartDevice
+      theme: value.theme, accent: value.accent, heartDevice: value.heartDevice,
+      swipe: value.swipe, tap: value.tap
     };
   }
 
@@ -259,7 +282,9 @@
       battery: typeof source.battery === 'boolean' ? source.battery : true,
       theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
       accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
-      heartDevice: typeof source.heartDevice === 'string' ? source.heartDevice : ''
+      heartDevice: typeof source.heartDevice === 'string' ? source.heartDevice : '',
+      swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
+      tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom'
     };
   }
 
@@ -359,6 +384,8 @@
     batteryEl.checked = settings.battery;
     themeEl.value = settings.theme;
     accentEl.value = settings.accent;
+    swipeEl.value = settings.swipe;
+    tapEl.value = settings.tap;
     renderDevices();
   }
 
@@ -461,6 +488,14 @@
   });
   heartDeviceEl.addEventListener('change', function () {
     settings.heartDevice = heartDeviceEl.value;
+    queueSettingsSave();
+  });
+  swipeEl.addEventListener('change', function () {
+    settings.swipe = swipeEl.value;
+    queueSettingsSave();
+  });
+  tapEl.addEventListener('change', function () {
+    settings.tap = tapEl.value;
     queueSettingsSave();
   });
 

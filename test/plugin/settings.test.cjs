@@ -24,6 +24,8 @@ const DEFAULTS = {
   theme: 'auto',
   accent: 'auto',
   heartDevice: '',
+  swipe: 'horizontal',
+  tap: 'bottom',
 };
 
 function heartBody(points) {
@@ -121,6 +123,53 @@ test('settings: page order, flags, theme and accent encode for AppMessage', () =
   assert.strictEqual(health.accentValue(DEFAULTS), 0);
   assert.strictEqual(health.accentValue({ accent: 'green' }), 2);
   assert.strictEqual(health.accentValue({ accent: 'unknown' }), 0);
+});
+
+test('settings: swipe and tap take valid values and reject anything else', () => {
+  assert.strictEqual(health.normalizeSettings({ swipe: 'vertical' }).swipe, 'vertical');
+  assert.strictEqual(health.normalizeSettings({ swipe: 'both', tap: 'off' }).tap, 'off');
+  assert.strictEqual(health.normalizeSettings({ tap: 'anywhere' }).tap, 'anywhere');
+
+  for (const swipe of ['Vertical', 'diagonal', '', 1, null, ['both'], {}]) {
+    assert.strictEqual(health.normalizeSettings({ swipe }).swipe, 'horizontal');
+  }
+  for (const tap of ['BOTTOM', 'top', '', 0, null, false, {}]) {
+    assert.strictEqual(health.normalizeSettings({ tap }).tap, 'bottom');
+  }
+});
+
+test('settings: stored settings without swipe or tap keep the defaults', () => {
+  global.localStorage = fakeStorage();
+  try {
+    global.localStorage.setItem('gh.settings', JSON.stringify({
+      pages: ['sleep', 'today', 'heart'], dots: false, time: true, battery: true,
+      theme: 'light', accent: 'green', heartDevice: 'Fitbit Air',
+    }));
+    assert.deepStrictEqual(health.readSettings(), {
+      ...DEFAULTS,
+      pages: ['sleep', 'today', 'heart'],
+      dots: false,
+      theme: 'light',
+      accent: 'green',
+      heartDevice: 'Fitbit Air',
+    });
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('settings: swipe and tap encode as 0-based ints for AppMessage', () => {
+  assert.strictEqual(health.swipeValue({ swipe: 'horizontal' }), 0);
+  assert.strictEqual(health.swipeValue({ swipe: 'vertical' }), 1);
+  assert.strictEqual(health.swipeValue({ swipe: 'both' }), 2);
+  assert.strictEqual(health.tapValue({ tap: 'bottom' }), 0);
+  assert.strictEqual(health.tapValue({ tap: 'anywhere' }), 1);
+  assert.strictEqual(health.tapValue({ tap: 'off' }), 2);
+
+  assert.strictEqual(health.swipeValue(DEFAULTS), 0);
+  assert.strictEqual(health.tapValue(DEFAULTS), 0);
+  assert.strictEqual(health.swipeValue({ swipe: 'diagonal' }), 0);
+  assert.strictEqual(health.tapValue({ tap: 'nowhere' }), 0);
 });
 
 test('heart filter: the newest sample from the chosen device wins', () => {

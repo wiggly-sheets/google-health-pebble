@@ -13,6 +13,8 @@ var PAGE_IDS = ['today', 'sleep', 'heart'];
 var PAGE_LETTER = { today: 'T', sleep: 'S', heart: 'H' };
 var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
+var SWIPES = ['horizontal', 'vertical', 'both'];
+var TAPS = ['bottom', 'anywhere', 'off'];
 
 // Property name -> AppMessage key. A value that is missing or not a finite number goes out
 // as -1, so zero stays a real measurement.
@@ -81,10 +83,13 @@ function readSettings() {
     battery: typeof raw.battery === 'boolean' ? raw.battery : true,
     theme: THEMES.indexOf(raw.theme) >= 0 ? raw.theme : 'auto',
     accent: ACCENTS.indexOf(raw.accent) >= 0 ? raw.accent : 'auto',
+    swipe: SWIPES.indexOf(raw.swipe) >= 0 ? raw.swipe : 'horizontal',
+    tap: TAPS.indexOf(raw.tap) >= 0 ? raw.tap : 'bottom',
   };
 }
 
-/** PageOrder, Flags, Theme and Accent go with every message, so a restart restores them. */
+/** PageOrder, Flags, Theme, Accent, Swipe and Tap go with every message, so a restart
+ *  restores them. */
 function settingsPayload() {
   var settings = readSettings();
   var order = '';
@@ -94,6 +99,8 @@ function settingsPayload() {
     Flags: (settings.dots ? 1 : 0) | (settings.time ? 2 : 0) | (settings.battery ? 4 : 0),
     Theme: THEMES.indexOf(settings.theme),
     Accent: ACCENTS.indexOf(settings.accent),
+    Swipe: SWIPES.indexOf(settings.swipe),
+    Tap: TAPS.indexOf(settings.tap),
   };
 }
 

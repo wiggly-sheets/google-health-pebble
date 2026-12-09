@@ -27,6 +27,8 @@ static void reset_summary(void) {
       .flags = STORE_DEFAULT_FLAGS,
       .theme = 0,
       .accent = 0,
+      .swipe = 0,
+      .tap = 0,
   };
 }
 
@@ -135,6 +137,20 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     int32_t accent = tuple->value->int32;
     if (accent >= 0 && accent <= 5) {
       s_summary.accent = (uint8_t)accent;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Swipe))) {
+    int32_t swipe = tuple->value->int32;
+    if (swipe >= 0 && swipe <= 2) {
+      s_summary.swipe = (uint8_t)swipe;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Tap))) {
+    int32_t tap = tuple->value->int32;
+    if (tap >= 0 && tap <= 2) {
+      s_summary.tap = (uint8_t)tap;
       touched = true;
     }
   }

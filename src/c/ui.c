@@ -583,12 +583,26 @@ void touch_event(const TouchEvent *event, void *context) {
 
   int dx = event->x - start_x;
   int dy = event->y - start_y;
-  if (abs(dx) >= 30 && abs(dx) > abs(dy)) {
+  int adx = abs(dx);
+  int ady = abs(dy);
+  const Summary *summary = health_summary();
+  bool horizontal = summary->swipe == 0 || summary->swipe == 2;
+  bool vertical = summary->swipe == 1 || summary->swipe == 2;
+
+  if (adx > ady && adx >= 30 && horizontal) {
     set_page(dx < 0 ? s_page + 1 : s_page - 1);
     return;
   }
+  // A swipe up is a negative dy; it lands on the next page, like Down.
+  if (ady > adx && ady >= 30 && vertical) {
+    set_page(dy < 0 ? s_page + 1 : s_page - 1);
+    return;
+  }
+  // Anything that moved is not a tap, so a rejected swipe never refreshes.
+  if (adx >= 20 || ady >= 20) return;
+  if (summary->tap == 2) return;
   GRect bounds = layer_get_bounds(s_canvas);
-  if (abs(dx) < 20 && abs(dy) < 20 && start_y >= bounds.size.h * 3 / 4) {
+  if (summary->tap == 1 || start_y >= bounds.size.h * 3 / 4) {
     health_refresh();
   }
 }

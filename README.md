@@ -19,6 +19,8 @@ The settings page (Pebble app → Google Health) controls:
 - **Display** — page dots, header clock, and header battery, each independent.
 - **Theme** — Auto (the dark look), Always dark, or Always light.
 - **Heart-rate accent** — colour of the heart BPM figure: Auto, white, green, orange, blue, or pink. Monochrome watches draw it as ink.
+- **Swipe to change page** — Horizontal (default), Vertical, or Both. A swipe up or left goes to the next page, down or right to the previous one.
+- **Tap to refresh** — Bottom quarter (default), Anywhere on screen, or Off. Buttons always work; touch is only on Round 2 and Time 2.
 - **Heart-rate device** — Any device, or one device seen in recent heart-rate data. The filter applies to latest and resting heart rate; no matching reading shows as no reading, never zero.
 - **Daily step goal** — also used to colour the progress bar: red under 34%, orange under 67%, green at or above, on colour watches.
 

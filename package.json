@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -47,7 +47,9 @@
       "PageOrder",
       "Flags",
       "Theme",
-      "Accent"
+      "Accent",
+      "Swipe",
+      "Tap"
     ],
     "resources": {
       "media": [
@@ -152,6 +154,6 @@
         "google-health": {}
       }
     },
-    "version": "0.2.0"
+    "version": "0.2.1"
   }
 }

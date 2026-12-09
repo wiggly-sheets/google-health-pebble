@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 3
+#define STORE_VERSION 4
 
 // Settings defaults, also used when an old-version record is discarded.
 #define STORE_DEFAULT_ORDER "TSH"
@@ -25,6 +25,8 @@ typedef struct {
   uint8_t flags;       // bit 1 dots, bit 2 time, bit 4 battery
   uint8_t theme;       // 0 auto, 1 dark, 2 light
   uint8_t accent;      // 0 auto, 1 white, 2 green, 3 orange, 4 blue, 5 pink
+  uint8_t swipe;       // 0 horizontal, 1 vertical, 2 both
+  uint8_t tap;         // 0 bottom quarter, 1 anywhere, 2 off
   uint8_t version;
 } Summary;
 

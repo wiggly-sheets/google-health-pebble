@@ -21,6 +21,8 @@ var PAGE_IDS = ['today', 'sleep', 'heart'];
 var PAGE_LETTER = { today: 'T', sleep: 'S', heart: 'H' };
 var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
+var SWIPES = ['horizontal', 'vertical', 'both'];
+var TAPS = ['bottom', 'anywhere', 'off'];
 var DEVICE_MAX = 40;
 
 var DAY_MS = 24 * 60 * 60 * 1000;
@@ -95,6 +97,8 @@ function normalizeSettings(raw) {
     heartDevice: typeof source.heartDevice === 'string'
       ? source.heartDevice.trim().slice(0, DEVICE_MAX)
       : '',
+    swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
+    tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',
   };
 }
 
@@ -134,6 +138,16 @@ function themeValue(settings) {
 
 function accentValue(settings) {
   var index = ACCENTS.indexOf(settings.accent);
+  return index >= 0 ? index : 0;
+}
+
+function swipeValue(settings) {
+  var index = SWIPES.indexOf(settings.swipe);
+  return index >= 0 ? index : 0;
+}
+
+function tapValue(settings) {
+  var index = TAPS.indexOf(settings.tap);
   return index >= 0 ? index : 0;
 }
 
@@ -741,6 +755,8 @@ if (typeof module !== 'undefined' && module.exports) {
     flagsValue: flagsValue,
     themeValue: themeValue,
     accentValue: accentValue,
+    swipeValue: swipeValue,
+    tapValue: tapValue,
     readDevices: readDevices,
     saveDevices: saveDevices,
     collectDevices: collectDevices,
