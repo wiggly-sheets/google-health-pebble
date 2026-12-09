@@ -142,7 +142,7 @@ npm test
 
 ## Status
 
-1.0.0 is the release candidate: version metadata and docs are set for it, the build is green, and all 311 tests pass. It is not published yet; 0.7.0 remains the last published unlisted build.
+1.0.0 is the release candidate: version metadata and docs are set for it, the build is green, and all 312 tests pass. It is not published yet; 0.7.0 remains the last published unlisted build.
 
 Known limits:
 

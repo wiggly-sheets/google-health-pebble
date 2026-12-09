@@ -2019,9 +2019,11 @@ if (typeof Pebble !== 'undefined') {
             // No Health profile means every reading would fail; say so now, not as a blank
             // watch after a successful sign-in.
             var link = await checkLinkedAccount(nextBundle.accessToken);
-            if (!link.ok && link.code === 'NOT_LINKED') {
+            // An unreachable identity endpoint is not proof of a bad account; a rejected
+            // token or a profile without Health data is.
+            if (!link.ok && link.code !== 'UNKNOWN') {
               await removeTokenBundle(switchEpoch);
-              throw { code: 'NOT_LINKED' };
+              throw { code: link.code };
             }
             // A new account owns none of the old account's readings, devices or detection.
             // A storage failure here must not cost the user the reply.
@@ -2084,7 +2086,9 @@ if (typeof Pebble !== 'undefined') {
           if (!exchanged.bundle) throw { code: 'CUSTOM_DENIED' };
           custom = exchanged.bundle;
           var customLink = await checkLinkedAccount(custom.accessToken);
-          if (!customLink.ok && customLink.code === 'NOT_LINKED') throw { code: 'NOT_LINKED' };
+          if (!customLink.ok && customLink.code !== 'UNKNOWN') {
+            throw { code: customLink.code };
+          }
           bumpAccountEpoch();
           var customEpoch = accountEpoch();
           await writeTokenBundle(customEpoch, custom);

@@ -1193,6 +1193,36 @@ test('settings: a connect with no linked Health profile keeps the prior account'
   }
 });
 
+test('settings: a rejected identity token does not replace the prior account', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => String(url).indexOf('/v4/users/me/identity') >= 0
+    ? { ok: false, status: 401, json: async () => null }
+    : { ok: false, status: 0, json: async () => null };
+  const priorEpoch = health.accountEpoch();
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: { authorize: async () => ({ access_token: 'bad-token' }) },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old', brokerRefresh: 'old-broker' }, priorEpoch);
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true);
+    assert.match(reply.error, /Could not connect/);
+    assert.strictEqual(storedTokens(items).accessToken, 'old');
+    assert.strictEqual(handlers.refreshes, 0);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('settings: a config connect replaces the account broker and clears old state', async () => {
   global.localStorage = fakeStorage();
   const realFetch = global.fetch;
