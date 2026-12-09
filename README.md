@@ -59,6 +59,22 @@ One PBW with four parts:
 
 Tokens live in `Pebble.secureStorage` inside the plugin. PKJS and the watch cannot read them.
 
+## Platforms
+
+Pebble SDKs name watches by codename. This is what each one is.
+
+| Codename | Watch | Screen | Input | Support |
+| --- | --- | --- | --- | --- |
+| `flint` | Pebble 2 Duo | 144×168, black and white | buttons | Committed target |
+| `gabbro` | Pebble Round 2 | 260×260 round, colour | touch and buttons | Committed target |
+| `emery` | Pebble Time 2 | 200×228, colour | touch and buttons | Committed target |
+| `aplite` | Pebble Classic | 144×168, black and white | buttons | Best effort |
+| `basalt` | Pebble Time | 144×168, colour | buttons | Best effort |
+| `chalk` | Pebble Time Round | 180×180 round, colour | buttons | Best effort |
+| `diorite` | Pebble 2 | 144×168, black and white | buttons | Best effort |
+
+Touch is used for page swipes and tap-to-refresh, and every watch also works on buttons alone. The watch's own heart-rate sensor is never read; readings come from Google Health.
+
 ## Build
 
 ```sh
@@ -67,8 +83,6 @@ pebble install --emulator flint
 pebble install --emulator gabbro
 pebble install --emulator emery
 ```
-
-`flint` (Pebble 2 Duo), `gabbro` (Round 2), and `emery` (Time 2) are the committed targets. `aplite`, `basalt`, `chalk`, and `diorite` build on a best-effort basis.
 
 ## Google Cloud setup
 

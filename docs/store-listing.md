@@ -29,6 +29,10 @@ account. The step goal defaults to 10,000 and can be changed there.
 Requires data flowing into Google Health from a Fitbit tracker, Wear OS watch, or another supported app, and the Google Health API enabled
 for the app.
 
+Runs on Pebble Classic, Pebble Time, Pebble Time Round, Pebble 2, Pebble 2 Duo, Pebble Time 2,
+and Pebble Round 2. Touch gestures are used on Pebble Time 2 and Pebble Round 2; every watch
+works on buttons alone.
+
 ## Privacy policy
 
 Google Health is a client for the Google Health API. It reads only the data you authorise:
