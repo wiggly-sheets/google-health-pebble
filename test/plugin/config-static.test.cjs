@@ -804,12 +804,12 @@ test('config: custom connect sends the three credentials and clears the secrets'
     'secrets never become settings');
 });
 
-test('config: an Aplite watch hides the appearance settings and the Battery page', () => {
+test('config: an Aplite watch hides only the appearance settings', () => {
   assert.match(PAGE, /<section class="card" id="overviewCard"/);
   assert.match(PAGE, /<div id="lookFields">/);
   assert.match(SCRIPT, /function applyCaps\(\)/);
   assert.match(SCRIPT, /platform === 'aplite'/);
-  assert.match(SCRIPT, /if \(platform === 'aplite' && id === 'battery'\) return;/);
+  assert.doesNotMatch(SCRIPT, /id === 'battery'\) return;/);
   assert.match(SCRIPT, /lookFields.hidden = limited;/);
   assert.doesNotMatch(SCRIPT, /overviewCard.hidden/);
 });

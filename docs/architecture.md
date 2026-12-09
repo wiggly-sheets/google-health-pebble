@@ -123,7 +123,7 @@ Rules:
   `WatchBlob`) is ~910 bytes on the error-replay path (~863 bytes on the data path), inside the 1024 ask. Check
   `app_message_inbox_size_maximum()` and `heap_bytes_free()` on the Aplite emulator before
   shrinking the inbox to 512 bytes.
-- `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. A watch that cannot draw the Battery page (Aplite) is never sent `B`; its order is at most `OTSHW`. `Flags` packs the display
+- `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Every model draws the Battery page, so `B` goes to all of them. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
@@ -165,9 +165,9 @@ RAM for it in the summary record.
   per day for seven days (steps, active minutes, average heart rate). `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
-  no Battery page, fixed appearance, and no session browser or forecast; Overview rows and
-  the heartbeat animation fit beside the rest (the Battery page alone measured about 1.9 KiB
-  and the overlay about 2.5 KiB of code, against well under 1 KiB of slack). The
+  fixed appearance and no session browser or forecast; Overview rows, the heartbeat
+  animation and the Battery page fit beside the rest (LTO on Aplite made the room; the
+  overlay alone still misses by about 2 KiB). The
   Workouts page and its data stay. Every other platform has the full set. The settings page
   reads the watch model from the status reply and hides the controls that model cannot use.
 - `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user

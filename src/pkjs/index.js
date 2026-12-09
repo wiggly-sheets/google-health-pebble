@@ -257,12 +257,10 @@ function watchPlatform() {
 
 function settingsPayload() {
   var settings = readSettings();
-  var limited = watchPlatform() === 'aplite';
   var order = 'O';
   for (var i = 0; i < settings.pages.length; i += 1) {
     var id = settings.pages[i];
     if (id === 'overview' || settings.hiddenPages.indexOf(id) >= 0) continue;
-    if (limited && id === 'battery') continue;
     order += PAGE_LETTER[id];
   }
   var payload = {

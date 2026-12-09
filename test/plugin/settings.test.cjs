@@ -162,11 +162,11 @@ test('settings: a four-page order saved before the Battery page upgrades in plac
     'OSHTBW');
 });
 
-test('settings: an Aplite watch is never sent the page it cannot draw', () => {
+test('settings: an Aplite watch gets the same page order as every other watch', () => {
   global.Pebble = { getActiveWatchInfo: () => ({ platform: 'aplite' }) };
   try {
-    assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHW');
-    assert.strictEqual(health.pageOrderText({ ...DEFAULTS, hiddenPages: ['sleep'] }), 'OTHW');
+    assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHBW');
+    assert.strictEqual(health.pageOrderText({ ...DEFAULTS, hiddenPages: ['sleep'] }), 'OTHBW');
   } finally {
     delete global.Pebble;
   }

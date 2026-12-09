@@ -3,14 +3,14 @@
 #include <pebble.h>
 
 /**
- * Aplite fits code plus heap in one 24 KiB segment. Appearance settings, the Battery page
- * and the workout overlay browser compile out there; Overview rows and the heartbeat
- * animation fit (measured: the Battery page costs about 1.9 KiB, the overlay about 2.5 KiB,
- * against well under 1 KiB of slack). The phone settings page reads the same gates from the
+ * Aplite fits code plus heap in one 24 KiB segment. Only the appearance settings and the
+ * workout overlay browser compile out there; Overview rows, the heartbeat animation and the
+ * Battery page fit (LTO on Aplite made the room; the overlay still misses by about 2 KiB).
+ * The phone settings page reads the same gates from the
  * watch model so it hides the controls that would do nothing.
  */
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-#define CAP_BATTERY 0
+#define CAP_BATTERY 1
 #define CAP_LOOK 0
 #define CAP_OVERVIEW_ROWS 1
 #define CAP_WORKOUT_OVERLAY 0

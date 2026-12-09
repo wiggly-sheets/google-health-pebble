@@ -22,6 +22,11 @@ def build(ctx):
     for platform in ctx.env.TARGET_PLATFORMS:
         ctx.env = ctx.all_envs[platform]
         ctx.set_group(ctx.env.PLATFORM_NAME)
+        if platform == 'aplite':
+            # LTO is cheap size on the 24 KiB segment: cross-TU inlining and identical-code
+            # folding shrink the draw paths that -Os keeps separate per file.
+            ctx.env.CFLAGS.append('-flto')
+            ctx.env.LINKFLAGS.append('-flto')
         app_elf = '{}/pebble-app.elf'.format(ctx.env.BUILD_DIR)
         ctx.pbl_build(source=ctx.path.ant_glob('src/c/**/*.c'), target=app_elf, bin_type='app')
         binaries.append({'platform': platform, 'app_elf': app_elf})
