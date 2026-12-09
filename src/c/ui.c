@@ -31,6 +31,8 @@ static AppTimer *s_beat_timer;
 // needs a redraw.
 static GColor s_ink = GColorWhite;
 static GColor s_muted = GColorWhite;
+// 0 compact, 1 regular, 2 large; set from the stored setting on every draw.
+static uint8_t s_text = 1;
 static GColor s_accent = GColorWhite;
 static GColor s_background = GColorBlack;
 static GColor s_background_applied;
@@ -64,6 +66,7 @@ static GColor accent_color(uint8_t accent) {
 
 static void theme_colors(void) {
   bool light = theme_is_light();
+  s_text = health_summary()->text_size <= 2 ? health_summary()->text_size : 1;
   s_background = light ? GColorWhite : GColorBlack;
   s_ink = light ? GColorBlack : GColorWhite;
 #if defined(PBL_COLOR)
@@ -126,10 +129,20 @@ static void text_wrapped(GContext *ctx, const char *text, GFont font, GRect box,
 }
 
 static GFont small_font(bool big) {
+  if (s_text == 0) return fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  if (s_text == 2) return fonts_get_system_font(FONT_KEY_GOTHIC_18);
   return fonts_get_system_font(big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
 }
 
 static GFont body_font(bool big, bool tight) {
+  if (s_text == 0) {
+    return fonts_get_system_font(big ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
+  }
+  if (s_text == 2) {
+    if (big) return fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+    if (tight) return fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+    return fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  }
   if (big) return fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   if (tight) return fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   return fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
@@ -151,6 +164,10 @@ static bool icon_fits(const char *text, Figure figure, GRect box, int icon) {
 }
 
 static Figure number_figure(int digits, bool big) {
+  if (s_text == 0) {
+    return big ? (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28}
+               : (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 22};
+  }
   if (big) {
     if (digits >= 5) {
       return (Figure){fonts_get_system_font(FONT_KEY_LECO_36_BOLD_NUMBERS), 46};
@@ -165,6 +182,14 @@ static Figure number_figure(int digits, bool big) {
 
 /** "7h 32m" contains letters, so it needs a proportional face; LECO is digits only. */
 static Figure duration_figure(bool big, bool tight) {
+  if (s_text == 0) {
+    return big ? (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28}
+               : (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 22};
+  }
+  if (s_text == 2) {
+    return big ? (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34}
+               : (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28};
+  }
   if (big) return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34};
   if (tight) return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 22};
   return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28};
@@ -249,13 +274,25 @@ static Layout layout_for(GRect bounds) {
                       bounds.size.w - inset * 2, bounds.size.h - inset * 2);
   bool big = bounds.size.h >= 200;
   bool tight = inner.size.h < 140;
+  // The text size setting shifts every text line, so rows and boxes follow the same step.
+  uint8_t text = health_summary()->text_size;
+  if (text > 2) text = 1;
+  int small = big ? 22 : 18;
+  int body = big ? 28 : (tight ? 18 : 22);
+  if (text == 0) {
+    small -= 4;
+    body -= 4;
+  } else if (text == 2) {
+    small += 4;
+    body += 4;
+  }
   return (Layout){
       .inner = inner,
       .inset = inset,
       .big = big,
       .tight = tight,
-      .line_small = big ? 22 : 18,
-      .line_body = big ? 28 : (tight ? 18 : 22),
+      .line_small = small,
+      .line_body = body,
   };
 }
 
@@ -263,11 +300,11 @@ static Layout layout_for(GRect bounds) {
 static int header_h(Layout layout) {
   if (layout.inner.size.h < 150) return 0;
   if (!show_time() && !show_battery()) return 0;
-  return layout.big ? 22 : 16;
+  return layout.line_small;
 }
 
 static int footer_line_h(Layout layout) {
-  return layout.big ? 22 : layout.line_small;
+  return layout.line_small;
 }
 
 static const char *status_line_text(Layout layout) {
@@ -474,9 +511,13 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
                       const MetricCell *cells, int count) {
   if (count <= 0 || bottom <= top) return;
   int row_h = layout.big ? 24 : 18;
+  // GOTHIC_14 needs about 20 px, so compact rows stop there and take space from the figures.
+  if (s_text == 0) row_h = layout.big ? 22 : 20;
+  if (s_text == 2) row_h = layout.big ? 28 : 22;
   int rows = (bottom - top) / row_h;
   if (rows <= 0) return;
-  GFont font = fonts_get_system_font(layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  GFont font = fonts_get_system_font(
+      s_text == 2 || layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
   int capacity = rows * 2;
   int shown = count <= capacity ? count : capacity - 1;
   // Keep the right gutter clear when page dots are on, or values collide with them.
@@ -724,8 +765,14 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   x += icon_gap;
   w -= icon_gap;
   GRect measure = GRect(0, 0, 2000, row_h);
-  GFont label_font = small_font(layout.big);
+  // A short row cannot hold the large font, so the row height picks the type size.
+  GFont label_font = row_h >= 24 ? small_font(layout.big) : fonts_get_system_font(FONT_KEY_GOTHIC_14);
   GFont value_font = body_font(layout.big, layout.tight);
+  if (row_h < 20) {
+    value_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  } else if (row_h < 26) {
+    value_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  }
   GSize name = graphics_text_layout_get_content_size(
       label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
   GSize number = graphics_text_layout_get_content_size(
@@ -779,10 +826,23 @@ static void draw_overview(GContext *ctx, Layout layout) {
   int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
   int reserve = have_bar ? bar_h + (layout.big ? 8 : 4) : 0;
-  int row_h = (bottom - y - reserve) / rows;
+  // Large text on a short screen: give up the bar, then the extra row, before squashing all.
+  int available = bottom - y;
+  if (have_bar && available - reserve < rows * 16) {
+    have_bar = false;
+    reserve = 0;
+  }
+  if (hourly && available - reserve < rows * 16) {
+    hourly = false;
+    rows -= 1;
+  }
+  int row_h = (available - reserve) / rows;
   int row_cap = layout.big ? 30 : (layout.inner.size.h < 140 ? 20 : 22);
+  if (s_text == 0) row_cap = layout.big ? 24 : 20;
+  if (s_text == 2) row_cap = layout.big ? 34 : 28;
   if (row_h > row_cap) row_h = row_cap;
-  if (row_h < 16) row_h = 16;
+  int row_min = s_text == 0 ? 20 : 14;
+  if (row_h < row_min) row_h = row_min;
 
   char steps[16];
   if (summary->steps >= 0) {
@@ -957,6 +1017,7 @@ static void draw_exercise_strip(GContext *ctx, Layout layout, int x, int w, int 
   time_t now = time(NULL);
   struct tm *local = localtime(&now);
   int today = local ? (local->tm_wday + 6) % 7 : -1;
+  // The strip keeps fixed sizes: text-size changes already move everything around it.
   GFont font = fonts_get_system_font(layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
   int letter_h = layout.big ? 18 : 14;
   int radius = layout.big ? 3 : 2;
@@ -992,7 +1053,7 @@ static void draw_today(GContext *ctx, Layout layout) {
   int w = inner.size.w;
   int y = inner.origin.y + header_h(layout) +
           (layout.big ? 0 : inner.size.h / (layout.tight ? 24 : 16));
-  int goal_h = layout.big ? 20 : 18;
+  int goal_h = layout.line_small;
   int bar_h = layout.big ? 8 : (layout.tight ? 4 : 6);
   bool have_goal = summary->step_goal > 0 && summary->steps >= 0;
 

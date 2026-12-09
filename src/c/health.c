@@ -48,6 +48,7 @@ static void reset_summary(void) {
       .enabled_mask = 0,
       .flags = STORE_DEFAULT_FLAGS,
       .theme = 0,
+      .text_size = 1,
       .accent = 0,
       .swipe = 0,
       .tap = 0,
@@ -114,6 +115,11 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_ZonePeak))) {
     s_summary.zone_peak = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_TextSize))) {
+    int32_t size = tuple->value->int32;
+    s_summary.text_size = (uint8_t)(size >= 0 && size <= 2 ? size : 1);
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveHours))) {

@@ -23,6 +23,7 @@ const DEFAULTS = {
   battery: true,
   theme: 'auto',
   accent: 'auto',
+  textSize: 'regular',
   heartDevice: '',
   swipe: 'horizontal',
   tap: 'bottom',
@@ -126,6 +127,19 @@ test('settings: page order, flags, theme and accent encode for AppMessage', () =
   assert.strictEqual(health.accentValue(DEFAULTS), 0);
   assert.strictEqual(health.accentValue({ accent: 'green' }), 2);
   assert.strictEqual(health.accentValue({ accent: 'unknown' }), 0);
+  assert.strictEqual(health.textSizeValue(DEFAULTS), 1);
+  assert.strictEqual(health.textSizeValue({ textSize: 'compact' }), 0);
+  assert.strictEqual(health.textSizeValue({ textSize: 'large' }), 2);
+  assert.strictEqual(health.textSizeValue({ textSize: 'huge' }), 1);
+  assert.strictEqual(health.textSizeValue(null), 1);
+});
+
+test('settings: text size accepts only the three named sizes', () => {
+  assert.strictEqual(health.normalizeSettings({ textSize: 'compact' }).textSize, 'compact');
+  assert.strictEqual(health.normalizeSettings({ textSize: 'large' }).textSize, 'large');
+  for (const textSize of ['Compact', 'big', '', 0, null, ['large'], {}]) {
+    assert.strictEqual(health.normalizeSettings({ textSize }).textSize, 'regular');
+  }
 });
 
 test('settings: swipe and tap take valid values and reject anything else', () => {

@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -73,7 +73,8 @@
       "ZonePeak",
       "ActiveHours",
       "ActiveHoursGoal",
-      "ExerciseDays"
+      "ExerciseDays",
+      "TextSize"
     ],
     "resources": {
       "media": [
@@ -253,6 +254,6 @@
         "google-health": {}
       }
     },
-    "version": "0.5.1"
+    "version": "0.6.0"
   }
 }

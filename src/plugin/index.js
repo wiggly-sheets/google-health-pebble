@@ -25,6 +25,7 @@ var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
 var TAPS = ['bottom', 'anywhere', 'off'];
 var UNITS = ['auto', 'metric', 'imperial'];
+var TEXTS = ['compact', 'regular', 'large'];
 // gh.settings.metrics keys, in EnabledMask bit order. Everything else is always shown.
 var METRIC_KEYS = [
   'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
@@ -126,6 +127,7 @@ function normalizeSettings(raw) {
     battery: typeof source.battery === 'boolean' ? source.battery : true,
     theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
     accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
+    textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
     heartDevice: typeof source.heartDevice === 'string'
       ? source.heartDevice.trim().slice(0, DEVICE_MAX)
       : '',
@@ -175,6 +177,11 @@ function themeValue(settings) {
 function accentValue(settings) {
   var index = ACCENTS.indexOf(settings.accent);
   return index >= 0 ? index : 0;
+}
+
+function textSizeValue(settings) {
+  var index = TEXTS.indexOf(settings && settings.textSize);
+  return index >= 0 ? index : 1;
 }
 
 function swipeValue(settings) {
@@ -1328,6 +1335,7 @@ if (typeof module !== 'undefined' && module.exports) {
     pageOrderText: pageOrderText,
     flagsValue: flagsValue,
     themeValue: themeValue,
+    textSizeValue: textSizeValue,
     accentValue: accentValue,
     swipeValue: swipeValue,
     tapValue: tapValue,

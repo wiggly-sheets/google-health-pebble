@@ -31,6 +31,7 @@ The settings page (Pebble app → Google Health) controls:
 - **Display** — page dots, header clock, and header battery, each independent.
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
 - **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables only the metrics your account actually returned; after that your choice is kept. *Use detected values* restores that detected set.
+- **Text size** — Compact fits more on screen (small watches), Regular is the default, Large is easier to read and shows less.
 - **Theme** — Auto (the dark look), Always dark, or Always light.
 - **Heart-rate accent** — colour of the heart BPM figure: Auto, white, green, orange, blue, or pink. Monochrome watches draw it as ink.
 - **Swipe to change page** — Horizontal (default), Vertical, or Both. A swipe up or left goes to the next page, down or right to the previous one.
