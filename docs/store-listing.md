@@ -19,7 +19,9 @@ Pebble Health Connect brings the readings your devices and apps save to Google H
 Five pages, all reorderable: Overview with the rows you choose, Today's steps and goal plus
 active zone minutes, last night's sleep and efficiency, your latest and resting heart rate, and
 the paired tracker's battery level and last sync. The phone does the talking: it signs in to
-Google Health once, fetches the data, and sends a small summary to the watch.
+Google Health once, fetches the data, and sends a small summary to the watch. The settings page
+also lists the last seven days of workouts, grouped by day, with duration, distance, calories,
+steps, average heart rate, pace, heart-rate zones, splits, and notes.
 
 Readings refresh while the app is open and whenever you press Select. Older readings stay on
 screen with their timestamp when the phone is offline or the token expires, and the status

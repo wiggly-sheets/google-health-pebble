@@ -804,6 +804,17 @@ test('config: custom connect sends the three credentials and clears the secrets'
     'secrets never become settings');
 });
 
+test('config: workouts are requested and grouped by day', () => {
+  assert.match(PAGE, /<div id="workoutsList" class="workouts">/);
+  assert.match(SCRIPT, /function renderWorkouts\(list, connected\)/);
+  assert.match(SCRIPT, /send\(\{ type: 'workouts' \}\)/);
+  assert.match(SCRIPT, /No workouts recorded in the last 7 days\./);
+  assert.match(SCRIPT, /workout-day/);
+  assert.match(SCRIPT, /workoutDistance\(workout\.distanceM\)/);
+  assert.match(SCRIPT, /workoutPace\(workout\.paceSecPerKm\)/);
+  assert.match(SCRIPT, /workoutZones\(workout\)/);
+});
+
 test('config: the heartbeat checkbox is rendered and saved', () => {
   assert.match(PAGE, /<label for="heartbeat">Heartbeat animation<\/label>/);
   assert.match(PAGE, /<input id="heartbeat" class="settings-input" type="checkbox">/);

@@ -972,6 +972,84 @@ test('exercise days: sessions without a usable interval are ignored', () => {
   assert.deepStrictEqual(health.parseExerciseDays(body, now), { mask: 0, count: 0 });
 });
 
+test('workouts: exercise sessions keep type, duration, and summary metrics', () => {
+  const start = new Date(2026, 11, 8, 21, 40, 59);
+  const body = {
+    dataPoints: [{
+      exercise: {
+        exerciseType: 'WALKING',
+        displayName: 'Walk',
+        interval: {
+          startTime: start.toISOString(),
+          endTime: new Date(start.getTime() + 900000).toISOString(),
+        },
+        activeDuration: '900s',
+        metricsSummary: {
+          caloriesKcal: 118.4,
+          distanceMillimeters: 506300,
+          steps: '669',
+          averageHeartRateBeatsPerMinute: '107',
+          averagePaceSecondsPerMeter: 1.7776,
+          heartRateZoneDurations: {
+            lightTime: '900s',
+            moderateTime: '0s',
+            vigorousTime: '0s',
+            peakTime: '0s',
+          },
+        },
+        splitSummaries: [{}, {}],
+        notes: 'Evening walk',
+      },
+    }],
+  };
+  const workouts = health.parseWorkouts(body);
+  assert.strictEqual(workouts.length, 1);
+  assert.strictEqual(workouts[0].type, 'WALKING');
+  assert.strictEqual(workouts[0].name, 'Walk');
+  assert.strictEqual(workouts[0].durationMin, 15);
+  assert.strictEqual(workouts[0].calories, 118);
+  assert.strictEqual(workouts[0].distanceM, 506);
+  assert.strictEqual(workouts[0].steps, 669);
+  assert.strictEqual(workouts[0].avgHr, 107);
+  assert.strictEqual(workouts[0].paceSecPerKm, 1778);
+  assert.strictEqual(workouts[0].zoneLight, 900);
+  assert.strictEqual(workouts[0].splits, 2);
+  assert.strictEqual(workouts[0].notes, 'Evening walk');
+  assert.strictEqual(workouts[0].date, health.localDate(start.getTime()));
+});
+
+test('workouts: newest first, broken points skipped, bad body null', () => {
+  const point = (day, hour) => ({
+    exercise: {
+      exerciseType: 'RUNNING',
+      displayName: 'Run',
+      interval: {
+        startTime: new Date(2026, 11, day, hour, 0, 0).toISOString(),
+        endTime: new Date(2026, 11, day, hour, 1, 0).toISOString(),
+      },
+      metricsSummary: {},
+    },
+  });
+  const body = { dataPoints: [point(7, 7), { exercise: {} }, point(9, 18), {}] };
+  const workouts = health.parseWorkouts(body);
+  assert.deepStrictEqual(workouts.map((w) => w.start), [
+    new Date(2026, 11, 9, 18, 0, 0).getTime() / 1000,
+    new Date(2026, 11, 7, 7, 0, 0).getTime() / 1000,
+  ]);
+  assert.strictEqual(health.parseWorkouts(null), null);
+  assert.strictEqual(health.parseWorkouts({}), null);
+});
+
+test('queries: workouts ask for seven local days with the exercise page cap', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0).getTime();
+  const query = decodeURIComponent(health.workoutsQuery(now));
+
+  assert.match(query, /\/dataTypes\/exercise\/dataPoints\?filter=/);
+  assert.match(query, /exercise\.interval\.civil_start_time >= "2026-12-04"/);
+  assert.doesNotMatch(query, /T00:00:00Z/);
+  assert.match(query, /pageSize=25/);
+});
+
 test('availability: active hours and exercise days follow their readings', () => {
   assert.strictEqual(health.detectMetrics({ activeHours: 0 }).active_hours, true);
   assert.strictEqual(health.detectMetrics({ activeHours: null }).active_hours, false);

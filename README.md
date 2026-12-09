@@ -22,6 +22,7 @@ Data is labelled as coming from Google Health, not from a watch sensor. Fitbit t
 
 The settings page (Pebble app → Pebble Health Connect) controls:
 
+- **Workouts** — the last 7 days of exercise sessions, grouped by day, with duration, distance, calories, steps, average heart rate, pace, heart-rate zones, splits, and notes. This is in the phone settings page, not on the watch.
 - **Pages** — Overview is always the first page. Turn Today, Sleep, Heart, and Battery on or off, and drag or use the up/down buttons to order the enabled pages. Changing pages slides the new page in, like the stock menu; Aplite jumps straight to it.
 - **Overview rows** — which of Steps, Sleep, Heart, Active minutes, Active hours, and Floors appear on Overview, and their order. One row always stays on.
 - **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle; the Battery page itself is always available.
@@ -138,11 +139,11 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-315 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, and token-expiry decisions against recorded fixtures. They never call the live API.
+319 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout parsing, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 
-1.0.0 is the release candidate: version metadata and docs are set for it, the build is green, and all 315 tests pass. It is not published yet; 0.7.0 remains the last published unlisted build.
+1.0.1 is the current release candidate: version 1.0.0 is published unlisted, and 1.0.1 adds workout history in settings. The build is green and all 319 tests pass. 1.0.1 is not published yet.
 
 Known limits:
 

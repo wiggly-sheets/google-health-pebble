@@ -75,6 +75,18 @@
     background: transparent; color: var(--fg); border-color: var(--line);
   }
   .grip { color: var(--muted); font-size: 18px; cursor: grab; padding: 0 2px; user-select: none; }
+  .workouts { font-size: 14px; }
+  .workout-day { margin: 0 0 12px; }
+  .workout-day h3 { font-size: 14px; margin: 0 0 6px; }
+  .workout {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 12px; margin: 0 0 8px;
+  }
+  .workout .title { font-weight: 600; font-size: 15px; }
+  .workout .meta { color: var(--muted); font-size: 13px; margin: 2px 0 6px; }
+  .workout .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
+  .workout .stats span { color: var(--muted); }
+  .workout .notes { margin: 6px 0 0; font-style: italic; }
   .row {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     margin: 0 0 8px;
@@ -117,6 +129,12 @@
     <button id="disconnect" class="secondary" type="button" hidden>Disconnect</button>
     <p id="clearMsg" class="msg" role="status" aria-live="polite" hidden></p>
     <p class="hint">Sign-in opens Google in your browser. This app never sees your password.</p>
+  </section>
+
+  <section class="card" aria-labelledby="workoutsTitle">
+    <h2 id="workoutsTitle">Workouts</h2>
+    <p class="hint">Last 7 days from Google Health. Each session shows its summary metrics.</p>
+    <div id="workoutsList" class="workouts">Connect to see workouts.</div>
   </section>
 
   <section class="card" aria-labelledby="pagesTitle">
@@ -272,7 +290,7 @@
 
   // Not injected by the build: bump this with package.json on every release (test/plugin/
   // config-static.test.cjs fails when the two disagree).
-  var VERSION = '1.0.0';
+  var VERSION = '1.0.1';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
@@ -349,6 +367,7 @@
   var accessHint = $('accessHint');
   var clearMsg = $('clearMsg');
   var pageList = $('pageList');
+  var workoutsList = $('workoutsList');
   var dotsEl = $('dots');
   var clockEl = $('clock');
   var batteryEl = $('battery');
@@ -1028,6 +1047,126 @@
     return !!data && !!data.settings && typeof data.settings === 'object';
   }
 
+  function workoutDuration(minutes) {
+    var value = Math.max(0, Math.round(minutes || 0));
+    if (value < 60) return value + ' min';
+    var h = Math.floor(value / 60);
+    var m = value % 60;
+    return h + 'h' + (m ? ' ' + m + 'm' : '');
+  }
+
+  function workoutDistance(metres) {
+    if (typeof metres !== 'number' || !isFinite(metres)) return '';
+    var imperial = settings.units === 'imperial' ||
+      (settings.units === 'auto' && /^en-US/i.test(navigator.language || ''));
+    if (imperial) return (metres / 1609.344).toFixed(2) + ' mi';
+    return metres < 1000 ? Math.round(metres) + ' m' : (metres / 1000).toFixed(2) + ' km';
+  }
+
+  function workoutPace(secondsPerKm) {
+    if (typeof secondsPerKm !== 'number' || !isFinite(secondsPerKm) || secondsPerKm <= 0) return '';
+    var imperial = settings.units === 'imperial' ||
+      (settings.units === 'auto' && /^en-US/i.test(navigator.language || ''));
+    var seconds = imperial ? secondsPerKm * 1.609344 : secondsPerKm;
+    var minutes = Math.floor(seconds / 60);
+    var rest = Math.round(seconds % 60);
+    if (rest === 60) { minutes += 1; rest = 0; }
+    return minutes + ':' + (rest < 10 ? '0' : '') + rest + (imperial ? ' /mi' : ' /km');
+  }
+
+  function workoutZones(workout) {
+    var parts = [];
+    if (workout.zoneLight) parts.push('Light ' + workoutDuration(workout.zoneLight / 60));
+    if (workout.zoneModerate) parts.push('Moderate ' + workoutDuration(workout.zoneModerate / 60));
+    if (workout.zoneVigorous) parts.push('Vigorous ' + workoutDuration(workout.zoneVigorous / 60));
+    if (workout.zonePeak) parts.push('Peak ' + workoutDuration(workout.zonePeak / 60));
+    return parts.join(' · ');
+  }
+
+  function localYmd(date) {
+    function two(n) { return (n < 10 ? '0' : '') + n; }
+    return date.getFullYear() + '-' + two(date.getMonth() + 1) + '-' + two(date.getDate());
+  }
+
+  function renderWorkouts(list, connected) {
+    workoutsList.textContent = '';
+    if (!connected) {
+      workoutsList.textContent = 'Connect to see workouts.';
+      return;
+    }
+    if (!Array.isArray(list) || !list.length) {
+      workoutsList.textContent = 'No workouts recorded in the last 7 days.';
+      return;
+    }
+    var groups = {};
+    list.forEach(function (workout) {
+      if (!workout || typeof workout.date !== 'string') return;
+      if (!groups[workout.date]) groups[workout.date] = [];
+      groups[workout.date].push(workout);
+    });
+    var dates = Object.keys(groups).sort().reverse();
+    var today = localYmd(new Date());
+    var yesterday = localYmd(new Date(Date.now() - 86400000));
+    dates.forEach(function (date) {
+      var day = document.createElement('div');
+      day.className = 'workout-day';
+      var heading = document.createElement('h3');
+      if (date === today) heading.textContent = 'Today';
+      else if (date === yesterday) heading.textContent = 'Yesterday';
+      else heading.textContent = new Date(date + 'T12:00:00').toLocaleDateString(undefined,
+        { weekday: 'short', month: 'short', day: 'numeric' });
+      day.appendChild(heading);
+      groups[date].forEach(function (workout) {
+        var card = document.createElement('div');
+        card.className = 'workout';
+        var title = document.createElement('div');
+        title.className = 'title';
+        title.textContent = (workout.name || 'Workout') + ' · ' + workoutDuration(workout.durationMin);
+        card.appendChild(title);
+        var meta = document.createElement('div');
+        meta.className = 'meta';
+        var when = workout.start ? new Date(workout.start * 1000).toLocaleTimeString([],
+          { hour: 'numeric', minute: '2-digit' }) : '';
+        meta.textContent = [when, workout.type && workout.type !== workout.name ? workout.type : '']
+          .filter(Boolean).join(' · ');
+        card.appendChild(meta);
+        var stats = document.createElement('div');
+        stats.className = 'stats';
+        function add(label, value) {
+          if (!value) return;
+          var item = document.createElement('div');
+          var name = document.createElement('span');
+          name.textContent = label + ' ';
+          item.appendChild(name);
+          item.appendChild(document.createTextNode(value));
+          stats.appendChild(item);
+        }
+        add('Distance', workoutDistance(workout.distanceM));
+        add('Calories', workout.calories ? workout.calories + ' kcal' : '');
+        add('Steps', workout.steps ? String(workout.steps) : '');
+        add('Avg HR', workout.avgHr ? workout.avgHr + ' bpm' : '');
+        add('Pace', workoutPace(workout.paceSecPerKm));
+        add('Splits', workout.splits ? String(workout.splits) : '');
+        card.appendChild(stats);
+        var zones = workoutZones(workout);
+        if (zones) {
+          var zone = document.createElement('div');
+          zone.className = 'meta';
+          zone.textContent = 'Zones: ' + zones;
+          card.appendChild(zone);
+        }
+        if (workout.notes) {
+          var notes = document.createElement('p');
+          notes.className = 'notes';
+          notes.textContent = workout.notes;
+          card.appendChild(notes);
+        }
+        day.appendChild(card);
+      });
+      workoutsList.appendChild(day);
+    });
+  }
+
   function render(data) {
     if (!looksLikeStatus(data)) return;
 
@@ -1088,6 +1227,7 @@
         return typeof name === 'string' && name;
       });
     }
+    if (!connected) renderWorkouts([], false);
     if (settingsReady) renderSettings();
 
     updateDiag();
@@ -1241,11 +1381,25 @@
     });
   }
 
+  function requestWorkouts() {
+    workoutsList.textContent = 'Loading workouts...';
+    send({ type: 'workouts' }).then(function (reply) {
+      if (reply && reply.ok && Array.isArray(reply.workouts)) {
+        renderWorkouts(reply.workouts, true);
+      } else {
+        workoutsList.textContent = short((reply && reply.error) || 'Could not load workouts.');
+      }
+    }, function () {
+      workoutsList.textContent = 'Could not load workouts.';
+    });
+  }
+
   function requestStatus() {
     setState('Checking connection...', 'Waiting for the plugin.');
     send({ type: 'status' }).then(function (reply) {
       if (looksLikeStatus(reply)) {
         render(reply);
+        if (reply.connected === true) requestWorkouts();
       } else {
         replied = false;
         lastDetail = 'unexpected reply';
@@ -1279,6 +1433,7 @@
         updateDiag();
       } else if (looksLikeStatus(reply)) {
         render(reply);
+        if (reply.connected === true) requestWorkouts();
         if (reply.connected !== true) setState('Error', 'Sign-in did not complete.');
         // Only a reply that says the account is connected drops the phone copy; the watch keeps
         // drawing what it has until fresh data arrives.
@@ -1328,6 +1483,7 @@
         updateDiag();
       } else if (looksLikeStatus(reply)) {
         render(reply);
+        if (reply.connected === true) requestWorkouts();
         if (reply.connected !== true) setState('Error', 'Custom connect did not complete.');
         if (connectSucceeded(reply)) requestCacheClear('connect', Date.now());
       } else {

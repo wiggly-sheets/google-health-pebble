@@ -941,6 +941,15 @@ function exerciseDaysQuery(now) {
     encodeURIComponent(filter) + '&pageSize=100';
 }
 
+/** Exercise sessions from the last seven local days, newest first. */
+function workoutsQuery(now) {
+  var at = now instanceof Date ? now : new Date(now);
+  var start = new Date(at.getFullYear(), at.getMonth(), at.getDate() - 6);
+  var filter = 'exercise.interval.civil_start_time >= "' + localDate(start.getTime()) + '"';
+  return '/v4/users/me/dataTypes/exercise/dataPoints?filter=' +
+    encodeURIComponent(filter) + '&pageSize=25';
+}
+
 /** The paired wearables; the only reading that carries their battery. */
 function pairedDevicesQuery() {
   return '/v4/users/me/pairedDevices';
@@ -1255,6 +1264,58 @@ function parseExerciseDays(body, now) {
     mask |= 1 << index;
   });
   return { mask: mask, count: popcount(mask) };
+}
+
+/** Seconds from a google-duration string such as "900s". */
+function durationSeconds(value) {
+  if (typeof value === 'number' && isFinite(value)) return Math.max(0, Math.round(value));
+  if (typeof value !== 'string') return 0;
+  var match = /^([0-9]+(?:\.[0-9]+)?)s$/.exec(value);
+  return match ? Math.round(parseFloat(match[1])) : 0;
+}
+
+/** Recent exercise sessions with the summary metrics the settings page can show. */
+function parseWorkouts(body) {
+  if (!body || !Array.isArray(body.dataPoints)) return null;
+  var out = [];
+  body.dataPoints.forEach(function (point) {
+    var exercise = point && point.exercise;
+    var interval = exercise && exercise.interval;
+    if (!interval || typeof interval.startTime !== 'string') return;
+    var start = Date.parse(interval.startTime);
+    if (!isFinite(start)) return;
+    var end = Date.parse(interval.endTime);
+    var duration = durationSeconds(exercise.activeDuration);
+    if (!duration && isFinite(end) && end > start) duration = Math.round((end - start) / 1000);
+    var metrics = exercise.metricsSummary || {};
+    var zones = metrics.heartRateZoneDurations || {};
+    var pace = metrics.averagePaceSecondsPerMeter;
+    if (typeof pace !== 'number' || !isFinite(pace) || pace <= 0) {
+      var speed = metrics.averageSpeedMillimetersPerSecond;
+      pace = typeof speed === 'number' && speed > 0 ? 1000 / speed : 0;
+    }
+    out.push({
+      type: exercise.exerciseType || '',
+      name: exercise.displayName || exercise.exerciseType || 'Workout',
+      start: Math.round(start / 1000),
+      date: localDate(start),
+      durationMin: Math.round(duration / 60),
+      calories: typeof metrics.caloriesKcal === 'number' ? Math.round(metrics.caloriesKcal) : null,
+      distanceM: typeof metrics.distanceMillimeters === 'number'
+        ? Math.round(metrics.distanceMillimeters / 1000) : null,
+      steps: safeParse(metrics.steps),
+      avgHr: safeParse(metrics.averageHeartRateBeatsPerMinute),
+      paceSecPerKm: pace > 0 ? Math.round(pace * 1000) : null,
+      zoneLight: durationSeconds(zones.lightTime),
+      zoneModerate: durationSeconds(zones.moderateTime),
+      zoneVigorous: durationSeconds(zones.vigorousTime),
+      zonePeak: durationSeconds(zones.peakTime),
+      splits: Array.isArray(exercise.splitSummaries) ? exercise.splitSummaries.length : 0,
+      notes: typeof exercise.notes === 'string' ? exercise.notes : '',
+    });
+  });
+  out.sort(function (a, b) { return b.start - a.start; });
+  return out.slice(0, 25);
 }
 
 /** A paired device's battery level 0..100, or null when it reports none. */
@@ -2202,6 +2263,33 @@ if (typeof Pebble !== 'undefined') {
         return;
       }
 
+      case 'workouts': {
+        var epoch = accountEpoch();
+        var bundle = await readTokenBundle(epoch);
+        if (!bundle.accessToken) {
+          respond({ ok: false, error: 'Connect first.' });
+          return;
+        }
+        try {
+          var token = await ensureAccessToken();
+          if (!token) {
+            respond({ ok: false, error: 'Connect first.' });
+            return;
+          }
+          var result = await apiRequest(token, 'GET', workoutsQuery(Date.now()));
+          if (accountChanged(epoch)) {
+            respond({ ok: false, error: 'Account changed.' });
+            return;
+          }
+          respond(result.ok
+            ? { ok: true, workouts: parseWorkouts(result.json) || [] }
+            : { ok: false, error: 'Could not load workouts.' });
+        } catch (e) {
+          respond({ ok: false, error: 'Could not load workouts.' });
+        }
+        return;
+      }
+
       case 'status':
       default:
         respond(await statusReply());
@@ -2280,6 +2368,8 @@ if (typeof module !== 'undefined' && module.exports) {
     parseVo2Max: parseVo2Max,
     parseHourlySteps: parseHourlySteps,
     parseExerciseDays: parseExerciseDays,
+    parseWorkouts: parseWorkouts,
+    workoutsQuery: workoutsQuery,
     hourlyStepsQuery: hourlyStepsQuery,
     exerciseDaysQuery: exerciseDaysQuery,
     pairedDevicesQuery: pairedDevicesQuery,
