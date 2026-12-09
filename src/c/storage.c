@@ -257,9 +257,18 @@ void storage_save(const Summary *summary) {
 static uint8_t s_blob[WORKOUT_MAX];
 static uint16_t s_blob_len = 0;
 
-/** 2 header bytes, 8 per session, then 4 per day of forecast. */
+/** Header, session records, then the forecast rows: the smallest blob that can be valid. */
 static uint16_t blob_minimum(void) {
-  return 2 + 4 * WORKOUT_DAYS;
+  return WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES;
+}
+
+/** One layout check for both the live message and the stored copy. */
+static bool blob_valid(const uint8_t *bytes, uint16_t length) {
+  return bytes && length >= blob_minimum() && length <= WORKOUT_MAX &&
+         bytes[0] == WORKOUT_VERSION &&
+         WORKOUT_HEADER_BYTES + (uint16_t)bytes[1] * WORKOUT_RECORD_BYTES +
+                 WORKOUT_FORECAST_BYTES <=
+             length;
 }
 
 uint8_t workout_count(void) {
@@ -268,18 +277,16 @@ uint8_t workout_count(void) {
 
 const uint8_t *workout_record(uint8_t index) {
   if (index >= workout_count()) return NULL;
-  return s_blob + 2 + (uint16_t)index * 8;
+  return s_blob + WORKOUT_HEADER_BYTES + (uint16_t)index * WORKOUT_RECORD_BYTES;
 }
 
 const uint8_t *workout_forecast(void) {
   if (s_blob_len < blob_minimum()) return NULL;
-  return s_blob + 2 + (uint16_t)s_blob[1] * 8;
+  return s_blob + WORKOUT_HEADER_BYTES + (uint16_t)s_blob[1] * WORKOUT_RECORD_BYTES;
 }
 
 bool workout_apply(const uint8_t *bytes, uint16_t length) {
-  if (!bytes || length < blob_minimum() || length > WORKOUT_MAX) return false;
-  if (bytes[0] != WORKOUT_VERSION) return false;
-  if (2 + (uint16_t)bytes[1] * 8 + 4 * WORKOUT_DAYS > length) return false;
+  if (!blob_valid(bytes, length)) return false;
   memcpy(s_blob, bytes, length);
   s_blob_len = length;
   persist_write_data(WORKOUT_KEY, s_blob, s_blob_len);
@@ -290,9 +297,8 @@ void workout_load(void) {
   s_blob_len = 0;
   if (!persist_exists(WORKOUT_KEY)) return;
   int size = persist_get_size(WORKOUT_KEY);
-  if (size < (int)blob_minimum() || size > WORKOUT_MAX) return;
+  if (size < 0 || size > WORKOUT_MAX) return;
   if (persist_read_data(WORKOUT_KEY, s_blob, size) != size) return;
-  if (s_blob[0] != WORKOUT_VERSION) return;
-  if (2 + (uint16_t)s_blob[1] * 8 + 4 * WORKOUT_DAYS > (uint16_t)size) return;
+  if (!blob_valid(s_blob, (uint16_t)size)) return;
   s_blob_len = (uint16_t)size;
 }

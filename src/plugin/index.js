@@ -1367,7 +1367,7 @@ function parseForecast(bodies, now) {
   var at = now instanceof Date ? now : new Date(now);
   var days = [];
   var index = {};
-  for (var back = 6; back >= 0; back -= 1) {
+  for (var back = WATCH_FORECAST_DAYS - 1; back >= 0; back -= 1) {
     var day = new Date(at.getFullYear(), at.getMonth(), at.getDate() - back);
     var row = { date: localDate(day.getTime()), steps: null, activeMinutes: null, avgHr: null };
     days.push(row);
@@ -1403,6 +1403,12 @@ function parseForecast(bodies, now) {
   return days;
 }
 
+// Blob layout constants, mirroring WORKOUT_* in src/c/storage.h (the phone cannot include it).
+var WATCH_HEADER_BYTES = 2;
+var WATCH_RECORD_BYTES = 8;
+var WATCH_SESSION_MAX = 25;
+var WATCH_FORECAST_DAYS = 7;
+
 /** Watch type ids: 1..8, with 8 the fallback the watch names "Workout". */
 var WATCH_TYPES = [
   ['WALK', 1], ['RUN', 2], ['BIK', 3], ['CYCL', 3],
@@ -1430,13 +1436,13 @@ function clampByte(value) {
 function packWatchBlob(workouts, forecast, now) {
   var at = now instanceof Date ? now : new Date(now);
   var midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
-  var list = (workouts || []).slice(0, 25);
+  var list = (workouts || []).slice(0, WATCH_SESSION_MAX);
   var bytes = [1, list.length];
   list.forEach(function (workout) {
     var start = new Date(workout.start * 1000);
     var startMidnight = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();
     var dayOffset = Math.round((midnight - startMidnight) / DAY_MS);
-    if (dayOffset < 0 || dayOffset > 6) return;
+    if (dayOffset < 0 || dayOffset > WATCH_FORECAST_DAYS - 1) return;
     var minutes = start.getHours() * 60 + start.getMinutes();
     bytes.push(watchTypeId(workout.type));
     bytes.push(dayOffset);
@@ -1446,7 +1452,7 @@ function packWatchBlob(workouts, forecast, now) {
     bytes.push(clampByte(workout.calories));
     bytes.push(clampByte(workout.avgHr));
   });
-  bytes[1] = (bytes.length - 2) / 8;
+  bytes[1] = (bytes.length - WATCH_HEADER_BYTES) / WATCH_RECORD_BYTES;
   (forecast || []).forEach(function (row) {
     var steps = Math.min(65535, Math.max(0, Math.round(row.steps || 0)));
     bytes.push(steps & 0xff, (steps >> 8) & 0xff);

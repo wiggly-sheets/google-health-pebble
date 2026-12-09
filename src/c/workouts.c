@@ -11,9 +11,6 @@
 // is a week summary; Select opens the session list and a long Select opens the forecast from any
 // page. Overlays draw into the same layer, so a held key costs no heap.
 
-#define WORKOUT_ROW_BYTES 8
-#define FORECAST_ROW_BYTES 4
-
 typedef enum {
   OVERLAY_NONE,
   OVERLAY_LIST,
@@ -64,7 +61,7 @@ static int session_hr(const uint8_t *record) {
 /** One forecast row, oldest first: steps, active minutes, average BPM. */
 static const uint8_t *forecast_row(int day) {
   const uint8_t *rows = workout_forecast();
-  return rows ? rows + day * FORECAST_ROW_BYTES : NULL;
+  return rows ? rows + day * WORKOUT_FORECAST_ROW_BYTES : NULL;
 }
 
 static void offset_label(int offset, bool short_form, char *out, size_t size) {

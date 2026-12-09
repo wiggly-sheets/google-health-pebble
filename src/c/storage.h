@@ -134,6 +134,10 @@ int32_t storage_day_index(time_t when);
 #define WORKOUT_VERSION 1
 #define WORKOUT_MAX 240
 #define WORKOUT_DAYS 7
+#define WORKOUT_HEADER_BYTES 2
+#define WORKOUT_RECORD_BYTES 8
+#define WORKOUT_FORECAST_ROW_BYTES 4
+#define WORKOUT_FORECAST_BYTES (WORKOUT_DAYS * WORKOUT_FORECAST_ROW_BYTES)
 
 /** Sessions in the stored blob, 0 when none arrived yet. */
 uint8_t workout_count(void);
