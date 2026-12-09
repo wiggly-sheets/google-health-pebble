@@ -563,6 +563,18 @@ static int today_cells(MetricCell *cells, bool big) {
       snprintf(value, sizeof(value), "--");
     }
     count = add_cell(cells, count, "AZM", value);
+
+    // The weighted total hides the split, and the split is the part you can act on.
+    int16_t zones[3] = {summary->zone_fat_burn, summary->zone_cardio, summary->zone_peak};
+    const char *names[3] = {"Fat", "Card", "Peak"};
+    for (int i = 0; i < 3; i++) {
+      if (zones[i] >= 0) {
+        snprintf(value, sizeof(value), "%d", zones[i]);
+      } else {
+        snprintf(value, sizeof(value), "--");
+      }
+      count = add_cell(cells, count, names[i], value);
+    }
   }
   return count;
 }
@@ -787,12 +799,9 @@ static void draw_overview(GContext *ctx, Layout layout) {
   }
   y = overview_row(ctx, layout, x, w, y, "Heart", value, heart, ROW_ICON_HEART);
 
-  if (summary->active_zone_minutes >= 0) {
-    snprintf(value, sizeof(value), "%d min", summary->active_zone_minutes);
-  } else {
-    snprintf(value, sizeof(value), "--");
-  }
-  y = overview_row(ctx, layout, x, w, y, "AZM", value, value, ROW_ICON_NONE);
+  // Plain active minutes read without a glossary; the zone split lives on Today.
+  cell_minutes(value, sizeof(value), summary->active_minutes, layout.big);
+  y = overview_row(ctx, layout, x, w, y, "Active", value, value, ROW_ICON_NONE);
 
   draw_footer(ctx, layout, true);
 }

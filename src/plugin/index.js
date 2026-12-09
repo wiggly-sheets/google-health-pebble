@@ -398,20 +398,30 @@ function parseSteps(body) {
 }
 
 /** The three active-zone sums added up; any missing zone counts as none, all missing is no reading. */
-function parseActiveZoneMinutes(body) {
+/** Zone points per intensity, or null when the rollup has no active-zone reading at all. */
+function parseActiveZoneParts(body) {
   var point = body && Array.isArray(body.rollupDataPoints) && body.rollupDataPoints[0];
   var zones = point && point.activeZoneMinutes;
   if (!zones) return null;
-  var total = 0;
-  var found = false;
-  ['sumInFatBurnHeartZone', 'sumInCardioHeartZone', 'sumInPeakHeartZone'].forEach(function (name) {
-    var minutes = safeParse(zones[name]);
-    if (minutes !== null) {
-      total += minutes;
-      found = true;
-    }
+  var parts = { total: 0, fatBurn: 0, cardio: 0, peak: 0, found: false };
+  var names = {
+    fatBurn: 'sumInFatBurnHeartZone',
+    cardio: 'sumInCardioHeartZone',
+    peak: 'sumInPeakHeartZone',
+  };
+  Object.keys(names).forEach(function (key) {
+    var minutes = safeParse(zones[names[key]]);
+    if (minutes === null) return;
+    parts[key] = minutes;
+    parts.total += minutes;
+    parts.found = true;
   });
-  return found ? total : null;
+  return parts.found ? parts : null;
+}
+
+function parseActiveZoneMinutes(body) {
+  var parts = parseActiveZoneParts(body);
+  return parts ? parts.total : null;
 }
 
 /** Minutes for one stage type in stagesSummary, or null when the type is absent. */
@@ -761,6 +771,7 @@ async function loadSummary(token, now, settings) {
   var devices = bodies[3] ? collectDevices(bodies[3]) : [];
   if (devices.length) saveDevices(devices);
 
+  var zones = parseActiveZoneParts(bodies[1]);
   var sleep = parseSleep(bodies[2]);
   var temperature = parseSleepTemperature(bodies[6]);
   var spo2Device = pointDevice((bodies[5] || {}).dataPoints && bodies[5].dataPoints[0]);
@@ -772,7 +783,10 @@ async function loadSummary(token, now, settings) {
     complete: complete,
     values: {
       steps: parseSteps(bodies[0]),
-      activeZoneMinutes: parseActiveZoneMinutes(bodies[1]),
+      activeZoneMinutes: zones ? zones.total : null,
+      zoneFatBurn: zones ? zones.fatBurn : null,
+      zoneCardio: zones ? zones.cardio : null,
+      zonePeak: zones ? zones.peak : null,
       sleepMinutes: sleep.minutes,
       sleepEfficiency: sleep.efficiency,
       sleepLight: sleep.stages.light,
@@ -875,6 +889,14 @@ function buildProperties(values, goal, status, updatedAtMs) {
     properties.active_zone_minutes = numericProperty(
       values.activeZoneMinutes, 'minutes', values.activeZoneMinutes + ' min');
   }
+  // The split is what Fitbit actually counts: each zone's own minutes, not the weighted total.
+  [['zone_fat_burn', 'zoneFatBurn'], ['zone_cardio', 'zoneCardio'],
+    ['zone_peak', 'zonePeak']].forEach(function (pair) {
+    var minutes = values[pair[1]];
+    if (minutes !== null && minutes !== undefined) {
+      properties[pair[0]] = numericProperty(minutes, 'minutes', minutes + 'm');
+    }
+  });
   if (values.sleepMinutes !== null) {
     properties.sleep_minutes = numericProperty(
       values.sleepMinutes, 'minutes', durationText(values.sleepMinutes));
@@ -1206,6 +1228,7 @@ if (typeof module !== 'undefined' && module.exports) {
     sleepTemperatureQuery: sleepTemperatureQuery,
     parseSteps: parseSteps,
     parseActiveZoneMinutes: parseActiveZoneMinutes,
+    parseActiveZoneParts: parseActiveZoneParts,
     parseSleep: parseSleep,
     parseDailySpo2: parseDailySpo2,
     parseSleepTemperature: parseSleepTemperature,

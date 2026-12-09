@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -67,7 +67,10 @@
       "Spo2",
       "SkinTemp",
       "SkinTempDelta",
-      "Units"
+      "Units",
+      "ZoneFatBurn",
+      "ZoneCardio",
+      "ZonePeak"
     ],
     "resources": {
       "media": [
@@ -113,6 +116,18 @@
               "shortText"
             ],
             "active_zone_minutes": [
+              "numericValue",
+              "shortText"
+            ],
+            "zone_fat_burn": [
+              "numericValue",
+              "shortText"
+            ],
+            "zone_cardio": [
+              "numericValue",
+              "shortText"
+            ],
+            "zone_peak": [
               "numericValue",
               "shortText"
             ],
@@ -235,6 +250,6 @@
         "google-health": {}
       }
     },
-    "version": "0.4.1"
+    "version": "0.4.2"
   }
 }

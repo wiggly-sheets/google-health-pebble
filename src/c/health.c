@@ -19,6 +19,9 @@ static void reset_summary(void) {
       .step_goal = -1,
       .updated_at = 0,
       .active_zone_minutes = -1,
+      .zone_fat_burn = -1,
+      .zone_cardio = -1,
+      .zone_peak = -1,
       .sleep_minutes = -1,
       .sleep_efficiency = -1,
       .latest_heart_rate = -1,
@@ -96,6 +99,18 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveZoneMinutes))) {
     s_summary.active_zone_minutes = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_ZoneFatBurn))) {
+    s_summary.zone_fat_burn = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_ZoneCardio))) {
+    s_summary.zone_cardio = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_ZonePeak))) {
+    s_summary.zone_peak = (int16_t)tuple->value->int32;
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_SleepMinutes))) {

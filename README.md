@@ -6,14 +6,14 @@ A Pebble watchapp that shows a health summary from Google Health for any device 
 
 Always shown:
 
-- **Overview** (first page by default) — steps against your goal with a progress bar, sleep duration and efficiency, latest and resting heart rate, active zone minutes, and the last-updated line
+- **Overview** (first page by default) — steps against your goal with a progress bar, sleep duration and efficiency, latest and resting heart rate, active minutes, and the last-updated line
 - Steps today and your step goal (progress bar), with a footprint beside the count
 - Sleep duration and efficiency for the last sleep
 - Latest heart rate
 
 Chosen in the Stats settings, drawn as a compact two-column grid on each page:
 
-- **Today** — distance, floors, active minutes, calories, active zone minutes
+- **Today** — distance, floors, active minutes, calories, and active zone minutes broken into the total plus fat-burn, cardio and peak
 - **Sleep** — a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, skin temperature
 - **Heart** — resting heart rate, heart-rate variability, weight, VO2 max
 

@@ -46,6 +46,17 @@ test('active zone minutes: missing zones count as zero', () => {
   assert.strictEqual(health.parseActiveZoneMinutes(partial), 10);
 });
 
+test('active zone minutes: the split keeps each intensity, not the weighted total', () => {
+  assert.deepStrictEqual(health.parseActiveZoneParts(zoneFixture), {
+    total: 42, fatBurn: 18, cardio: 16, peak: 8, found: true,
+  });
+  const partial = { rollupDataPoints: [{ activeZoneMinutes: { sumInCardioHeartZone: '10' } }] };
+  assert.deepStrictEqual(health.parseActiveZoneParts(partial), {
+    total: 10, fatBurn: 0, cardio: 10, peak: 0, found: true,
+  });
+  assert.strictEqual(health.parseActiveZoneParts({ rollupDataPoints: [{}] }), null);
+});
+
 test('active zone minutes: no zones at all is no reading', () => {
   assert.strictEqual(health.parseActiveZoneMinutes({ rollupDataPoints: [{}] }), null);
   assert.strictEqual(health.parseActiveZoneMinutes({ rollupDataPoints: [] }), null);

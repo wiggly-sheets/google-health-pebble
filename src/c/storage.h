@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 7
+#define STORE_VERSION 8
 
 // Settings defaults, also used when an old-version record is discarded.
 #define STORE_DEFAULT_ORDER "OTSH"
@@ -37,6 +37,9 @@ typedef struct {
   int32_t calories;         // kcal today, -1 when unknown
   int32_t weight_g;         // grams, -1 when unknown
   int16_t active_zone_minutes;
+  int16_t zone_fat_burn;   // active-zone minutes per intensity, -1 when unknown
+  int16_t zone_cardio;
+  int16_t zone_peak;
   int16_t sleep_minutes;
   int16_t sleep_efficiency;
   int16_t latest_heart_rate;
