@@ -2,6 +2,8 @@
 
 A Pebble watchapp that shows a health summary from Google Health for any device or app that syncs there. The watch never talks to Google directly. It shows a cached summary, refreshes through the phone, and keeps the last good data when the phone or network is unavailable.
 
+Architecture, glossary, and extension recipes are in [docs/architecture.md](docs/architecture.md), [docs/glossary.md](docs/glossary.md), and [docs/extending.md](docs/extending.md).
+
 ## What it shows
 
 Always shown:

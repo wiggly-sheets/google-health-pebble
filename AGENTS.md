@@ -2,6 +2,12 @@
 
 Project: Pebble watchapp and phone plugin showing Google Health data. See README.md for features and HANDOFF.md for the delivery plan and milestone status.
 
+## Repo docs
+
+- `docs/architecture.md` — the four parts, the data path from Google Health to the watch, AppMessage and storage contracts, build consequences, known limits.
+- `docs/glossary.md` — plugin, source, AppMessage, Google Health API terms, and the platform codenames.
+- `docs/extending.md` — step-by-step recipes for adding a metric, page, setting, or icon; safe layout rules; test, emulator, and release checklist; SDK limits.
+
 ## Build and test
 
 - `pebble build` builds all seven platforms. The PBW lands in `build/`.

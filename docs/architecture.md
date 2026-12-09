@@ -1,0 +1,161 @@
+# Architecture
+
+One PBW holds a C watchapp and its JavaScript. A separate phone plugin, same UUID, does all
+network work. This page is the system view: what runs where, how a reading reaches the screen,
+and which platform constraints shaped the code.
+
+## Four parts
+
+| Part | File | Runs on |
+| --- | --- | --- |
+| C watchapp | `src/c/main.c`, `ui.c`, `health.c`, `storage.c`, `icons.c` | The watch |
+| PKJS bridge | `src/pkjs/index.js` | PebbleKit JS, inside the Pebble phone app, with the watchapp |
+| Phone plugin | `src/plugin/index.js` | Plugin sandbox in the Pebble phone app, started per request |
+| Config page | `src/config/index.html` | Settings WebView in the Pebble phone app |
+
+The watchapp never talks to Google. It draws a stored summary and exchanges AppMessages with
+PKJS. PKJS owns no network code and no tokens. The plugin owns OAuth, the Google Health calls
+and the phone cache. The config page only sends config messages to the plugin.
+
+PKJS and the plugin share one app UUID, `35824d8f-34cc-4aec-baba-dbda9c043abc`. PKJS passes
+it as the `plugin` field so the watchapp forces its own plugin rather than another plugin that
+happens to publish the same source.
+
+## Data flow
+
+1. `main()` runs `health_init()` then `ui_init()`, subscribes a minute tick, and calls
+   `health_request()`.
+2. `health_init()` resets the summary, loads the stored record, opens AppMessage with a
+   1024-byte inbox and 128-byte outbox, and registers the inbox and outbox-failed handlers.
+3. `health_request()` sends `{Request: 1}`.
+4. PKJS on `ready` sends its last payload and subscribes to source `googlehealth/summary` for
+   the app's own plugin UUID, listing every property it wants.
+5. `Request` does not reach the plugin. PKJS answers from its own cached payload
+   (`gh.lastAppMessage`) plus the current settings, so a watch restart is cheap.
+6. A subscription request reaches the plugin's source handler. The handler gets a token, checks
+   the phone cache, and either answers from it or calls Google Health.
+7. The plugin answers with an envelope (below). PKJS maps properties to AppMessage keys, adds
+   the settings keys, and sends.
+8. `inbox_received()` validates each value, applies it, calls `storage_save()` and
+   `ui_redraw()`. Out-of-range numbers are dropped, so the stored value survives a bad message.
+
+While the watchapp runs, the subscription also refreshes at
+`suggestedRefreshIntervalSec` (300 s in `package.json`). Fresh data runs the same PKJS to watch
+path.
+
+### Manual refresh
+
+Select, or a tap when touch is on and enabled, calls `health_refresh()`: it sets the updating
+flag, sends `{Refresh: 1}`, and redraws. PKJS `refresh()` invokes the plugin action
+`refresh` and ignores repeat presses while one is pending. The action handler never reads the
+cache: it fetches, writes the cache when nothing failed, and calls
+`Pebble.refreshSources([SOURCE])` so subscribers get the new readings immediately. The watch
+shows "Updating" until a message arrives; the flag expires on its own after 30 seconds.
+
+A refresh failure sends the last good numbers again with a status, so the watch keeps showing
+them.
+
+## Lifecycle constraints that shape the code
+
+- The plugin starts fresh for each request. No module state survives. Tokens go to
+  `Pebble.secureStorage`, everything else to `localStorage`.
+- `secureStorage` is asynchronous and plugin-private: PKJS and the watch cannot read a token.
+- `localStorage` is shared between the plugin and PKJS in the same app, which is why both read
+  settings from `gh.settings` and PKJS can send settings without calling the plugin.
+- iOS suspends the Pebble app. No timer or background fetch is trustworthy, so every path has to
+  work from a cold start and from cache.
+- The plugin is not a background service. There is no sync while the watchapp is closed.
+- The phone cache lives 5 minutes; both sides treat data older than 15 minutes as stale.
+- The watch keeps the last summary in persistent storage, so it has something to draw with no
+  phone.
+
+## AppMessage contract
+
+Keys are declared in `package.json` `messageKeys`. The build assigns IDs in list order and
+writes them to `build/appinfo.json`; the C code uses `MESSAGE_KEY_<Name>`.
+
+| Kind | Keys |
+| --- | --- |
+| Watch to phone | `Request`, `Refresh` (int, value 1) |
+| Metric ints | `Steps`, `StepGoal`, `ActiveZoneMinutes`, `ZoneFatBurn`, `ZoneCardio`, `ZonePeak`, `SleepMinutes`, `SleepEfficiency`, `SleepLight`, `SleepDeep`, `SleepRem`, `SleepAwake`, `LatestHeartRate`, `RestingHeartRate`, `DistanceM`, `Floors`, `ActiveMinutes`, `Calories`, `Respiratory`, `Hrv`, `WeightG`, `Vo2Max`, `Spo2`, `SkinTemp`, `SkinTempDelta`, `ActiveHours`, `ActiveHoursGoal`, `ExerciseDays` |
+| Time and status | `UpdatedAt` (int seconds), `Status`, `StatusDetail` (string) |
+| Provenance | `Source`, `RestingSource` (string) |
+| Series | `HeartSeries` (24 bytes, today's average bpm per local hour) |
+| Settings | `PageOrder` (4 letters), `Flags`, `Theme`, `Accent`, `TextSize`, `Font`, `Swipe`, `Tap`, `Units`, `EnabledMask` |
+
+Rules:
+
+- `-1` means unavailable. `0` is a real measurement, so a missing reading never goes out as
+  zero.
+- `skin_temp_delta` is the exception: `-1` is a real delta, so `INT16_MIN` (-32768) is the
+  unavailable sentinel in both PKJS and `storage.h`.
+- `UpdatedAt = 0` means no data has ever arrived. `health_has_data()` tests exactly that, and
+  the UI shows the empty state.
+- `Status` is one of `ok`, `stale`, `auth`, `offline`, `error`. `health.c` maps unknown
+  strings to `HEALTH_OK`; PKJS only ever sends `ok` or `stale` from the plugin, and the other
+  three from its own error mapping.
+- Settings keys ride with every payload, so a watch restart restores the layout before any
+  reading arrives. PKJS sends them alone when it has no cached data.
+
+## Storage on the watch
+
+`src/c/storage.h` defines one `Summary` struct: the readings, the source names, the 24-hour
+heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 11.
+
+- `storage_load()` returns false when the record is absent, the wrong size, or written by a
+  different `STORE_VERSION`. The caller then keeps defaults from `reset_summary()`.
+- Any layout change to `Summary` means bumping `STORE_VERSION`, which discards old records
+  instead of reading garbage.
+- `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 192, ...)`, which fails the build
+  when the record outgrows the small persistent slot.
+- Settings fields are stored as the encoded values the watch uses (letters, small integers),
+  not as the config page's strings.
+
+## Build
+
+`wscript` follows the combined plugin pattern: for every entry in `ctx.env.TARGET_PLATFORMS` it
+loads that platform environment, builds `src/c/**/*.c` into an app ELF, then bundles all
+binaries once with `pbl_bundle`, passing the glob `src/pkjs/**/*.js` plus
+`src/pkjs/**/*.json`, with `src/pkjs/index.js` as the entry point.
+
+Consequences:
+
+- The plugin's script is not part of that glob. It is read from `package.json`
+  `plugin.script`, which is `src/plugin/index.js`, so plugin code has to stay in one file.
+- PKJS files may be split; every `src/pkjs/**/*.js` file is bundled.
+- `package.json` also declares the message keys, the one source with its per-property shapes,
+  the `refresh` action, the `google-health` OAuth connector, and the Internet permission for
+  `health.googleapis.com`.
+
+## Status and error mapping
+
+`apiRequest()` never rejects; it returns `{ok, status, json}` with status 0 when `fetch`
+threw. `errorCodeFor()` maps 401 to `AUTH_REQUIRED`, 429 to `RATE_LIMITED`, 0 to `OFFLINE`,
+and anything else to `UNKNOWN`.
+
+In `loadSummary()`, the first five requests are the summary; a failure there marks the result
+stale. Any 401 among them raises `AUTH_REQUIRED` for the whole request. If none of them
+answered, the request fails with that mapped code. A 403 is a refused metric, not an auth
+abort: it counts as a failed core request and leaves the rest usable. SpO2 and skin temperature
+are extras; their failure never marks the summary stale.
+
+PKJS maps the code to the watch vocabulary: `AUTH_REQUIRED` and `PERMISSION_DENIED` become
+`auth`; a code matching `NETWORK`, `OFFLINE` or `CONNECTION` becomes `offline`; everything
+else, including `RATE_LIMITED`, becomes `error` with the code as detail. `PLUGIN_UNAVAILABLE`
+gets a readable detail line.
+
+The watch then derives its own status: `auth`, `offline` and `error` override everything;
+otherwise a missing or older-than-15-minute `UpdatedAt` reads as stale, and only a recent
+timestamp reads as up to date.
+
+## Known limits
+
+- One refresh issues 18 Google Health requests at once through `Promise.allSettled`. Partial
+  results are kept; nothing is retried automatically.
+- No background sync. Data moves only while the watchapp is open or when the user refreshes.
+- The Google app is still in Testing, so broker refresh tokens expire after 7 days and the user
+  must reconnect. Moving the OAuth app to Production fixes that.
+- Theme "auto" currently draws dark. `ui.c` only picks the light palette when the stored theme
+  is 2 (light); SDK 4.44 has no appearance API to ask whether the system is light.
+- The watch reads no sensor of its own. All readings come from Google Health, and the Heart page
+  says so.
