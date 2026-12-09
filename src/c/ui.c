@@ -30,6 +30,7 @@ static int s_page;
 // Page transitions slide the whole page, like the stock menu. Aplite has no heap to spare, so it
 // jumps straight to the next page instead.
 #if PAGE_ANIMATION
+// One-shot, 240 ms total, only when the user changes page.
 #define TRANSITION_STEP_MS 30
 static AppTimer *s_transition_timer;
 static Layer *s_next_layer;

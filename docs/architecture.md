@@ -201,8 +201,9 @@ timestamp reads as up to date.
   and up to 14 optional enabled metrics; disabled optional metrics are skipped. Partial results
   are kept; nothing is retried automatically.
 - No background sync. Data moves only while the watchapp is open or when the user refreshes.
-- The Google app is still in Testing, so broker refresh tokens expire after 7 days and the user
-  must reconnect. Moving the OAuth app to Production fixes that.
+- The Google app is In production, unverified, for personal use. The 100-user cap and the
+  unverified warning remain, and broker refresh tokens no longer expire after 7 days. A public
+  listing still needs OAuth verification and a CASA security assessment.
 - Theme "auto" currently draws dark. `ui.c` only picks the light palette when the stored theme
   is 2 (light); SDK 4.44 has no appearance API to ask whether the system is light.
 - The watch reads no sensor of its own. All readings come from Google Health, and the Heart page
