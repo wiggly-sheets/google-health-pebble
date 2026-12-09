@@ -1029,9 +1029,28 @@ test('watch blob: header, session bytes, and seven forecast rows', () => {
   const bytes = blob.match(/../g).map((pair) => parseInt(pair, 16));
   assert.strictEqual(bytes[0], 1);
   assert.strictEqual(bytes[1], 1);
-  assert.deepStrictEqual(bytes.slice(2, 10), [1, 1, 1110 & 0xff, 1110 >> 8, 45, 51, 118, 107]);
-  assert.strictEqual(bytes.length, 2 + 8 + 7 * 4);
+  assert.deepStrictEqual(bytes.slice(2, 12),
+    [1, 1, 1110 & 0xff, 1110 >> 8, 9, 506 & 0xff, 506 >> 8, 118 & 0xff, 118 >> 8, 107]);
+  assert.strictEqual(bytes.length, 2 + 10 + 7 * 4);
   assert.deepStrictEqual(bytes.slice(-4), [5000 & 0xff, 5000 >> 8, 20, 64]);
+});
+
+test('watch blob: a failed exercise fetch keeps the stored sessions', async () => {
+  global.localStorage = fakeStorage();
+  const before = '0200' + '00'.repeat(28);
+  global.localStorage.setItem('gh.watchBlob', before);
+  global.fetch = async () => ({ ok: false, status: 500, json: async () => null });
+  try {
+    try {
+      await health.loadSummary('token', Date.now(), health.normalizeSettings({}));
+    } catch (e) {
+      // A failed fetch may reject; the stored sessions must survive that too.
+    }
+    assert.strictEqual(global.localStorage.getItem('gh.watchBlob'), before);
+  } finally {
+    delete global.fetch;
+    delete global.localStorage;
+  }
 });
 
 test('watch blob: sessions outside the window are dropped and counted honestly', () => {
@@ -1043,7 +1062,7 @@ test('watch blob: sessions outside the window are dropped and counted honestly',
   const blob = health.packWatchBlob([session(10), session(1)], health.parseForecast([null, null, null], now), now);
   const bytes = blob.match(/../g).map((pair) => parseInt(pair, 16));
   assert.strictEqual(bytes[1], 1);
-  assert.strictEqual(bytes.length, 2 + 8 + 28);
+  assert.strictEqual(bytes.length, 2 + 10 + 28);
 });
 
 test('watch types: common kinds map to the watch table, the rest to Workout', () => {
@@ -1075,6 +1094,7 @@ test('forecast: the week rollup fills values.forecast and the watch blob', async
       const dataType = String(url).match(/dataTypes\/([^/]+)\//)[1];
       body = { rollupDataPoints: [points[dataType]] };
     }
+    if (String(url).includes('/exercise/dataPoints')) body = { dataPoints: [] };
     return { ok: true, status: 200, json: async () => body };
   };
   try {
@@ -1545,7 +1565,8 @@ test('requests: a disabled optional metric is not requested once availability is
       '/vo2-max/']) {
       assert.strictEqual(calls.filter((url) => url.includes(part)).length, 0, part);
     }
-    assert.strictEqual(calls.length, 9);
+    // Exercise is always fetched: the watch workout list needs it even when gated off.
+    assert.strictEqual(calls.length, 10);
   } finally {
     clearApi();
   }

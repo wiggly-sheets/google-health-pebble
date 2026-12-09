@@ -43,19 +43,19 @@ static int session_start(const uint8_t *record) {
 }
 
 static int session_minutes(const uint8_t *record) {
-  return record[4];
+  return record[4] * 5;
 }
 
 static int session_metres(const uint8_t *record) {
-  return record[5] * 100;
+  return (record[5] | (record[6] << 8)) * 10;
 }
 
 static int session_calories(const uint8_t *record) {
-  return record[6];
+  return record[7] | (record[8] << 8);
 }
 
 static int session_hr(const uint8_t *record) {
-  return record[7];
+  return record[9];
 }
 
 /** One forecast row, oldest first: steps, active minutes, average BPM. */

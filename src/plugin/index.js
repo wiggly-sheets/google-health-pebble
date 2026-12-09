@@ -1409,8 +1409,8 @@ function parseForecast(bodies, now) {
 
 // Blob layout constants, mirroring WORKOUT_* in src/c/storage.h (the phone cannot include it).
 var WATCH_HEADER_BYTES = 2;
-var WATCH_RECORD_BYTES = 8;
-var WATCH_SESSION_MAX = 25;
+var WATCH_RECORD_BYTES = 10;
+var WATCH_SESSION_MAX = 21;
 var WATCH_FORECAST_DAYS = 7;
 
 /** Watch type ids: 1..8, with 8 the fallback the watch names "Workout". */
@@ -1448,12 +1448,16 @@ function packWatchBlob(workouts, forecast, now) {
     var dayOffset = Math.round((midnight - startMidnight) / DAY_MS);
     if (dayOffset < 0 || dayOffset > WATCH_FORECAST_DAYS - 1) return;
     var minutes = start.getHours() * 60 + start.getMinutes();
+    // Ten bytes keep a long session honest: five-minute units, ten-metre units, and
+    // 16-bit distance and calories (a 42 km run is 42 km, not 25.5).
+    var metres = Math.min(65535, Math.max(0, Math.round((workout.distanceM || 0) / 10)));
+    var calories = Math.min(65535, Math.max(0, Math.round(workout.calories || 0)));
     bytes.push(watchTypeId(workout.type));
     bytes.push(dayOffset);
     bytes.push(minutes & 0xff, (minutes >> 8) & 0xff);
-    bytes.push(clampByte(workout.durationMin));
-    bytes.push(clampByte((workout.distanceM || 0) / 100));
-    bytes.push(clampByte(workout.calories));
+    bytes.push(clampByte(Math.round((workout.durationMin || 0) / 5)));
+    bytes.push(metres & 0xff, (metres >> 8) & 0xff);
+    bytes.push(calories & 0xff, (calories >> 8) & 0xff);
     bytes.push(clampByte(workout.avgHr));
   });
   bytes[1] = (bytes.length - WATCH_HEADER_BYTES) / WATCH_RECORD_BYTES;
@@ -1654,6 +1658,11 @@ async function loadSummary(token, now, settings, epoch) {
     var gates = REQUEST_METRICS[index];
     var gated = index >= CORE || GATED_CORE.indexOf(index) >= 0;
     if (aplite && index === BATTERY_INDEX) return;
+    // The Workouts page needs the exercise response even when the overview row is off.
+    if (index === EXERCISE_INDEX) {
+      wanted.push(index);
+      return;
+    }
     if (gated && gates.length && metrics &&
       !gates.some(function (key) { return metrics[key] === true; })) return;
     wanted.push(index);
@@ -1741,7 +1750,9 @@ async function loadSummary(token, now, settings, epoch) {
   var workouts = parseWorkouts(bodies[EXERCISE_INDEX]);
   var forecast = parseForecast(
       [bodies[FORECAST_INDEX], bodies[FORECAST_INDEX + 1], bodies[FORECAST_INDEX + 2]], now);
-  if (!accountChanged(epoch)) saveWatchBlob(workouts, forecast, now);
+  // Only a parsed exercise response may replace the stored sessions: a skipped or failed
+  // request must not empty the watch's workout list.
+  if (!accountChanged(epoch) && workouts) saveWatchBlob(workouts, forecast, now);
   // Fallback provenance follows the reading that is actually shown, never a device on a
   // point that carried no value. It is a display string, so it takes the 20-character cap.
   var vitalsSource = '';

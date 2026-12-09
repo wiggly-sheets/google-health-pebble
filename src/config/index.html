@@ -503,6 +503,7 @@
       accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
       textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
       font: FONTS.indexOf(source.font) >= 0 ? source.font : 'bitham',
+      connection: source.connection === 'custom' ? 'custom' : 'managed',
       heartDevice: typeof source.heartDevice === 'string' ? source.heartDevice : '',
       swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
       tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',

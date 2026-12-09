@@ -691,6 +691,14 @@ test('config: each page has a toggle and Overview is locked first', () => {
   assert.deepStrictEqual(normaliseHiddenPages(undefined), []);
 });
 
+test('config: a settings save keeps the custom OAuth mode', () => {
+  // The page re-sends normalise()'s object; dropping connection here reset a custom
+  // client to managed on the next save.
+  assert.match(SCRIPT,
+    /connection: source\.connection === 'custom' \? 'custom' : 'managed'/);
+  assert.match(SCRIPT, /type: 'setSettings'/);
+});
+
 test('config: the default page order is OTSHBW', () => {
   const letters = arrayIn(SCRIPT, 'PAGE_IDS').map((id) => letterMap(SCRIPT)[id]);
   assert.deepStrictEqual(letters, ['O', 'T', 'S', 'H', 'B', 'W']);
