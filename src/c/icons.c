@@ -7,22 +7,22 @@ static GPoint at(GPoint origin, int size, int x, int y) {
 // Pixel art, because scaled circles and rects turn into beans or a mushroom at watch
 // sizes. Rows: four toes, wide ball, arch on the inner edge, round heel.
 static const char *const FOOT_ROWS[] = {
-    "...X..X..X..X.",
-    "..XXX.XX.XX.XX",
-    ".XXXXXXXXXXXXX",
-    ".XXXXXXXXXXXXX",
-    ".XXXXXXXXXXXXX",
-    ".XXXXXXXXXXXXX",
-    "..XXXXXXXXXXX.",
-    "...XXXXXXXXX..",
+    ".XX..XX..XX.XX",
+    ".XX..XX..XX.XX",
+    ".XX..XX..XX.XX",
+    "..XXXXXXXXXX..",
+    ".XXXXXXXXXXXX.",
+    ".XXXXXXXXXXXX.",
+    ".XXXXXXXXXXXX.",
+    "..XXXXXXXXXX..",
+    "...XXXXXXXX...",
     "....XXXXXXX...",
+    "...XXXXXXXX...",
+    "..XXXXXXXXXX..",
+    "..XXXXXXXXXX..",
+    "...XXXXXXXX...",
+    "...XXXXXXXX...",
     "....XXXXXX....",
-    "...XXXXXXX....",
-    "..XXXXXXXXX...",
-    "..XXXXXXXXX...",
-    "..XXXXXXXXX...",
-    "...XXXXXXX....",
-    "....XXXXX.....",
 };
 
 /** One footprint. size is the glyph height; the mask scales by whole pixels only. */
