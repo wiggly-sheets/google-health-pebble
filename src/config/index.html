@@ -140,10 +140,11 @@
   <section class="card" aria-labelledby="pagesTitle">
     <h2 id="pagesTitle">Pages</h2>
     <p class="hint">Overview is always first. Turn the other pages on or off, and drag or use the arrows to order them.</p>
+    <p id="capsNote" class="hint" hidden>This watch model has a reduced set: four pages, fixed appearance, and fixed Overview rows. Its memory cannot hold the rest.</p>
     <ul id="pageList" class="pages"></ul>
   </section>
 
-  <section class="card" aria-labelledby="overviewTitle">
+  <section class="card" id="overviewCard" aria-labelledby="overviewTitle">
     <h2 id="overviewTitle">Overview rows</h2>
     <p class="hint">Choose the readings on Overview and their order. One row always stays on.</p>
     <div id="overviewRows"></div>
@@ -167,6 +168,7 @@
       <label for="heartbeat">Heartbeat animation</label>
       <input id="heartbeat" class="settings-input" type="checkbox">
     </div>
+    <div id="lookFields">
     <label for="theme">Theme</label>
     <select id="theme" class="settings-input">
       <option value="auto">Auto (dark)</option>
@@ -194,6 +196,7 @@
       <option value="blue">Blue</option>
       <option value="pink">Pink</option>
     </select>
+    </div>
     <label for="units">Units</label>
     <select id="units" class="settings-input">
       <option value="auto">Auto (system)</option>
@@ -373,6 +376,9 @@
   var batteryEl = $('battery');
   var heartbeatEl = $('heartbeat');
   var overviewRowsEl = $('overviewRows');
+  var overviewCard = $('overviewCard');
+  var lookFields = $('lookFields');
+  var capsNote = $('capsNote');
   var themeEl = $('theme');
   var textSizeEl = $('textSize');
   var fontEl = $('font');
@@ -411,6 +417,15 @@
   var connecting = false;
   var savedTimer = 0;
   var settings = cloneSettings(DEFAULT_SETTINGS);
+  // Aplite (classic Pebble) shipped without these features to fit its 82 free bytes.
+  var platform = '';
+
+  function applyCaps() {
+    var limited = platform === 'aplite';
+    overviewCard.hidden = limited;
+    lookFields.hidden = limited;
+    capsNote.hidden = !limited;
+  }
   var devices = [];
   var detected = {};
   var settingsReady = false;
@@ -601,6 +616,7 @@
 
     pageList.textContent = '';
     settings.pages.forEach(function (id, index) {
+      if (platform === 'aplite' && id === 'battery') return;
       var off = settings.hiddenPages.indexOf(id) >= 0;
       var item = document.createElement('li');
       item.className = off ? 'page-item page-off' : 'page-item';
@@ -1227,6 +1243,8 @@
         return typeof name === 'string' && name;
       });
     }
+    if (typeof data.platform === 'string' && data.platform) platform = data.platform;
+    applyCaps();
     if (!connected) renderWorkouts([], false);
     if (settingsReady) renderSettings();
 

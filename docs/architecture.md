@@ -111,7 +111,7 @@ Rules:
   three from its own error mapping.
 - Settings keys ride with every payload, so a watch restart restores the layout before any
   reading arrives. PKJS sends them alone when it has no cached data.
-- `PageOrder` is `O` plus the enabled page letters, for example `OTSHB` or `OB`. `Flags` packs the display
+- `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
@@ -122,7 +122,9 @@ Rules:
 ## Storage on the watch
 
 `src/c/storage.h` defines one `Summary` struct: the readings, the source names, the 24-hour
-heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 16.
+heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 17. The workout
+records live in their own key `0x5757` as a byte array, so watches that never show one pay no
+RAM for it in the summary record.
 
 - `storage_load()` returns false when the record is absent, the wrong size, written by a
   different `STORE_VERSION`, or failing its integrity check. The caller then keeps defaults from
@@ -142,10 +144,18 @@ heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 16.
   under today's hour labels.
 - `storage_load()` sanitizes every field: readings clamp into their ranges, a below-range skin
   temperature reads as unknown, an invalid `overview_rows` falls back to `SLHAUF`, and an
-  invalid `page_order` falls back to `OTSHB`, because a corrupt order would strand every other
-  page. A valid order is 1 to 5 letters, starts with `O`, and repeats no page.
-- `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 192, ...)`, which fails the build
+  invalid `page_order` falls back to `OTSHBW`, because a corrupt order would strand every other
+  page. A valid order is 1 to 6 letters, starts with `O`, and repeats no page.
+- `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 200, ...)`, which fails the build
   when the record outgrows the small persistent slot.
+- The workout blob is `[version, count]`, then eight bytes per session (type, day offset,
+  start minutes, duration, distance in 100 m, calories, average heart rate), then four bytes
+  per day for seven days (steps, active minutes, average heart rate). `workout_apply()`
+  validates the length before it writes.
+- `src/c/caps.h` compiles features out on Aplite, which has 24 KB of flash and 24 KB of RAM:
+  no Battery page, fixed appearance and Overview rows, and no session browser or forecast. The
+  Workouts page and its data stay. Every other platform has the full set. The settings page
+  reads the watch model from the status reply and hides the controls that model cannot use.
 - `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user
   kept and in their order: `S` steps, `L` sleep, `H` heart, `A` active minutes, `U` active
   hours, `F` floors. The Battery page adds `battery_level`, `battery_status`, `battery_sync`

@@ -1,6 +1,7 @@
 #include "health.h"
 
 #include "ui.h"
+#include "caps.h"
 
 #define STALE_SECONDS (15 * 60)
 #define UPDATING_SECONDS 30
@@ -55,7 +56,7 @@ static void reset_summary(void) {
       .battery_status = BATTERY_STATUS_UNKNOWN,
       .battery_name = "",
       .overview_rows = STORE_DEFAULT_OVERVIEW,
-      .page_order = STORE_DEFAULT_ORDER,
+      .page_order = CAP_PAGE_ORDER,
       .enabled_mask = 0,
       .flags = STORE_DEFAULT_FLAGS,
       .theme = 0,
@@ -125,6 +126,7 @@ static bool read_number(DictionaryIterator *iter, uint32_t key, int32_t low, int
   return true;
 }
 
+#if CAP_BATTERY
 /** The phone's word as the stored code, or -1 when it is not one of the six. */
 static int battery_status_code(const char *text) {
   if (!text || !text[0]) return BATTERY_STATUS_UNKNOWN;
@@ -135,6 +137,7 @@ static int battery_status_code(const char *text) {
   if (strcmp(text, "Reconnect") == 0) return BATTERY_STATUS_RECONNECT;
   return -1;
 }
+#endif
 
 static HealthStatus status_from_text(const char *text) {
   if (text) {
@@ -180,6 +183,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.zone_peak = (int16_t)value;
     touched = true;
   }
+#if CAP_LOOK
   if (read_number(iter, MESSAGE_KEY_TextSize, 0, 2, false, &value)) {
     s_summary.text_size = (uint8_t)value;
     touched = true;
@@ -188,6 +192,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.font = (uint8_t)value;
     touched = true;
   }
+#endif
   if (read_number(iter, MESSAGE_KEY_ActiveHours, 0, LIMIT_ACTIVE_HOURS, true, &value)) {
     s_summary.active_hours = (int8_t)value;
     touched = true;
@@ -284,6 +289,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.vo2_max = (int16_t)value;
     touched = true;
   }
+#if CAP_BATTERY
   if (read_number(iter, MESSAGE_KEY_BatteryLevel, 0, LIMIT_BATTERY_LEVEL, true, &value)) {
     s_summary.battery_level = (int8_t)value;
     touched = true;
@@ -293,6 +299,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.battery_sync = value;
     touched = true;
   }
+#endif
   if (read_number(iter, MESSAGE_KEY_EnabledMask, 0, 0x7FFFFFFF, false, &value)) {
     s_summary.enabled_mask = (uint32_t)value & ((1u << METRIC_COUNT) - 1u);
     touched = true;
@@ -322,6 +329,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
              tuple->value->cstring);
     touched = true;
   }
+#if CAP_BATTERY
   // A word outside the six the plugin sends is not a battery state, so it is dropped.
   if ((tuple = dict_find(iter, MESSAGE_KEY_BatteryStatus)) && tuple->type == TUPLE_CSTRING) {
     int code = battery_status_code(tuple->value->cstring);
@@ -336,11 +344,17 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
              tuple->value->cstring);
     touched = true;
   }
+#endif
+#if CAP_OVERVIEW_ROWS
   if ((tuple = dict_find(iter, MESSAGE_KEY_OverviewRows)) && tuple->type == TUPLE_CSTRING &&
       strlen(tuple->value->cstring) <= 7 && storage_valid_overview_rows(tuple->value->cstring)) {
     snprintf(s_summary.overview_rows, sizeof(s_summary.overview_rows), "%s",
              tuple->value->cstring);
     touched = true;
+  }
+#endif
+  if ((tuple = dict_find(iter, MESSAGE_KEY_WatchBlob)) && tuple->type == TUPLE_BYTE_ARRAY) {
+    if (workout_apply(tuple->value->data, tuple->length)) touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_HeartSeries)) && tuple->type == TUPLE_BYTE_ARRAY) {
     uint16_t length = tuple->length;
@@ -359,6 +373,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.flags = (uint8_t)value;
     touched = true;
   }
+#if CAP_LOOK
   if (read_number(iter, MESSAGE_KEY_Theme, 0, 2, false, &value)) {
     s_summary.theme = (uint8_t)value;
     touched = true;
@@ -367,6 +382,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.accent = (uint8_t)value;
     touched = true;
   }
+#endif
   if (read_number(iter, MESSAGE_KEY_Swipe, 0, 2, false, &value)) {
     s_summary.swipe = (uint8_t)value;
     touched = true;
@@ -418,6 +434,7 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
 void health_init(void) {
   reset_summary();
   storage_load(&s_summary);
+  workout_load();
   // The accepted day is stored, not re-derived from updated_at: a failed payload can advance
   // the stamp without replacing the curve.
   s_series_day = s_summary.series_day;

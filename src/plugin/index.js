@@ -30,6 +30,8 @@ var ACCOUNT_KEY = 'gh.accountEpoch';
 // PKJS caches its last AppMessage payload under this key. localStorage is shared with PKJS,
 // so the plugin clears it too: a lost config-side clear would leave old readings.
 var LAST_MESSAGE_KEY = 'gh.lastAppMessage';
+// The packed workout bytes PKJS forwards; written by each fetch, cleared with the account.
+var WATCH_BLOB_KEY = 'gh.watchBlob';
 
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery'];
 var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B' };
@@ -83,6 +85,9 @@ var REQUEST_METRICS = [
   [],
   ['active_hours'],
   ['exercise_days'],
+  [],
+  [],
+  [],
   [],
 ];
 // Only these metrics change what the plugin fetches. The core-backed ones change nothing but
@@ -488,6 +493,7 @@ function clearCache() {
 function clearAccountState() {
   try { clearCache(); } catch (e) {}
   try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
+  try { localStorage.removeItem(WATCH_BLOB_KEY); } catch (e) {}
   try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
   try { localStorage.removeItem(DETECTED_KEY); } catch (e) {}
   try {
@@ -933,12 +939,27 @@ function hourlyStepsQuery(now) {
   };
 }
 
-/** Exercise sessions since Monday; the civil filter takes no time zone suffix. */
+/** Exercise sessions from the last seven local days; the civil filter takes no zone. */
 function exerciseDaysQuery(now) {
-  var filter = 'exercise.interval.civil_start_time >= "' +
-    localDate(startOfLocalWeek(now).getTime()) + 'T00:00:00"';
+  var at = now instanceof Date ? now : new Date(now);
+  var start = new Date(at.getFullYear(), at.getMonth(), at.getDate() - 6);
+  var filter = 'exercise.interval.civil_start_time >= "' + localDate(start.getTime()) + '"';
   return '/v4/users/me/dataTypes/exercise/dataPoints?filter=' +
-    encodeURIComponent(filter) + '&pageSize=100';
+    encodeURIComponent(filter) + '&pageSize=25';
+}
+
+/** Seven daily buckets ending today, for the forecast overlay. */
+function forecastQuery(now) {
+  var body = {
+    range: { start: { date: civilDate(now, -6) }, end: { date: civilDate(now, 1) } },
+    windowSizeDays: 1,
+    pageSize: 7,
+  };
+  return [
+    ['POST', rollupPath('steps'), body],
+    ['POST', rollupPath('active-minutes'), body],
+    ['POST', rollupPath('heart-rate'), body],
+  ];
 }
 
 /** Exercise sessions from the last seven local days, newest first. */
@@ -1318,6 +1339,111 @@ function parseWorkouts(body) {
   return out.slice(0, 25);
 }
 
+/** YYYY-MM-DD from a google.type.Date. */
+function civilKey(date) {
+  if (!date || typeof date.year !== 'number') return '';
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  return date.year + '-' + two(date.month) + '-' + two(date.day);
+}
+
+/** Seven day rows, oldest first, from the three rollups forecastQuery asks for. */
+function parseForecast(bodies, now) {
+  var at = now instanceof Date ? now : new Date(now);
+  var days = [];
+  var index = {};
+  for (var back = 6; back >= 0; back -= 1) {
+    var day = new Date(at.getFullYear(), at.getMonth(), at.getDate() - back);
+    var row = { date: localDate(day.getTime()), steps: null, activeMinutes: null, avgHr: null };
+    days.push(row);
+    index[row.date] = row;
+  }
+  function each(body, apply) {
+    var points = (body && body.rollupDataPoints) || [];
+    points.forEach(function (point) {
+      var row = index[civilKey(point && point.civilStartTime && point.civilStartTime.date)];
+      if (row) apply(row, point);
+    });
+  }
+  each(bodies[0], function (row, point) {
+    row.steps = point.steps ? safeParse(point.steps.countSum) : null;
+  });
+  each(bodies[1], function (row, point) {
+    var levels = point.activeMinutes && point.activeMinutes.activeMinutesRollupByActivityLevel;
+    if (!Array.isArray(levels)) return;
+    var total = 0;
+    var found = false;
+    levels.forEach(function (level) {
+      var minutes = safeParse(level && level.activeMinutesSum);
+      if (minutes === null) return;
+      total += minutes;
+      found = true;
+    });
+    if (found) row.activeMinutes = total;
+  });
+  each(bodies[2], function (row, point) {
+    var avg = point.heartRate && point.heartRate.beatsPerMinuteAvg;
+    if (typeof avg === 'number' && isFinite(avg) && avg > 0) row.avgHr = Math.round(avg);
+  });
+  return days;
+}
+
+/** Watch type ids: 1..8, with 8 the fallback the watch names "Workout". */
+var WATCH_TYPES = [
+  ['WALK', 1], ['RUN', 2], ['BIK', 3], ['CYCL', 3],
+  ['SWIM', 4], ['HIKE', 5], ['WEIGHT', 6], ['YOGA', 7],
+];
+
+/** One byte of workout kind for the watch's small name table. */
+function watchTypeId(type) {
+  var name = String(type || '').toUpperCase();
+  for (var i = 0; i < WATCH_TYPES.length; i += 1) {
+    if (name.indexOf(WATCH_TYPES[i][0]) >= 0) return WATCH_TYPES[i][1];
+  }
+  return 8;
+}
+
+function clampByte(value) {
+  if (typeof value !== 'number' || !isFinite(value) || value <= 0) return 0;
+  return Math.min(255, Math.round(value));
+}
+
+/**
+ * Compacts the seven day forecast and recent sessions into the bytes the watch stores.
+ * Layout: version, count, count * 8 session bytes, 7 * 4 forecast bytes.
+ */
+function packWatchBlob(workouts, forecast, now) {
+  var at = now instanceof Date ? now : new Date(now);
+  var midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+  var list = (workouts || []).slice(0, 25);
+  var bytes = [1, list.length];
+  list.forEach(function (workout) {
+    var start = new Date(workout.start * 1000);
+    var startMidnight = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();
+    var dayOffset = Math.round((midnight - startMidnight) / DAY_MS);
+    if (dayOffset < 0 || dayOffset > 6) return;
+    var minutes = start.getHours() * 60 + start.getMinutes();
+    bytes.push(watchTypeId(workout.type));
+    bytes.push(dayOffset);
+    bytes.push(minutes & 0xff, (minutes >> 8) & 0xff);
+    bytes.push(clampByte(workout.durationMin));
+    bytes.push(clampByte((workout.distanceM || 0) / 100));
+    bytes.push(clampByte(workout.calories));
+    bytes.push(clampByte(workout.avgHr));
+  });
+  bytes[1] = (bytes.length - 2) / 8;
+  (forecast || []).forEach(function (row) {
+    var steps = Math.min(65535, Math.max(0, Math.round(row.steps || 0)));
+    bytes.push(steps & 0xff, (steps >> 8) & 0xff);
+    bytes.push(clampByte(row.activeMinutes));
+    bytes.push(clampByte(row.avgHr));
+  });
+  var hex = '';
+  bytes.forEach(function (byte) {
+    hex += (byte < 16 ? '0' : '') + byte.toString(16);
+  });
+  return hex;
+}
+
 /** A paired device's battery level 0..100, or null when it reports none. */
 function batteryLevel(device) {
   var level = roundValue(device && device.batteryLevel);
@@ -1488,6 +1614,9 @@ async function loadSummary(token, now, settings, epoch) {
     ['POST', hourly.path, hourly.body],
     ['GET', exerciseDaysQuery(now)],
     ['GET', pairedDevicesQuery()],
+    forecastQuery(now)[0],
+    forecastQuery(now)[1],
+    forecastQuery(now)[2],
   ];
   // Once availability is known, a metric the user turned off is not requested at all. An
   // undefined metrics object is the first run, which fetches everything so detection works.
@@ -1580,6 +1709,9 @@ async function loadSummary(token, now, settings, epoch) {
   var temperature = parseSleepTemperature(bodies[6]);
   var spo2 = parseDailySpo2(bodies[5]);
   var exercise = parseExerciseDays(bodies[17], now);
+  var workouts = parseWorkouts(bodies[17]);
+  var forecast = parseForecast([bodies[19], bodies[20], bodies[21]], now);
+  saveWatchBlob(workouts, forecast, now);
   // Fallback provenance follows the reading that is actually shown, never a device on a
   // point that carried no value. It is a display string, so it takes the 20-character cap.
   var vitalsSource = '';
@@ -1630,6 +1762,8 @@ async function loadSummary(token, now, settings, epoch) {
       // Extras: a missing reading is null and never fails the summary.
       activeHours: parseHourlySteps(bodies[16], now),
       exerciseDays: exercise ? exercise.mask : null,
+      workouts: workouts,
+      forecast: forecast,
       // Always present, so PKJS can show the reconnect hint when the scope is missing.
       batteryLevel: battery.level,
       batteryStatus: battery.status,
@@ -1673,6 +1807,12 @@ function detectMetrics(values, pending) {
     });
   }
   return detected;
+}
+
+function saveWatchBlob(workouts, forecast, now) {
+  try {
+    localStorage.setItem(WATCH_BLOB_KEY, packWatchBlob(workouts, forecast, now));
+  } catch (e) {}
 }
 
 function saveDetected(metrics) {
@@ -2048,6 +2188,10 @@ if (typeof Pebble !== 'undefined') {
     // Read the connection state last: an overlapping connect or disconnect may have landed
     // while the devices loaded, and the reply must describe the account that is current now.
     var current = await readTokenBundle(accountEpoch());
+    var watch = null;
+    try {
+      watch = Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
+    } catch (e) {}
     return {
       connected: !!current.accessToken,
       expiresAt: current.expiresAt > 0 ? current.expiresAt : null,
@@ -2056,6 +2200,8 @@ if (typeof Pebble !== 'undefined') {
       settings: readSettings(),
       devices: readDevices(),
       detected: readDetected(),
+      // The settings page hides the controls this watch model cannot use.
+      platform: watch && watch.platform ? watch.platform : '',
     };
   }
 
@@ -2370,6 +2516,10 @@ if (typeof module !== 'undefined' && module.exports) {
     parseExerciseDays: parseExerciseDays,
     parseWorkouts: parseWorkouts,
     workoutsQuery: workoutsQuery,
+    parseForecast: parseForecast,
+    packWatchBlob: packWatchBlob,
+    watchTypeId: watchTypeId,
+    forecastQuery: forecastQuery,
     hourlyStepsQuery: hourlyStepsQuery,
     exerciseDaysQuery: exerciseDaysQuery,
     pairedDevicesQuery: pairedDevicesQuery,

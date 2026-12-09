@@ -340,6 +340,24 @@ function seriesBytes(properties) {
   return hexSeries(property.longText) || numberSeries(property.series);
 }
 
+// The plugin writes the packed workout bytes here on each fetch; the watch gets them as-is.
+var BLOB_KEY = 'gh.watchBlob';
+var BLOB_MAX = 240;
+
+function watchBlobBytes() {
+  var hex = '';
+  try {
+    hex = localStorage.getItem(BLOB_KEY) || '';
+  } catch (e) {
+    return null;
+  }
+  if (hex.length < 4 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  if (hex.length / 2 > BLOB_MAX) return null;
+  var bytes = [];
+  for (var i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.substr(i, 2), 16));
+  return bytes;
+}
+
 /** 0 auto, 1 metric, 2 imperial, resolved on the phone; null when the payload has none. */
 function unitsFromProperties(properties) {
   var numeric = (properties.units || {}).numericValue;
@@ -377,6 +395,8 @@ function dataPayload(properties) {
   if (units !== null) payload.Units = units;
   var series = seriesBytes(properties);
   if (series) payload.HeartSeries = series;
+  var blob = watchBlobBytes();
+  if (blob) payload.WatchBlob = blob;
   return payload;
 }
 
@@ -413,6 +433,10 @@ function errorPayload(err) {
     Status: statusFor(code),
     StatusDetail: detailFor(code),
   };
+  // The last workout bytes belong to the previous fetch, so they go out unchanged.
+  if (Array.isArray(cached.WatchBlob) && cached.WatchBlob.length <= BLOB_MAX) {
+    payload.WatchBlob = cached.WatchBlob;
+  }
   Object.keys(NUMERIC).forEach(function (name) {
     var value = cached[NUMERIC[name]];
     payload[NUMERIC[name]] = isNumber(value) ? value : -1;

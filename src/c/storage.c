@@ -1,9 +1,11 @@
 #include "storage.h"
 
+#include "caps.h"
+
 #include <stddef.h>
 #include <string.h>
 
-_Static_assert(sizeof(Summary) <= 192, "the summary record must stay small");
+_Static_assert(sizeof(Summary) <= 200, "the summary record must stay small");
 
 static void hash_bytes(uint32_t *hash, const void *data, size_t length) {
   const uint8_t *bytes = data;
@@ -97,7 +99,7 @@ int32_t storage_day_index(time_t when) {
 
 /** Each of the count letters appears once in allowed; a repeat or a stranger is not a set. */
 static bool distinct_letters(const char *text, size_t count, const char *allowed) {
-  bool seen[6] = {false, false, false, false, false, false};
+  bool seen[8] = {false, false, false, false, false, false, false, false};
   for (size_t i = 0; i < count; i++) {
     const char *found = text[i] ? strchr(allowed, text[i]) : NULL;
     if (!found || seen[found - allowed]) return false;
@@ -106,11 +108,20 @@ static bool distinct_letters(const char *text, size_t count, const char *allowed
   return true;
 }
 
+// Aplite compiles the Battery page out, so its letter is not a page there.
+#if CAP_BATTERY
+#define PAGE_LETTERS "OTSHBW"
+#define PAGE_SHORTEST 6
+#else
+#define PAGE_LETTERS "OTSHW"
+#define PAGE_SHORTEST 6
+#endif
+
 bool storage_valid_page_order(const char *text) {
   if (!text) return false;
   size_t length = strlen(text);
-  return length >= 1 && length <= 5 && text[0] == 'O' &&
-         distinct_letters(text, length, "OTSHB");
+  return length >= 1 && length <= PAGE_SHORTEST && text[0] == 'O' &&
+         distinct_letters(text, length, PAGE_LETTERS);
 }
 
 bool storage_valid_overview_rows(const char *text) {
@@ -184,20 +195,33 @@ static void sanitize(Summary *record) {
   if (record->battery_status > BATTERY_STATUS_RECONNECT) {
     record->battery_status = BATTERY_STATUS_UNKNOWN;
   }
+#if CAP_OVERVIEW_ROWS
   // An empty or repeating row set would blank the Overview, so a bad one falls back.
   if (!storage_valid_overview_rows(record->overview_rows)) {
     memcpy(record->overview_rows, STORE_DEFAULT_OVERVIEW, sizeof(STORE_DEFAULT_OVERVIEW));
   }
+#else
+  // Aplite draws the fixed default rows, so the stored set is reset rather than read.
+  memcpy(record->overview_rows, STORE_DEFAULT_OVERVIEW, sizeof(STORE_DEFAULT_OVERVIEW));
+#endif
+#if CAP_LOOK
   if (record->theme > 2) record->theme = 0;
   if (record->text_size > 2) record->text_size = 1;
   if (record->font > 2) record->font = 1;
   if (record->accent > 5) record->accent = 0;
+#else
+  record->theme = 0;
+  record->text_size = 1;
+  record->font = 1;
+  record->accent = 0;
+#endif
   if (record->swipe > 2) record->swipe = 0;
   if (record->tap > 2) record->tap = 0;
   if (record->units > 2) record->units = 0;
   // Four Overview pages would strand every other page, so a corrupt order falls back to default.
   if (!storage_valid_page_order(record->page_order)) {
-    memcpy(record->page_order, STORE_DEFAULT_ORDER, sizeof(record->page_order));
+    memset(record->page_order, 0, sizeof(record->page_order));
+    memcpy(record->page_order, CAP_PAGE_ORDER, sizeof(CAP_PAGE_ORDER) - 1);
   }
 }
 
@@ -226,4 +250,49 @@ void storage_save(const Summary *summary) {
   record.version = STORE_VERSION;
   record.checksum = checksum_of(&record);
   persist_write_data(STORE_KEY, &record, sizeof(record));
+}
+
+// ------------------------------------------------------------------ workouts
+
+static uint8_t s_blob[WORKOUT_MAX];
+static uint16_t s_blob_len = 0;
+
+/** 2 header bytes, 8 per session, then 4 per day of forecast. */
+static uint16_t blob_minimum(void) {
+  return 2 + 4 * WORKOUT_DAYS;
+}
+
+uint8_t workout_count(void) {
+  return s_blob_len >= blob_minimum() ? s_blob[1] : 0;
+}
+
+const uint8_t *workout_record(uint8_t index) {
+  if (index >= workout_count()) return NULL;
+  return s_blob + 2 + (uint16_t)index * 8;
+}
+
+const uint8_t *workout_forecast(void) {
+  if (s_blob_len < blob_minimum()) return NULL;
+  return s_blob + 2 + (uint16_t)s_blob[1] * 8;
+}
+
+bool workout_apply(const uint8_t *bytes, uint16_t length) {
+  if (!bytes || length < blob_minimum() || length > WORKOUT_MAX) return false;
+  if (bytes[0] != WORKOUT_VERSION) return false;
+  if (2 + (uint16_t)bytes[1] * 8 + 4 * WORKOUT_DAYS > length) return false;
+  memcpy(s_blob, bytes, length);
+  s_blob_len = length;
+  persist_write_data(WORKOUT_KEY, s_blob, s_blob_len);
+  return true;
+}
+
+void workout_load(void) {
+  s_blob_len = 0;
+  if (!persist_exists(WORKOUT_KEY)) return;
+  int size = persist_get_size(WORKOUT_KEY);
+  if (size < (int)blob_minimum() || size > WORKOUT_MAX) return;
+  if (persist_read_data(WORKOUT_KEY, s_blob, size) != size) return;
+  if (s_blob[0] != WORKOUT_VERSION) return;
+  if (2 + (uint16_t)s_blob[1] * 8 + 4 * WORKOUT_DAYS > (uint16_t)size) return;
+  s_blob_len = (uint16_t)size;
 }

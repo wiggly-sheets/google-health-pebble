@@ -81,7 +81,8 @@
       "BatteryStatus",
       "BatterySync",
       "BatteryName",
-      "OverviewRows"
+      "OverviewRows",
+      "WatchBlob"
     ],
     "resources": {
       "media": [

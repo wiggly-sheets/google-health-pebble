@@ -139,5 +139,6 @@ test('manifest: message key IDs stay where the watch expects them', () => {
   assert.strictEqual(keys[15], 'PageOrder');
   assert.deepStrictEqual(keys.slice(46, 51),
     ['BatteryLevel', 'BatteryStatus', 'BatterySync', 'BatteryName', 'OverviewRows']);
-  assert.strictEqual(keys.length, 51);
+  assert.strictEqual(keys[51], 'WatchBlob');
+  assert.strictEqual(keys.length, 52);
 });

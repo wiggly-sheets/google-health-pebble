@@ -972,6 +972,91 @@ test('exercise days: sessions without a usable interval are ignored', () => {
   assert.deepStrictEqual(health.parseExerciseDays(body, now), { mask: 0, count: 0 });
 });
 
+test('forecast: three daily rollups over seven local days ending tomorrow', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0);
+  const plan = health.forecastQuery(now);
+  assert.strictEqual(plan.length, 3);
+  assert.deepStrictEqual(plan.map((step) => step[0]), ['POST', 'POST', 'POST']);
+  assert.deepStrictEqual(plan.map((step) => step[1]), [
+    '/v4/users/me/dataTypes/steps/dataPoints:dailyRollUp',
+    '/v4/users/me/dataTypes/active-minutes/dataPoints:dailyRollUp',
+    '/v4/users/me/dataTypes/heart-rate/dataPoints:dailyRollUp',
+  ]);
+  const body = plan[0][2];
+  assert.deepStrictEqual(body.range.start.date, { year: 2026, month: 12, day: 4 });
+  assert.deepStrictEqual(body.range.end.date, { year: 2026, month: 12, day: 11 });
+  assert.strictEqual(body.windowSizeDays, 1);
+  assert.strictEqual(body.pageSize, 7);
+});
+
+test('forecast: seven rows oldest first, merged by civil date', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0);
+  const day = (d) => ({ year: 2026, month: 12, day: d });
+  const steps = { rollupDataPoints: [{ civilStartTime: { date: day(9) }, steps: { countSum: '8123' } }] };
+  const active = {
+    rollupDataPoints: [{
+      civilStartTime: { date: day(9) },
+      activeMinutes: { activeMinutesRollupByActivityLevel: [{ activeMinutesSum: '31' }, { activeMinutesSum: '9' }] },
+    }],
+  };
+  const heart = { rollupDataPoints: [{ civilStartTime: { date: day(9) }, heartRate: { beatsPerMinuteAvg: 71.6 } }] };
+  const rows = health.parseForecast([steps, active, heart], now);
+
+  assert.strictEqual(rows.length, 7);
+  assert.strictEqual(rows[0].date, '2026-12-04');
+  assert.strictEqual(rows[6].date, '2026-12-10');
+  const ninth = rows.find((row) => row.date === '2026-12-09');
+  assert.strictEqual(ninth.steps, 8123);
+  assert.strictEqual(ninth.activeMinutes, 40);
+  assert.strictEqual(ninth.avgHr, 72);
+  assert.strictEqual(rows[0].steps, null);
+  assert.strictEqual(health.parseForecast([null, null, null], now).length, 7);
+});
+
+test('watch blob: header, session bytes, and seven forecast rows', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0);
+  const start = new Date(2026, 11, 9, 18, 30, 0);
+  const workouts = [{
+    type: 'WALKING', start: Math.round(start.getTime() / 1000), durationMin: 45,
+    distanceM: 5063, calories: 118, avgHr: 107,
+  }];
+  const forecast = health.parseForecast([null, null, null], now);
+  forecast[6].steps = 5000;
+  forecast[6].activeMinutes = 20;
+  forecast[6].avgHr = 64;
+
+  const blob = health.packWatchBlob(workouts, forecast, now);
+  const bytes = blob.match(/../g).map((pair) => parseInt(pair, 16));
+  assert.strictEqual(bytes[0], 1);
+  assert.strictEqual(bytes[1], 1);
+  assert.deepStrictEqual(bytes.slice(2, 10), [1, 1, 1110 & 0xff, 1110 >> 8, 45, 51, 118, 107]);
+  assert.strictEqual(bytes.length, 2 + 8 + 7 * 4);
+  assert.deepStrictEqual(bytes.slice(-4), [5000 & 0xff, 5000 >> 8, 20, 64]);
+});
+
+test('watch blob: sessions outside the window are dropped and counted honestly', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0);
+  const session = (day) => ({
+    type: 'RUNNING', start: Math.round(new Date(2026, 11, day, 8, 0, 0).getTime() / 1000),
+    durationMin: 30, distanceM: 5000, calories: 300, avgHr: 150,
+  });
+  const blob = health.packWatchBlob([session(10), session(1)], health.parseForecast([null, null, null], now), now);
+  const bytes = blob.match(/../g).map((pair) => parseInt(pair, 16));
+  assert.strictEqual(bytes[1], 1);
+  assert.strictEqual(bytes.length, 2 + 8 + 28);
+});
+
+test('watch types: common kinds map to the watch table, the rest to Workout', () => {
+  assert.strictEqual(health.watchTypeId('WALKING'), 1);
+  assert.strictEqual(health.watchTypeId('RUNNING'), 2);
+  assert.strictEqual(health.watchTypeId('CYCLING'), 3);
+  assert.strictEqual(health.watchTypeId('BIKING'), 3);
+  assert.strictEqual(health.watchTypeId('SWIMMING'), 4);
+  assert.strictEqual(health.watchTypeId('WEIGHTLIFTING'), 6);
+  assert.strictEqual(health.watchTypeId('PILATES'), 8);
+  assert.strictEqual(health.watchTypeId(''), 8);
+});
+
 test('workouts: exercise sessions keep type, duration, and summary metrics', () => {
   const start = new Date(2026, 11, 8, 21, 40, 59);
   const body = {
@@ -1099,14 +1184,14 @@ test('queries: hourly steps roll up in one-hour windows with second-precision IS
   assert.doesNotMatch(query.body.range.startTime, /\.\d{3}Z$/);
 });
 
-test('queries: exercise asks for civil start times since Monday, with no zone', () => {
+test('queries: exercise asks for civil start times over seven local days, with no zone', () => {
   const now = new Date(2026, 11, 10, 12, 0, 0).getTime();
   const query = decodeURIComponent(health.exerciseDaysQuery(now));
 
   assert.match(query, /\/dataTypes\/exercise\/dataPoints\?filter=/);
-  assert.match(query, /exercise\.interval\.civil_start_time >= "2026-12-07T00:00:00"/);
+  assert.match(query, /exercise\.interval\.civil_start_time >= "2026-12-04"/);
   assert.doesNotMatch(query, /T00:00:00Z/);
-  assert.match(query, /pageSize=100/);
+  assert.match(query, /pageSize=25/);
 });
 
 // ------------------------------------------------------------------ network and detection
@@ -1392,9 +1477,11 @@ test('requests: a disabled optional metric is not requested once availability is
     const settings = health.normalizeSettings({ metrics: { spo2: true } });
     await health.loadSummary('token', now, settings);
 
-    // The core requests run, except active-zone minutes and resting heart rate when off.
-    assert.strictEqual(calls.filter((url) => url.includes('/steps/dataPoints:dailyRollUp')).length, 1);
+    // The core requests run, except active-zone minutes and resting heart rate when off. The
+    // seven-day forecast adds one more steps rollup and an active-minutes one of its own.
+    assert.strictEqual(calls.filter((url) => url.includes('/steps/dataPoints:dailyRollUp')).length, 2);
     assert.strictEqual(calls.filter((url) => url.includes('/active-zone-minutes/')).length, 0);
+    assert.strictEqual(calls.filter((url) => url.includes('/active-minutes/dataPoints:dailyRollUp')).length, 1);
     assert.strictEqual(calls.filter((url) => url.includes('/sleep/')).length, 1);
     assert.strictEqual(calls.filter((url) => url.includes('daily_resting_heart_rate')).length, 0);
     assert.strictEqual(calls.filter((url) => url.includes('daily-oxygen-saturation')).length, 1);
@@ -1402,12 +1489,12 @@ test('requests: a disabled optional metric is not requested once availability is
     // The battery request is optional too, and is not gated by a metric.
     assert.strictEqual(calls.filter((url) => url.includes('/pairedDevices')).length, 1);
 
-    for (const part of ['/distance/', '/floors/', '/active-minutes/', '/total-calories/',
+    for (const part of ['/distance/', '/floors/', '/total-calories/',
       '/respiratory-rate-sleep-summary', '/daily-heart-rate-variability', '/weight/',
       '/vo2-max/']) {
       assert.strictEqual(calls.filter((url) => url.includes(part)).length, 0, part);
     }
-    assert.strictEqual(calls.length, 6);
+    assert.strictEqual(calls.length, 9);
   } finally {
     clearApi();
   }

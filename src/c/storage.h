@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 16
+#define STORE_VERSION 17
 
 // Accepted ranges for the numeric readings. health.c drops an AppMessage value outside its
 // range; storage_load() clamps a stored one into the same range, so both layers agree.
@@ -28,7 +28,7 @@
 #define LIMIT_BATTERY_SYNC LIMIT_UPDATED_AT  // an epoch stamp, so the same window applies
 
 // Settings defaults, also used when an old-version record is discarded.
-#define STORE_DEFAULT_ORDER "OTSHB"
+#define STORE_DEFAULT_ORDER "OTSHBW"
 #define STORE_DEFAULT_FLAGS 0x0F
 #define STORE_DEFAULT_OVERVIEW "SLHAUF"
 #define STORE_DEFAULT_ACTIVE_HOURS_GOAL 9
@@ -97,7 +97,7 @@ typedef struct {
   char battery_name[21];   // 20 characters plus the terminator, as the plugin sends it
   uint8_t battery_status;  // BATTERY_STATUS_* code, 0 when unknown
   char overview_rows[7];    // Overview row letters, e.g. "SLHAUF", six plus the terminator
-  char page_order[6];  // enabled pages in order, always starting with Overview ('O')
+  char page_order[7];  // enabled pages in order, always starting with Overview ('O')
   uint8_t heart_series[24];  // today's average bpm per local hour, 0 = no reading that hour
   uint16_t enabled_mask;  // METRIC_* bits from gh.settings.metrics, one per bit
   int8_t sleep_efficiency;  // percent, -1 when unknown
@@ -116,7 +116,7 @@ typedef struct {
   uint8_t version;
 } Summary;
 
-/** PageOrder starts with O, then 0..4 unique letters of T, S, H, B; anything else is invalid. */
+/** PageOrder starts with O, then 0..5 unique letters of T, S, H, B, W; anything else is invalid. */
 bool storage_valid_page_order(const char *text);
 
 /**
@@ -127,6 +127,28 @@ bool storage_valid_overview_rows(const char *text);
 
 /** Local calendar day as a comparable number, -1 when the stamp is missing. */
 int32_t storage_day_index(time_t when);
+
+// The workout records ride along in the same message stream but live in their own key, so a
+// page that never shows one costs no RAM in the summary record.
+#define WORKOUT_KEY 0x5757
+#define WORKOUT_VERSION 1
+#define WORKOUT_MAX 240
+#define WORKOUT_DAYS 7
+
+/** Sessions in the stored blob, 0 when none arrived yet. */
+uint8_t workout_count(void);
+
+/** Eight bytes for session index, or NULL when the index is out of range. */
+const uint8_t *workout_record(uint8_t index);
+
+/** Seven four-byte rows, oldest first; NULL until a blob arrived. */
+const uint8_t *workout_forecast(void);
+
+/** Stores a blob from the phone; false when it is malformed or too big. */
+bool workout_apply(const uint8_t *bytes, uint16_t length);
+
+/** Loads the stored blob at startup. */
+void workout_load(void);
 
 // Returns false when absent, the wrong size, from an older record version, or when the
 // record fails its integrity check.

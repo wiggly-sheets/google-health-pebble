@@ -6,12 +6,13 @@ Architecture, glossary, and extension recipes are in [docs/architecture.md](docs
 
 ## What it shows
 
-Five pages: Overview always first, then Today, Sleep, Heart, and Battery can each be turned on or off and reordered.
+Six pages: Overview always first, then Today, Sleep, Heart, Battery, and Workouts can each be turned on or off and reordered.
 
 - **Overview** — six configurable rows: Steps (with distance when distance is enabled), Sleep, Heart, Active minutes, Active hours, and Floors. Choose which rows appear and in what order in settings. The progress bar follows the Steps row only.
 - **Today** — steps against your goal with a progress bar, plus distance, floors, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout).
 - **Sleep** — duration and efficiency, a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, and skin temperature.
 - **Heart** — latest heart rate as one line, such as `72 bpm`, plus a line of today's hourly average heart rate. Hours with no reading leave a gap. Resting heart rate, heart-rate variability, weight and VO2 max sit below when enabled.
+- **Workouts** — this week's total workout time and count, plus the latest session with its type, length, distance, and calories. Select opens the full session list, and Select again opens one session's time, distance, calories, and average heart rate. Hold Select on any page for the seven-day forecast: steps, active minutes, and average heart rate per day, newest at the bottom.
 - **Battery** — the paired tracker's name, charge percent, a High, Medium, Low or Empty status, and the last sync time. On colour watches the fill is red at 20% or below, orange at 50% or below, and green above 50%. When the Google account has not granted the settings scope the page shows a reconnect hint instead of a stale level.
 
 Skin temperature is the nightly value relative to your own baseline, so the delta matters more than the absolute number. Blood oxygen is a sleep average, and respiratory rate is measured while asleep. The watch app does not read any sensor itself.
@@ -23,9 +24,9 @@ Data is labelled as coming from Google Health, not from a watch sensor. Fitbit t
 The settings page (Pebble app → Pebble Health Connect) controls:
 
 - **Workouts** — the last 7 days of exercise sessions, grouped by day, with duration, distance, calories, steps, average heart rate, pace, heart-rate zones, splits, and notes. This is in the phone settings page, not on the watch.
-- **Pages** — Overview is always the first page. Turn Today, Sleep, Heart, and Battery on or off, and drag or use the up/down buttons to order the enabled pages. Changing pages slides the new page in, like the stock menu; Aplite jumps straight to it.
+- **Pages** — Overview is always the first page. Turn Today, Sleep, Heart, Battery, and Workouts on or off, and drag or use the up/down buttons to order the enabled pages. Changing pages slides the new page in, like the stock menu; Aplite jumps straight to it.
 - **Overview rows** — which of Steps, Sleep, Heart, Active minutes, Active hours, and Floors appear on Overview, and their order. One row always stays on.
-- **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle; the Battery page itself is always available.
+- **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle.
 - **Heartbeat animation** — on by default. Turn it off to keep the heart icon still.
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
 - **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables only the metrics your account actually returned; after that your choice is kept. *Use detected values* restores that detected set.
@@ -139,15 +140,16 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-319 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout parsing, and token-expiry decisions against recorded fixtures. They never call the live API.
+325 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 
-1.0.1 is the current release candidate: version 1.0.0 is published unlisted, and 1.0.1 adds workout history in settings. The build is green and all 319 tests pass. 1.0.1 is not published yet.
+1.0.1 is the current release candidate: version 1.0.0 is published unlisted, and 1.0.1 adds workout history in settings and the Workouts page, session browser, and seven-day forecast on the watch. The build is green and all 325 tests pass. 1.0.1 is not published yet.
 
 Known limits:
 
 - The Google app is now In production, unverified, for personal use. The 100-user cap and the "unverified app" warning remain, and a public listing still needs OAuth verification plus a CASA security assessment. Refresh tokens no longer expire after seven days.
 - A second Google account has not yet been used for the final sign-in test.
-- Battery needs the new `settings.readonly` scope, so an existing user must reconnect once.
+- Battery needs the settings.readonly scope, so a user who connected before 1.0.0 must reconnect once; until then the Battery page shows a reconnect hint.
+- Aplite (classic Pebble) has 24 KB of app flash. It gets the Workouts page only: no session browser, no forecast, no Battery page, and fixed appearance and Overview rows.
 - Touch gestures cannot be injected into the emulator, so they are verified by code inspection only. The settings WebView has not been run on a phone; its script and element IDs are statically checked.
