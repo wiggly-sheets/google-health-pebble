@@ -668,11 +668,32 @@ static int heart_cells(MetricCell *cells, bool big) {
 }
 
 /** One overview row: muted label left, value right, shrunk a step before anything is dropped. */
+/** Icon types for an overview row: none, footprint, moon, or heart. */
+#define ROW_ICON_NONE 0
+#define ROW_ICON_STEPS 1
+#define ROW_ICON_SLEEP 2
+#define ROW_ICON_HEART 3
+
 static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const char *label,
-                        const char *value, const char *compact) {
+                        const char *value, const char *compact, int icon) {
   // 180x180 loses so much to the round inset that the rows and bar must give some back.
   bool short_screen = !layout.big && layout.inner.size.h < 140;
   int row_h = layout.big ? 30 : (short_screen ? 20 : 22);
+  // Names lead with the page icon so the rows read at a glance, not as a table of numbers.
+  int icon_size = 16;
+  int icon_gap = icon == ROW_ICON_NONE ? 0 : icon_size + 4;
+  if (icon_gap) {
+    GPoint at = GPoint(x, y + (row_h - icon_size) / 2);
+    if (icon == ROW_ICON_STEPS) {
+      icons_draw_steps(ctx, at, icon_size, s_muted, s_background);
+    } else if (icon == ROW_ICON_SLEEP) {
+      icons_draw_sleep(ctx, at, icon_size, s_muted, s_background);
+    } else {
+      icons_draw_heart(ctx, at, icon_size, s_muted, s_background);
+    }
+  }
+  x += icon_gap;
+  w -= icon_gap;
   GRect measure = GRect(0, 0, 2000, row_h);
   GFont label_font = small_font(layout.big);
   GFont value_font = body_font(layout.big, layout.tight);
@@ -731,7 +752,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
   } else {
     snprintf(value, sizeof(value), "%s", steps);
   }
-  y = overview_row(ctx, layout, x, w, y, "Steps", value, steps);
+  y = overview_row(ctx, layout, x, w, y, "Steps", value, steps, ROW_ICON_STEPS);
 
   if (summary->step_goal > 0 && summary->steps >= 0) {
     int bar_h = layout.big ? 6 : (layout.inner.size.h < 140 ? 3 : 4);
@@ -750,7 +771,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
   } else {
     snprintf(value, sizeof(value), "%s", sleep);
   }
-  y = overview_row(ctx, layout, x, w, y, "Sleep", value, sleep);
+  y = overview_row(ctx, layout, x, w, y, "Sleep", value, sleep, ROW_ICON_SLEEP);
 
   char heart[16];
   if (summary->latest_heart_rate > 0) {
@@ -764,14 +785,14 @@ static void draw_overview(GContext *ctx, Layout layout) {
     snprintf(heart, sizeof(heart), "--");
     snprintf(value, sizeof(value), "%s", heart);
   }
-  y = overview_row(ctx, layout, x, w, y, "Heart", value, heart);
+  y = overview_row(ctx, layout, x, w, y, "Heart", value, heart, ROW_ICON_HEART);
 
   if (summary->active_zone_minutes >= 0) {
     snprintf(value, sizeof(value), "%d min", summary->active_zone_minutes);
   } else {
     snprintf(value, sizeof(value), "--");
   }
-  y = overview_row(ctx, layout, x, w, y, "AZM", value, value);
+  y = overview_row(ctx, layout, x, w, y, "AZM", value, value, ROW_ICON_NONE);
 
   draw_footer(ctx, layout, true);
 }
@@ -797,13 +818,44 @@ static void draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
   int lo = low - 4;
   int hi = high + 4;
   if (hi - lo < 10) hi = lo + 10;
+
+  // Axis labels: bpm in a left gutter, hours under the baseline. Without them the line has no
+  // scale, so the plot gives up the space rather than the labels.
+  int label_h = 14;
+  int gutter = low < 100 && high < 100 ? 18 : 24;
+  GRect plot = GRect(box.origin.x + gutter, box.origin.y, box.size.w - gutter,
+                     box.size.h - label_h);
+  if (plot.size.w < 40 || plot.size.h < 10) return;
   int pad = 2;
-  int span = box.size.h - pad * 2;
+  int span = plot.size.h - pad * 2;
+  if (span < 6) return;
   int steps = HR_SERIES_HOURS - 1;
 
   graphics_context_set_fill_color(ctx, s_muted);
-  graphics_fill_rect(ctx, GRect(box.origin.x, box.origin.y + box.size.h - 1, box.size.w, 1), 0,
-                     GCornerNone);
+  graphics_fill_rect(ctx, GRect(plot.origin.x, plot.origin.y + plot.size.h - 1, plot.size.w, 1),
+                     0, GCornerNone);
+
+  GFont label = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  char text[8];
+  graphics_context_set_text_color(ctx, s_muted);
+  snprintf(text, sizeof(text), "%d", hi);
+  graphics_draw_text(ctx, text, label,
+                     GRect(box.origin.x, plot.origin.y - 2, gutter - 2, label_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  snprintf(text, sizeof(text), "%d", lo);
+  graphics_draw_text(ctx, text, label,
+                     GRect(box.origin.x, plot.origin.y + plot.size.h - label_h + 2, gutter - 2,
+                           label_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  int label_y = plot.origin.y + plot.size.h;
+  graphics_draw_text(ctx, "00", label, GRect(plot.origin.x, label_y, 20, label_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, "12", label,
+                     GRect(plot.origin.x + plot.size.w / 2 - 10, label_y, 20, label_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, "23", label,
+                     GRect(plot.origin.x + plot.size.w - 20, label_y, 20, label_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
   graphics_context_set_stroke_color(ctx, s_accent);
   graphics_context_set_stroke_width(ctx, 1);
@@ -816,8 +868,8 @@ static void draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
       continue;
     }
     GPoint point;
-    point.x = box.origin.x + i * (box.size.w - 1) / steps;
-    point.y = box.origin.y + pad + (hi - bpm) * span / (hi - lo);
+    point.x = plot.origin.x + i * (plot.size.w - 1) / steps;
+    point.y = plot.origin.y + pad + (hi - bpm) * span / (hi - lo);
     if (have_previous) {
       graphics_draw_line(ctx, previous, point);
     } else {
@@ -1064,7 +1116,8 @@ static void draw_heart(GContext *ctx, Layout layout) {
   int grid_bottom = inner.origin.y + inner.size.h - provenance_h;
 
   // The day's shape sits above the grid, which keeps at least half the leftover height.
-  int graph_h = layout.big ? 46 : (layout.tight ? 26 : 32);
+  // The axis labels live inside the graph box, so ask for their row on top of the plot.
+  int graph_h = (layout.big ? 46 : (layout.tight ? 26 : 32)) + 14;
   int free = grid_bottom - y;
   if (free < graph_h * 2) graph_h = free / 2;
   if (graph_h >= 14) {
