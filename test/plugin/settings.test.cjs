@@ -1,0 +1,209 @@
+const test = require('node:test');
+const assert = require('node:assert');
+
+const health = require('../../src/plugin/index.js');
+
+function fakeStorage() {
+  const items = new Map();
+  return {
+    getItem: (key) => (items.has(key) ? items.get(key) : null),
+    setItem: (key, value) => items.set(key, String(value)),
+    removeItem: (key) => items.delete(key),
+    key: (index) => Array.from(items.keys())[index] || null,
+    get length() {
+      return items.size;
+    },
+  };
+}
+
+const DEFAULTS = {
+  pages: ['today', 'sleep', 'heart'],
+  dots: true,
+  time: true,
+  battery: true,
+  theme: 'auto',
+  accent: 'auto',
+  heartDevice: '',
+};
+
+function heartBody(points) {
+  return { dataPoints: points };
+}
+
+function sample(device, time, bpm) {
+  const point = {
+    heartRate: { sampleTime: { physicalTime: time }, beatsPerMinute: String(bpm) },
+  };
+  if (device) point.dataSource = { device: { displayName: device } };
+  return point;
+}
+
+function resting(device, year, month, day, bpm) {
+  const point = {
+    dailyRestingHeartRate: { date: { year, month, day }, beatsPerMinute: String(bpm) },
+  };
+  if (device) point.dataSource = { device: { displayName: device } };
+  return point;
+}
+
+test('settings: a missing object becomes the defaults', () => {
+  assert.deepStrictEqual(health.normalizeSettings(undefined), DEFAULTS);
+  assert.deepStrictEqual(health.normalizeSettings(null), DEFAULTS);
+  assert.deepStrictEqual(health.normalizeSettings('nonsense'), DEFAULTS);
+});
+
+test('settings: each invalid field falls back without resetting the others', () => {
+  const settings = health.normalizeSettings({
+    pages: ['heart', 'sleep', 'today'],
+    dots: false,
+    time: 'yes',
+    battery: null,
+    theme: 'sepia',
+    accent: 'blue',
+    heartDevice: '  Fitbit Air  ',
+  });
+  assert.deepStrictEqual(settings.pages, ['heart', 'sleep', 'today']);
+  assert.strictEqual(settings.dots, false);
+  assert.strictEqual(settings.time, true);
+  assert.strictEqual(settings.battery, true);
+  assert.strictEqual(settings.theme, 'auto');
+  assert.strictEqual(settings.accent, 'blue');
+  assert.strictEqual(settings.heartDevice, 'Fitbit Air');
+});
+
+test('settings: pages must be exactly the three ids, each once', () => {
+  for (const pages of [
+    ['today', 'sleep'],
+    ['today', 'sleep', 'heart', 'today'],
+    ['today', 'sleep', 'sleep'],
+    ['today', 'sleep', 'steps'],
+    'TSH',
+  ]) {
+    assert.deepStrictEqual(health.normalizeSettings({ pages }).pages, DEFAULTS.pages);
+  }
+});
+
+test('settings: read and write share the gh.settings key', () => {
+  global.localStorage = fakeStorage();
+  try {
+    health.writeSettings({ pages: ['sleep', 'heart', 'today'], dots: false });
+    assert.match(global.localStorage.getItem('gh.settings'), /"sleep","heart","today"/);
+    assert.deepStrictEqual(health.readSettings(), {
+      ...DEFAULTS,
+      pages: ['sleep', 'heart', 'today'],
+      dots: false,
+    });
+    global.localStorage.setItem('gh.settings', '{not json');
+    assert.deepStrictEqual(health.readSettings(), DEFAULTS);
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('settings: page order, flags, theme and accent encode for AppMessage', () => {
+  const settings = {
+    pages: ['heart', 'today', 'sleep'],
+    dots: true,
+    time: false,
+    battery: true,
+    theme: 'light',
+    accent: 'pink',
+  };
+  assert.strictEqual(health.pageOrderText(settings), 'HTS');
+  assert.strictEqual(health.flagsValue(settings), 5);
+  assert.strictEqual(health.themeValue(settings), 2);
+  assert.strictEqual(health.accentValue(settings), 5);
+
+  assert.strictEqual(health.pageOrderText(DEFAULTS), 'TSH');
+  assert.strictEqual(health.flagsValue(DEFAULTS), 7);
+  assert.strictEqual(health.flagsValue({ dots: false, time: false, battery: false }), 0);
+  assert.strictEqual(health.themeValue(DEFAULTS), 0);
+  assert.strictEqual(health.accentValue(DEFAULTS), 0);
+  assert.strictEqual(health.accentValue({ accent: 'green' }), 2);
+  assert.strictEqual(health.accentValue({ accent: 'unknown' }), 0);
+});
+
+test('heart filter: the newest sample from the chosen device wins', () => {
+  const body = heartBody([
+    sample('Fitbit Air', '2026-12-08T14:20:00Z', 70),
+    sample('Fitbit Air', '2026-12-08T14:31:00Z', 82),
+    sample('Older Band', '2026-12-08T14:35:00Z', 95),
+  ]);
+  assert.strictEqual(health.parseLatestHeartRate(body, 'Fitbit Air'), 82);
+  assert.strictEqual(health.parseHeartSource(body, 'Fitbit Air'), 'Fitbit Air');
+  assert.strictEqual(health.parseLatestHeartRate(body, 'Older Band'), 95);
+});
+
+test('heart filter: no matching sample is no reading, never zero', () => {
+  const body = heartBody([sample('Older Band', '2026-12-08T14:35:00Z', 95)]);
+  assert.strictEqual(health.parseLatestHeartRate(body, 'Fitbit Air'), null);
+  assert.strictEqual(health.parseHeartSource(body, 'Fitbit Air'), '');
+});
+
+test('heart filter: an empty device accepts any sample', () => {
+  const body = heartBody([
+    sample('Fitbit Air', '2026-12-08T14:31:00Z', 82),
+    sample('Older Band', '2026-12-08T14:35:00Z', 95),
+  ]);
+  assert.strictEqual(health.parseLatestHeartRate(body, ''), 95);
+});
+
+test('resting filter: the newest matching date wins and its source follows', () => {
+  const body = heartBody([
+    resting('Fitbit Air', 2026, 12, 7, 61),
+    resting('Fitbit Air', 2026, 12, 8, 57),
+    resting('Older Band', 2026, 12, 9, 66),
+  ]);
+  assert.strictEqual(health.parseRestingHeartRate(body, 'Fitbit Air'), 57);
+  assert.strictEqual(health.parseRestingSource(body, 'Fitbit Air'), 'Fitbit Air');
+  assert.strictEqual(health.parseRestingHeartRate(body, 'Missing'), null);
+  assert.strictEqual(health.parseRestingSource(body, 'Missing'), '');
+});
+
+test('devices: names are trimmed, deduplicated, sorted and blanks ignored', () => {
+  const body = heartBody([
+    sample('Fitbit Air', '2026-12-08T14:31:00Z', 82),
+    sample('  Fitbit Air  ', '2026-12-08T14:30:00Z', 80),
+    sample('Older Band', '2026-12-08T14:29:00Z', 78),
+    sample('', '2026-12-08T14:28:00Z', 76),
+    { heartRate: { beatsPerMinute: '70' } },
+  ]);
+  assert.deepStrictEqual(health.collectDevices(body), ['Fitbit Air', 'Older Band']);
+  assert.deepStrictEqual(health.collectDevices({ dataPoints: [] }), []);
+  assert.deepStrictEqual(health.collectDevices(null), []);
+});
+
+test('devices: the seen list round-trips through localStorage', () => {
+  global.localStorage = fakeStorage();
+  try {
+    health.saveDevices(['Fitbit Air', 'Older Band']);
+    assert.deepStrictEqual(health.readDevices(), ['Fitbit Air', 'Older Band']);
+    global.localStorage.setItem('gh.devices', '{"not":"an array"}');
+    assert.deepStrictEqual(health.readDevices(), []);
+    global.localStorage.setItem('gh.devices', '["Fitbit Air", "", 3]');
+    assert.deepStrictEqual(health.readDevices(), ['Fitbit Air']);
+  } finally {
+    delete global.localStorage;
+  }
+});
+
+test('cache key: the heart device changes the key within one day', () => {
+  const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  assert.strictEqual(health.cacheKey(now), 'gh.summary:2026-12-08');
+  assert.strictEqual(health.cacheKey(now, ''), 'gh.summary:2026-12-08');
+  assert.strictEqual(health.cacheKey(now, 'Fitbit Air'), 'gh.summary:2026-12-08:Fitbit Air');
+  assert.notStrictEqual(health.cacheKey(now, 'Fitbit Air'), health.cacheKey(now, 'Older Band'));
+});
+
+test('cache: a payload saved for one device is not served for another', () => {
+  global.localStorage = fakeStorage();
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const value = { values: { latestHeartRate: 82 }, updatedAtMs: now };
+    health.cacheWrite(health.cacheKey(now, 'Fitbit Air'), value, now);
+    assert.deepStrictEqual(health.getCached(health.cacheKey(now, 'Fitbit Air'), now, false), value);
+    assert.strictEqual(health.getCached(health.cacheKey(now, 'Older Band'), now, false), null);
+  } finally {
+    delete global.localStorage;
+  }
+});

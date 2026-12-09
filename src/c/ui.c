@@ -7,13 +7,98 @@
 // to work from 144x168 up to 260x260, round or square.
 #define PAGE_COUNT 3
 
-#define INK GColorWhite
-#define MUTED PBL_IF_COLOR_ELSE(GColorLightGray, GColorWhite)
-#define ACCENT PBL_IF_COLOR_ELSE(GColorGreen, GColorWhite)
+typedef enum {
+  PAGE_TODAY,
+  PAGE_SLEEP,
+  PAGE_HEART,
+} PageType;
 
 static Window *s_window;
 static Layer *s_canvas;
 static int s_page;
+
+// Colours are derived at draw time from the stored theme and accent, so a settings change only
+// needs a redraw.
+static GColor s_ink = GColorWhite;
+static GColor s_muted = GColorWhite;
+static GColor s_accent = GColorWhite;
+static GColor s_background = GColorBlack;
+static GColor s_background_applied;
+static bool s_background_set;
+
+static bool theme_is_light(void) {
+  return health_summary()->theme == 2;
+}
+
+static GColor accent_color(uint8_t accent) {
+#if defined(PBL_COLOR)
+  switch (accent) {
+    case 1:
+      return GColorWhite;
+    case 2:
+      return GColorGreen;
+    case 3:
+      return GColorOrange;
+    case 4:
+      return GColorBlue;
+    case 5:
+      return GColorShockingPink;
+    default:
+      return GColorGreen;
+  }
+#else
+  (void)accent;
+  return s_ink;
+#endif
+}
+
+static void theme_colors(void) {
+  bool light = theme_is_light();
+  s_background = light ? GColorWhite : GColorBlack;
+  s_ink = light ? GColorBlack : GColorWhite;
+#if defined(PBL_COLOR)
+  s_muted = light ? GColorDarkGray : GColorLightGray;
+#else
+  s_muted = s_ink;
+#endif
+  s_accent = accent_color(health_summary()->accent);
+}
+
+/** Step goal intensity: red under a third, orange under two thirds, green at or above. */
+static GColor progress_color(int percent) {
+#if defined(PBL_COLOR)
+  if (percent < 34) return GColorRed;
+  if (percent < 67) return GColorOrange;
+  return GColorGreen;
+#else
+  (void)percent;
+  return s_ink;
+#endif
+}
+
+/** Page drawn at a position in the configured order; bad letters fall back to Today. */
+static PageType page_type_at(int index) {
+  switch (health_summary()->page_order[index]) {
+    case 'S':
+      return PAGE_SLEEP;
+    case 'H':
+      return PAGE_HEART;
+    default:
+      return PAGE_TODAY;
+  }
+}
+
+static bool show_dots(void) {
+  return (health_summary()->flags & 1) != 0;
+}
+
+static bool show_time(void) {
+  return (health_summary()->flags & 2) != 0;
+}
+
+static bool show_battery(void) {
+  return (health_summary()->flags & 4) != 0;
+}
 
 // ---------------------------------------------------------------- text helpers
 
@@ -153,9 +238,10 @@ static Layout layout_for(GRect bounds) {
   };
 }
 
-/** Header keeps the time and battery off the data pages, but 180x180 has no room for it. */
+/** Header keeps the time and battery off the data pages; hidden rows and 180x180 reserve none. */
 static int header_h(Layout layout) {
   if (layout.inner.size.h < 150) return 0;
+  if (!show_time() && !show_battery()) return 0;
   return layout.big ? 22 : 16;
 }
 
@@ -175,25 +261,29 @@ static void draw_header(GContext *ctx, Layout layout) {
   if (height == 0) return;
 
   GRect inner = layout.inner;
-  char clock[8];
-  time_t now = time(NULL);
-  struct tm *local = localtime(&now);
-  if (local) {
-    strftime(clock, sizeof(clock), clock_is_24h_style() ? "%H:%M" : "%I:%M", local);
-  } else {
-    snprintf(clock, sizeof(clock), "--:--");
+  GFont font = small_font(layout.big);
+  if (show_time()) {
+    char clock[8];
+    time_t now = time(NULL);
+    struct tm *local = localtime(&now);
+    if (local) {
+      strftime(clock, sizeof(clock), clock_is_24h_style() ? "%H:%M" : "%I:%M", local);
+    } else {
+      snprintf(clock, sizeof(clock), "--:--");
+    }
+    graphics_context_set_text_color(ctx, s_ink);
+    graphics_draw_text(ctx, clock, font, GRect(inner.origin.x, inner.origin.y, inner.size.w / 2, height),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
 
-  char battery[8];
-  snprintf(battery, sizeof(battery), "%d%%", battery_state_service_peek().charge_percent);
-
-  GFont font = small_font(layout.big);
-  graphics_context_set_text_color(ctx, INK);
-  graphics_draw_text(ctx, clock, font, GRect(inner.origin.x, inner.origin.y, inner.size.w / 2, height),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, battery, font,
-                     GRect(inner.origin.x + inner.size.w / 2, inner.origin.y, inner.size.w / 2, height),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  if (show_battery()) {
+    char battery[8];
+    snprintf(battery, sizeof(battery), "%d%%", battery_state_service_peek().charge_percent);
+    graphics_context_set_text_color(ctx, s_ink);
+    graphics_draw_text(ctx, battery, font,
+                       GRect(inner.origin.x + inner.size.w / 2, inner.origin.y, inner.size.w / 2, height),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  }
 }
 
 static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
@@ -203,23 +293,24 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
   int status_top = inner.origin.y + inner.size.h - height;
   GRect status = GRect(inner.origin.x, status_top, inner.size.w, height);
 
-  text_box(ctx, status_line_text(layout), font, status, INK);
+  text_box(ctx, status_line_text(layout), font, status, s_ink);
   if (with_updated) {
     char text[32];
     format_updated(text, sizeof(text));
     text_box(ctx, text, font, GRect(inner.origin.x, status_top - height, inner.size.w, height),
-             MUTED);
+             s_muted);
   }
 }
 
 /** Three dots down the right gutter show the page without stealing width from the text. */
 static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds) {
+  if (!show_dots()) return;
   int radius = layout.big ? 3 : 2;
   int gap = radius * 4;
   int cx = bounds.size.w - PBL_IF_ROUND_ELSE(layout.inset / 2, radius + 2);
   int cy = bounds.size.h / 2;
-  graphics_context_set_stroke_color(ctx, MUTED);
-  graphics_context_set_fill_color(ctx, INK);
+  graphics_context_set_stroke_color(ctx, s_muted);
+  graphics_context_set_fill_color(ctx, s_ink);
   graphics_context_set_stroke_width(ctx, 1);
   for (int i = 0; i < PAGE_COUNT; i++) {
     GPoint dot = GPoint(cx, cy + (i - PAGE_COUNT / 2) * gap);
@@ -232,7 +323,7 @@ static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds) {
 }
 
 static void draw_progress(GContext *ctx, GRect bar, int percent) {
-  graphics_context_set_stroke_color(ctx, INK);
+  graphics_context_set_stroke_color(ctx, s_ink);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_rect(ctx, bar);
   if (bar.size.h < 4 || bar.size.w < 4 || percent <= 0) return;
@@ -240,7 +331,7 @@ static void draw_progress(GContext *ctx, GRect bar, int percent) {
   int inset = bar.size.h >= 6 ? 2 : 1;
   int filled = (bar.size.w - inset * 2) * percent / 100;
   if (filled <= 0) return;
-  graphics_context_set_fill_color(ctx, ACCENT);
+  graphics_context_set_fill_color(ctx, progress_color(percent));
   graphics_fill_rect(
       ctx, GRect(bar.origin.x + inset, bar.origin.y + inset, filled, bar.size.h - inset * 2), 0,
       GCornerNone);
@@ -266,7 +357,7 @@ static void draw_today(GContext *ctx, Layout layout) {
     snprintf(number, sizeof(number), "--");
   }
   Figure steps = number_figure(digits, layout.big);
-  text_box(ctx, number, steps.font, GRect(x, y, w, steps.height), INK);
+  text_box(ctx, number, steps.font, GRect(x, y, w, steps.height), s_ink);
   y += steps.height;
 
   char goal[32];
@@ -277,7 +368,7 @@ static void draw_today(GContext *ctx, Layout layout) {
   } else {
     snprintf(goal, sizeof(goal), "goal unknown");
   }
-  text_box(ctx, goal, small_font(layout.big), GRect(x, y, w, goal_h), MUTED);
+  text_box(ctx, goal, small_font(layout.big), GRect(x, y, w, goal_h), s_muted);
   y += goal_h;
 
   if (summary->step_goal > 0 && summary->steps >= 0) {
@@ -297,7 +388,7 @@ static void draw_today(GContext *ctx, Layout layout) {
   } else {
     snprintf(azm, sizeof(azm), "AZM %d", summary->active_zone_minutes);
   }
-  text_box(ctx, azm, body_font(layout.big, layout.tight), GRect(x, y, w, azm_h), INK);
+  text_box(ctx, azm, body_font(layout.big, layout.tight), GRect(x, y, w, azm_h), s_ink);
 
   draw_footer(ctx, layout, true);
 }
@@ -309,7 +400,7 @@ static void draw_sleep(GContext *ctx, Layout layout) {
   int w = inner.size.w;
   int y = inner.origin.y + header_h(layout) + inner.size.h / 16;
 
-  text_box(ctx, "Last sleep", small_font(layout.big), GRect(x, y, w, layout.line_small), MUTED);
+  text_box(ctx, "Last sleep", small_font(layout.big), GRect(x, y, w, layout.line_small), s_muted);
   y += layout.line_small;
 
   char text[24];
@@ -319,7 +410,7 @@ static void draw_sleep(GContext *ctx, Layout layout) {
     snprintf(text, sizeof(text), "--");
   }
   Figure duration = duration_figure(layout.big, layout.tight);
-  text_box(ctx, text, duration.font, GRect(x, y, w, duration.height), INK);
+  text_box(ctx, text, duration.font, GRect(x, y, w, duration.height), s_ink);
   y += duration.height;
 
   if (summary->sleep_efficiency >= 0) {
@@ -327,7 +418,7 @@ static void draw_sleep(GContext *ctx, Layout layout) {
   } else {
     snprintf(text, sizeof(text), "Efficiency --");
   }
-  text_box(ctx, text, body_font(layout.big, layout.tight), GRect(x, y, w, layout.line_body), INK);
+  text_box(ctx, text, body_font(layout.big, layout.tight), GRect(x, y, w, layout.line_body), s_ink);
 
   draw_footer(ctx, layout, false);
 }
@@ -344,17 +435,18 @@ static void draw_heart(GContext *ctx, Layout layout) {
     char number[8];
     format_number(number, sizeof(number), summary->latest_heart_rate, false);
     Figure value = number_figure(3, layout.big);
-    text_box(ctx, number, value.font, GRect(x, y, w, value.height), INK);
+    // The accent belongs to the BPM figure alone; every other line stays ink.
+    text_box(ctx, number, value.font, GRect(x, y, w, value.height), s_accent);
     y += value.height;
 
     char clock[8];
     format_clock(clock, sizeof(clock), (time_t)summary->updated_at);
     snprintf(text, sizeof(text), "bpm, updated %s", clock);
-    text_box(ctx, text, small_font(layout.big), GRect(x, y, w, layout.line_small), MUTED);
+    text_box(ctx, text, small_font(layout.big), GRect(x, y, w, layout.line_small), s_muted);
     y += layout.line_small;
   } else {
     text_wrapped(ctx, "No recent reading", body_font(layout.big, layout.tight),
-                 GRect(x, y, w, layout.line_body * 2), INK);
+                 GRect(x, y, w, layout.line_body * 2), s_ink);
     y += layout.line_body * 2;
   }
 
@@ -363,7 +455,7 @@ static void draw_heart(GContext *ctx, Layout layout) {
   } else {
     snprintf(text, sizeof(text), "Resting --");
   }
-  text_box(ctx, text, body_font(layout.big, layout.tight), GRect(x, y, w, layout.line_body), INK);
+  text_box(ctx, text, body_font(layout.big, layout.tight), GRect(x, y, w, layout.line_body), s_ink);
   y += layout.line_body;
 
   // Provenance names the device that actually sent the heart readings, or the state the
@@ -372,24 +464,24 @@ static void draw_heart(GContext *ctx, Layout layout) {
   GFont small = small_font(layout.big);
   GRect line = GRect(x, y + (layout.tight ? 0 : 2), w, layout.line_small * 2);
   if (health_is_updating()) {
-    text_box(ctx, "Updating...", small, line, MUTED);
+    text_box(ctx, "Updating...", small, line, s_muted);
   } else if (status == HEALTH_AUTH || status == HEALTH_OFFLINE || status == HEALTH_ERROR) {
-    text_wrapped(ctx, health_status_text(), small, line, INK);
+    text_wrapped(ctx, health_status_text(), small, line, s_ink);
   } else if (summary->source[0] && summary->resting_source[0] &&
              strcmp(summary->source, summary->resting_source) != 0) {
     char text[36];
     snprintf(text, sizeof(text), "Heart from %s", summary->source);
-    text_box(ctx, text, small, GRect(x, y, w, layout.line_small), MUTED);
+    text_box(ctx, text, small, GRect(x, y, w, layout.line_small), s_muted);
     snprintf(text, sizeof(text), "Resting from %s", summary->resting_source);
-    text_box(ctx, text, small, GRect(x, y + layout.line_small, w, layout.line_small), MUTED);
+    text_box(ctx, text, small, GRect(x, y + layout.line_small, w, layout.line_small), s_muted);
   } else {
     char text[36];
     const char *source = summary->source[0] ? summary->source : summary->resting_source;
     if (source[0]) {
       snprintf(text, sizeof(text), "From %s", source);
-      text_wrapped(ctx, text, small, line, MUTED);
+      text_wrapped(ctx, text, small, line, s_muted);
     } else {
-      text_box(ctx, "Via Google Health", small, line, MUTED);
+      text_box(ctx, "Via Google Health", small, line, s_muted);
     }
   }
 }
@@ -401,15 +493,16 @@ static void draw_empty(GContext *ctx, Layout layout) {
   int y = inner.origin.y + header_h(layout) + inner.size.h / 4;
 
   text_box(ctx, "No data", body_font(layout.big, layout.tight),
-           GRect(x, y, w, layout.line_body + 6), INK);
+           GRect(x, y, w, layout.line_body + 6), s_ink);
   y += layout.line_body + 10;
 
   const char *hint = health_status() == HEALTH_OFFLINE ? "Phone not connected"
                                                        : "Open Pebble settings to connect";
-  text_wrapped(ctx, hint, small_font(layout.big), GRect(x, y, w, 54), MUTED);
+  text_wrapped(ctx, hint, small_font(layout.big), GRect(x, y, w, 54), s_muted);
 }
 
 static void canvas_update(Layer *layer, GContext *ctx) {
+  theme_colors();
   Layout layout = layout_for(layer_get_bounds(layer));
   draw_header(ctx, layout);
 
@@ -417,11 +510,11 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     draw_empty(ctx, layout);
     return;
   }
-  switch (s_page) {
-    case 0:
+  switch (page_type_at(s_page)) {
+    case PAGE_TODAY:
       draw_today(ctx, layout);
       break;
-    case 1:
+    case PAGE_SLEEP:
       draw_sleep(ctx, layout);
       break;
     default:
@@ -434,6 +527,12 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 // ---------------------------------------------------------------- input
 
 void ui_redraw(void) {
+  theme_colors();
+  if (s_window && (!s_background_set || !gcolor_equal(s_background, s_background_applied))) {
+    window_set_background_color(s_window, s_background);
+    s_background_applied = s_background;
+    s_background_set = true;
+  }
   if (s_canvas) layer_mark_dirty(s_canvas);
 }
 
@@ -511,8 +610,11 @@ static void window_unload(Window *window) {
 }
 
 void ui_init(void) {
+  theme_colors();
   s_window = window_create();
-  window_set_background_color(s_window, GColorBlack);
+  window_set_background_color(s_window, s_background);
+  s_background_applied = s_background;
+  s_background_set = true;
   window_set_window_handlers(s_window, (WindowHandlers){
                                           .load = window_load,
                                           .unload = window_unload,

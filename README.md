@@ -11,6 +11,19 @@ A Pebble watchapp that shows a health summary from Google Health for any device 
 
 Data is labelled as coming from Google Health, not from a watch sensor. Fitbit trackers, Wear OS watches via Health Connect, and apps that write to Google Health all count.
 
+## Settings
+
+The settings page (Pebble app → Google Health) controls:
+
+- **Pages** — order of Today, Sleep, and Heart, by drag or the up/down buttons. All three stay on.
+- **Display** — page dots, header clock, and header battery, each independent.
+- **Theme** — Auto (the dark look), Always dark, or Always light.
+- **Heart-rate accent** — colour of the heart BPM figure: Auto, white, green, orange, blue, or pink. Monochrome watches draw it as ink.
+- **Heart-rate device** — Any device, or one device seen in recent heart-rate data. The filter applies to latest and resting heart rate; no matching reading shows as no reading, never zero.
+- **Daily step goal** — also used to colour the progress bar: red under 34%, orange under 67%, green at or above, on colour watches.
+
+Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A settings change drops the cached summary so the new device filter applies immediately.
+
 ## Architecture
 
 One PBW with four parts:
@@ -18,7 +31,7 @@ One PBW with four parts:
 1. **C watchapp** (`src/c`) renders three pages, stores the last summary in persistent storage, and sends AppMessages.
 2. **Pebble plugin** (`src/plugin/index.js`) owns OAuth tokens, calls the Google Health API, caches results, and publishes the `googlehealth/summary` source and a `refresh` action.
 3. **PebbleKit JS** (`src/pkjs/index.js`) subscribes to that source and maps it to AppMessages.
-4. **Config page** (`src/config/index.html`) handles connect, disconnect, and the step goal. It never hosts Google's consent screen; sign-in happens through the plugin OAuth broker in your browser.
+4. **Config page** (`src/config/index.html`) handles connect, disconnect, the step goal, and the display and heart-device settings. It never hosts Google's consent screen; sign-in happens through the plugin OAuth broker in your browser.
 
 Tokens live in `Pebble.secureStorage` inside the plugin. PKJS and the watch cannot read them.
 
@@ -53,7 +66,7 @@ pebble install --emulator emery
 
 ## Refresh and offline behaviour
 
-- The phone caches each metric for 5 minutes; opening or refreshing bypasses the cache.
+- The phone caches each metric for 5 minutes, keyed by date and heart-rate device; opening or refreshing bypasses the cache.
 - The watch shows stored data immediately on launch and marks it stale after 15 minutes.
 - Select (or a tap on the status line) requests a fresh summary.
 - On failure the watch keeps the last good summary and shows `Offline`, `Reconnect in settings`, or `Error`.
@@ -70,7 +83,7 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-Unit tests cover the plugin's pure parsing, cache, and token-expiry decisions against recorded fixtures. They never call the live API.
+Unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 

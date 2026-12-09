@@ -48,6 +48,10 @@
     border-radius: 10px; border: 1px solid var(--line);
     background: var(--bg); color: var(--fg);
   }
+  select {
+    font: inherit; width: 100%; min-height: 44px; padding: 8px 10px; margin: 0 0 12px;
+    border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+  }
   .tag { font-size: 13px; color: var(--muted); white-space: nowrap; }
   .msg { font-size: 14px; color: var(--muted); margin: 8px 0 0; min-height: 18px; }
   .notice {
@@ -56,6 +60,24 @@
   }
   a { color: var(--accent); display: inline-block; padding: 12px 0; }
   .diag { font-size: 12px; color: var(--muted); margin: 18px 0 0; word-break: break-word; }
+  .pages { list-style: none; margin: 0 0 4px; padding: 0; }
+  .page-item {
+    display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding: 4px 4px 4px 10px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .page-item.dragging { opacity: .5; }
+  .page-item .name { flex: 1; font-weight: 600; font-size: 15px; }
+  .page-item button {
+    min-width: 44px; min-height: 44px; padding: 6px 8px; font-size: 16px;
+    background: transparent; color: var(--fg); border-color: var(--line);
+  }
+  .grip { color: var(--muted); font-size: 18px; cursor: grab; padding: 0 2px; user-select: none; }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin: 0 0 8px;
+  }
+  .row label { margin: 0; }
+  .row input[type=checkbox] { width: 22px; height: 22px; flex: none; }
   @media (prefers-reduced-motion: no-preference) {
     button { transition: background-color .12s ease, border-color .12s ease; }
   }
@@ -75,6 +97,51 @@
     <button id="connect" class="primary" type="button">Connect with Google</button>
     <button id="disconnect" class="secondary" type="button" hidden>Disconnect</button>
     <p class="hint">Sign-in opens Google in your browser. This app never sees your password.</p>
+  </section>
+
+  <section class="card" aria-labelledby="pagesTitle">
+    <h2 id="pagesTitle">Pages</h2>
+    <p class="hint">Drag a page, or use the arrows, to change the order. All three pages stay on.</p>
+    <ul id="pageList" class="pages"></ul>
+  </section>
+
+  <section class="card" aria-labelledby="displayTitle">
+    <h2 id="displayTitle">Display</h2>
+    <div class="row">
+      <label for="dots">Page dots</label>
+      <input id="dots" class="settings-input" type="checkbox">
+    </div>
+    <div class="row">
+      <label for="clock">Clock in header</label>
+      <input id="clock" class="settings-input" type="checkbox">
+    </div>
+    <div class="row">
+      <label for="battery">Battery in header</label>
+      <input id="battery" class="settings-input" type="checkbox">
+    </div>
+    <label for="theme">Theme</label>
+    <select id="theme" class="settings-input">
+      <option value="auto">Auto (dark)</option>
+      <option value="dark">Always dark</option>
+      <option value="light">Always light</option>
+    </select>
+    <label for="accent">Heart-rate accent</label>
+    <select id="accent" class="settings-input">
+      <option value="auto">Auto</option>
+      <option value="white">White</option>
+      <option value="green">Green</option>
+      <option value="orange">Orange</option>
+      <option value="blue">Blue</option>
+      <option value="pink">Pink</option>
+    </select>
+    <p id="settingsMsg" class="msg" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-labelledby="heartTitle">
+    <h2 id="heartTitle">Heart rate</h2>
+    <label for="heartDevice">Device</label>
+    <select id="heartDevice" class="settings-input"></select>
+    <p class="hint">Applies to latest and resting heart rate. Devices appear after the first heart-rate fetch.</p>
   </section>
 
   <section class="card" aria-labelledby="goalTitle">
@@ -106,18 +173,27 @@
     <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Manage Google access</a>
   </section>
 
-  <p id="diag" class="diag">Version 0.1.0. No reply from the plugin yet.</p>
+  <p id="diag" class="diag">Version 0.2.0. No reply from the plugin yet.</p>
 </main>
 
 <script>
 (function () {
   'use strict';
 
-  var VERSION = '0.1.0';
+  var VERSION = '0.2.0';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
   var CONNECT_LABEL = 'Connect with Google';
+
+  var PAGE_IDS = ['today', 'sleep', 'heart'];
+  var PAGE_LABELS = { today: 'Today', sleep: 'Sleep', heart: 'Heart' };
+  var THEMES = ['auto', 'dark', 'light'];
+  var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
+  var DEFAULT_SETTINGS = {
+    pages: PAGE_IDS.slice(), dots: true, time: true, battery: true,
+    theme: 'auto', accent: 'auto', heartDevice: ''
+  };
 
   function $(id) { return document.getElementById(id); }
 
@@ -132,6 +208,14 @@
   var saveBtn = $('saveGoal');
   var diagEl = $('diag');
   var noticeEl = $('bridgeNotice');
+  var pageList = $('pageList');
+  var dotsEl = $('dots');
+  var clockEl = $('clock');
+  var batteryEl = $('battery');
+  var themeEl = $('theme');
+  var accentEl = $('accent');
+  var heartDeviceEl = $('heartDevice');
+  var settingsMsg = $('settingsMsg');
 
   var hasPebble = typeof Pebble !== 'undefined' && !!Pebble &&
     typeof Pebble.sendMessage === 'function' &&
@@ -141,8 +225,43 @@
   var lastDetail = '';
   var connecting = false;
   var savedTimer = 0;
+  var settings = cloneSettings(DEFAULT_SETTINGS);
+  var devices = [];
+  var settingsReady = false;
+  var settingsTimer = 0;
+  var settingsFade = 0;
 
   $('version').textContent = VERSION;
+
+  function cloneSettings(value) {
+    return {
+      pages: value.pages.slice(), dots: value.dots, time: value.time, battery: value.battery,
+      theme: value.theme, accent: value.accent, heartDevice: value.heartDevice
+    };
+  }
+
+  function validPages(pages) {
+    if (!Array.isArray(pages) || pages.length !== PAGE_IDS.length) return false;
+    var seen = {};
+    for (var i = 0; i < pages.length; i += 1) {
+      if (PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return false;
+      seen[pages[i]] = true;
+    }
+    return true;
+  }
+
+  function normalise(raw) {
+    var source = raw && typeof raw === 'object' ? raw : {};
+    return {
+      pages: validPages(source.pages) ? source.pages.slice() : PAGE_IDS.slice(),
+      dots: typeof source.dots === 'boolean' ? source.dots : true,
+      time: typeof source.time === 'boolean' ? source.time : true,
+      battery: typeof source.battery === 'boolean' ? source.battery : true,
+      theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
+      accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
+      heartDevice: typeof source.heartDevice === 'string' ? source.heartDevice : ''
+    };
+  }
 
   function short(value) {
     var text = value === null || typeof value === 'undefined' ? '' : String(value);
@@ -172,6 +291,180 @@
     return !!data && typeof data === 'object' &&
       ('connected' in data || 'expiresAt' in data || 'stepGoal' in data);
   }
+
+  // ------------------------------------------------------------ settings UI
+
+  function renderPageList() {
+    pageList.textContent = '';
+    settings.pages.forEach(function (id, index) {
+      var item = document.createElement('li');
+      item.className = 'page-item';
+      item.draggable = true;
+      item.dataset.index = String(index);
+
+      var grip = document.createElement('span');
+      grip.className = 'grip';
+      grip.setAttribute('aria-hidden', 'true');
+      grip.textContent = '\u2630';
+
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = PAGE_LABELS[id] || id;
+
+      var up = document.createElement('button');
+      up.type = 'button';
+      up.dataset.move = 'up';
+      up.dataset.index = String(index);
+      up.setAttribute('aria-label', 'Move ' + name.textContent + ' up');
+      up.textContent = '\u25B2';
+
+      var down = document.createElement('button');
+      down.type = 'button';
+      down.dataset.move = 'down';
+      down.dataset.index = String(index);
+      down.setAttribute('aria-label', 'Move ' + name.textContent + ' down');
+      down.textContent = '\u25BC';
+
+      item.appendChild(grip);
+      item.appendChild(name);
+      item.appendChild(up);
+      item.appendChild(down);
+      pageList.appendChild(item);
+    });
+  }
+
+  function renderDevices() {
+    var current = settings.heartDevice;
+    var names = devices.slice();
+    if (current && names.indexOf(current) < 0) names.unshift(current);
+
+    heartDeviceEl.textContent = '';
+    var any = document.createElement('option');
+    any.value = '';
+    any.textContent = 'Any device';
+    heartDeviceEl.appendChild(any);
+    names.forEach(function (name) {
+      var option = document.createElement('option');
+      option.value = name;
+      option.textContent = name;
+      heartDeviceEl.appendChild(option);
+    });
+    heartDeviceEl.value = current;
+  }
+
+  function renderSettings() {
+    renderPageList();
+    dotsEl.checked = settings.dots;
+    clockEl.checked = settings.time;
+    batteryEl.checked = settings.battery;
+    themeEl.value = settings.theme;
+    accentEl.value = settings.accent;
+    renderDevices();
+  }
+
+  function showSettingsMsg(text) {
+    settingsMsg.textContent = text;
+    if (settingsFade) { clearTimeout(settingsFade); settingsFade = 0; }
+    if (text === 'Saved') {
+      settingsFade = setTimeout(function () { settingsMsg.textContent = ''; }, 2500);
+    }
+  }
+
+  function movePage(from, to) {
+    if (from === to || to < 0 || to >= settings.pages.length) return;
+    var pages = settings.pages.slice();
+    var moved = pages.splice(from, 1)[0];
+    pages.splice(to, 0, moved);
+    settings.pages = pages;
+    renderPageList();
+    queueSettingsSave();
+  }
+
+  function queueSettingsSave() {
+    showSettingsMsg('Saving...');
+    if (settingsTimer) { clearTimeout(settingsTimer); settingsTimer = 0; }
+    settingsTimer = setTimeout(pushSettings, 250);
+  }
+
+  function pushSettings() {
+    settingsTimer = 0;
+    send({ type: 'setSettings', settings: settings }).then(function (reply) {
+      if (reply && reply.ok === true) {
+        settings = normalise(reply.settings);
+        settingsReady = true;
+        showSettingsMsg('Saved');
+      } else {
+        showSettingsMsg('Could not save settings.' +
+          (reply && reply.error ? ' ' + short(reply.error) : ''));
+      }
+    }, function (error) {
+      showSettingsMsg('Could not save. ' + reason(error));
+    });
+  }
+
+  pageList.addEventListener('click', function (event) {
+    var button = event.target && event.target.closest ? event.target.closest('button[data-move]') : null;
+    if (!button) return;
+    var index = parseInt(button.dataset.index, 10);
+    movePage(index, button.dataset.move === 'up' ? index - 1 : index + 1);
+  });
+
+  var dragIndex = -1;
+  pageList.addEventListener('dragstart', function (event) {
+    var item = event.target && event.target.closest ? event.target.closest('.page-item') : null;
+    if (!item) return;
+    dragIndex = parseInt(item.dataset.index, 10);
+    item.classList.add('dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', String(dragIndex));
+    }
+  });
+  pageList.addEventListener('dragend', function (event) {
+    var item = event.target && event.target.closest ? event.target.closest('.page-item') : null;
+    if (item) item.classList.remove('dragging');
+  });
+  pageList.addEventListener('dragover', function (event) {
+    if (dragIndex < 0) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  });
+  pageList.addEventListener('drop', function (event) {
+    if (dragIndex < 0) return;
+    event.preventDefault();
+    var item = event.target && event.target.closest ? event.target.closest('.page-item') : null;
+    var to = item ? parseInt(item.dataset.index, 10) : settings.pages.length - 1;
+    var from = dragIndex;
+    dragIndex = -1;
+    movePage(from, to);
+  });
+
+  dotsEl.addEventListener('change', function () {
+    settings.dots = dotsEl.checked;
+    queueSettingsSave();
+  });
+  clockEl.addEventListener('change', function () {
+    settings.time = clockEl.checked;
+    queueSettingsSave();
+  });
+  batteryEl.addEventListener('change', function () {
+    settings.battery = batteryEl.checked;
+    queueSettingsSave();
+  });
+  themeEl.addEventListener('change', function () {
+    settings.theme = themeEl.value;
+    queueSettingsSave();
+  });
+  accentEl.addEventListener('change', function () {
+    settings.accent = accentEl.value;
+    queueSettingsSave();
+  });
+  heartDeviceEl.addEventListener('change', function () {
+    settings.heartDevice = heartDeviceEl.value;
+    queueSettingsSave();
+  });
+
+  // ------------------------------------------------------------ status
 
   function render(data) {
     if (!looksLikeStatus(data)) return;
@@ -212,6 +505,18 @@
       goalTag.textContent = '(default)';
       goalNote.textContent = 'No goal set yet, so the default of ' + DEFAULT_GOAL + ' is used.';
     }
+
+    if (data.settings && typeof data.settings === 'object') {
+      if (!settingsTimer) settings = normalise(data.settings);
+      settingsReady = true;
+    }
+    if (Array.isArray(data.devices)) {
+      devices = data.devices.filter(function (name) {
+        return typeof name === 'string' && name;
+      });
+      settingsReady = true;
+    }
+    if (settingsReady) renderSettings();
 
     updateDiag();
   }
@@ -331,11 +636,19 @@
     });
   });
 
+  renderSettings();
+
   if (!hasPebble) {
     noticeEl.hidden = false;
     connectBtn.disabled = true;
     disconnectBtn.disabled = true;
     saveBtn.disabled = true;
+    Array.prototype.forEach.call(document.querySelectorAll('.settings-input'), function (input) {
+      input.disabled = true;
+    });
+    Array.prototype.forEach.call(pageList.querySelectorAll('button'), function (button) {
+      button.disabled = true;
+    });
     setState('Not connected', 'This page needs the Pebble app.');
     lastDetail = 'no Pebble bridge in this page';
     updateDiag();

@@ -23,7 +23,23 @@ static void reset_summary(void) {
       .sleep_efficiency = -1,
       .latest_heart_rate = -1,
       .resting_heart_rate = -1,
+      .page_order = STORE_DEFAULT_ORDER,
+      .flags = STORE_DEFAULT_FLAGS,
+      .theme = 0,
+      .accent = 0,
   };
+}
+
+/** PageOrder must be all three letters, each exactly once; anything else keeps the old order. */
+static bool valid_page_order(const char *text) {
+  if (!text || strlen(text) != 3) return false;
+  bool seen[3] = {false, false, false};
+  for (int i = 0; i < 3; i++) {
+    int index = text[i] == 'T' ? 0 : (text[i] == 'S' ? 1 : (text[i] == 'H' ? 2 : -1));
+    if (index < 0 || seen[index]) return false;
+    seen[index] = true;
+  }
+  return true;
 }
 
 static void send_flag(uint32_t key) {
@@ -98,6 +114,29 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     snprintf(s_summary.resting_source, sizeof(s_summary.resting_source), "%s",
              tuple->value->cstring);
     touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_PageOrder)) && tuple->type == TUPLE_CSTRING &&
+      valid_page_order(tuple->value->cstring)) {
+    snprintf(s_summary.page_order, sizeof(s_summary.page_order), "%s", tuple->value->cstring);
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Flags))) {
+    s_summary.flags = (uint8_t)(tuple->value->int32 & 0x7);
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Theme))) {
+    int32_t theme = tuple->value->int32;
+    if (theme >= 0 && theme <= 2) {
+      s_summary.theme = (uint8_t)theme;
+      touched = true;
+    }
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Accent))) {
+    int32_t accent = tuple->value->int32;
+    if (accent >= 0 && accent <= 5) {
+      s_summary.accent = (uint8_t)accent;
+      touched = true;
+    }
   }
   if (!touched) return;
 

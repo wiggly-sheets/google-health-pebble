@@ -1,6 +1,6 @@
 #include "storage.h"
 
-_Static_assert(sizeof(Summary) <= 64, "the summary record must stay small");
+_Static_assert(sizeof(Summary) <= 80, "the summary record must stay small");
 
 bool storage_load(Summary *out) {
   if (!persist_exists(STORE_KEY)) return false;

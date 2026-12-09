@@ -13,7 +13,15 @@ var TOKEN_KEY = 'gh.accessToken';
 var BROKER_KEY = 'gh.brokerRefresh';
 var EXPIRES_KEY = 'gh.expiresAt';
 var GOAL_KEY = 'gh.stepGoal';
+var SETTINGS_KEY = 'gh.settings';
+var DEVICES_KEY = 'gh.devices';
 var CACHE_PREFIX = 'gh.summary:';
+
+var PAGE_IDS = ['today', 'sleep', 'heart'];
+var PAGE_LETTER = { today: 'T', sleep: 'S', heart: 'H' };
+var THEMES = ['auto', 'dark', 'light'];
+var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
+var DEVICE_MAX = 40;
 
 var DAY_MS = 24 * 60 * 60 * 1000;
 var CACHE_TTL_MS = 5 * 60 * 1000;
@@ -62,10 +70,95 @@ function durationText(minutes) {
   return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
 }
 
+// ---------------------------------------------------------------- settings
+
+function validPages(pages) {
+  if (!Array.isArray(pages) || pages.length !== PAGE_IDS.length) return false;
+  var seen = {};
+  for (var i = 0; i < pages.length; i += 1) {
+    if (PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return false;
+    seen[pages[i]] = true;
+  }
+  return true;
+}
+
+/** Every field falls back on its own, so one bad value never resets the rest. */
+function normalizeSettings(raw) {
+  var source = raw && typeof raw === 'object' ? raw : {};
+  return {
+    pages: validPages(source.pages) ? source.pages.slice() : PAGE_IDS.slice(),
+    dots: typeof source.dots === 'boolean' ? source.dots : true,
+    time: typeof source.time === 'boolean' ? source.time : true,
+    battery: typeof source.battery === 'boolean' ? source.battery : true,
+    theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
+    accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
+    heartDevice: typeof source.heartDevice === 'string'
+      ? source.heartDevice.trim().slice(0, DEVICE_MAX)
+      : '',
+  };
+}
+
+function readSettings() {
+  var raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+  } catch (e) {
+    raw = null;
+  }
+  return normalizeSettings(raw);
+}
+
+function writeSettings(settings) {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(settings)));
+}
+
+/** "TSH" for the chosen order; always all three letters. */
+function pageOrderText(settings) {
+  var pages = validPages(settings.pages) ? settings.pages : PAGE_IDS;
+  return pages.map(function (id) { return PAGE_LETTER[id]; }).join('');
+}
+
+/** Bit 1 dots, bit 2 time, bit 4 battery. */
+function flagsValue(settings) {
+  var flags = 0;
+  if (settings.dots) flags |= 1;
+  if (settings.time) flags |= 2;
+  if (settings.battery) flags |= 4;
+  return flags;
+}
+
+function themeValue(settings) {
+  var index = THEMES.indexOf(settings.theme);
+  return index >= 0 ? index : 0;
+}
+
+function accentValue(settings) {
+  var index = ACCENTS.indexOf(settings.accent);
+  return index >= 0 ? index : 0;
+}
+
+function readDevices() {
+  var raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(DEVICES_KEY));
+  } catch (e) {
+    raw = null;
+  }
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(function (name) { return typeof name === 'string' && name; });
+}
+
+function saveDevices(names) {
+  try {
+    localStorage.setItem(DEVICES_KEY, JSON.stringify(names));
+  } catch (e) {}
+}
+
 // ---------------------------------------------------------------- cache
 
-function cacheKey(ms) {
-  return CACHE_PREFIX + localDate(ms);
+/** Keyed by date and heart device so a payload filtered for another device is never served. */
+function cacheKey(ms, heartDevice) {
+  return CACHE_PREFIX + localDate(ms) + (heartDevice ? ':' + heartDevice : '');
 }
 
 /** The cached summary for [key] unless it is older than the TTL; a forced fetch ignores it. */
@@ -201,7 +294,7 @@ function heartRateQuery(now) {
   var filter = 'heart_rate.sample_time.physical_time >= "' +
     new Date(now - DAY_MS).toISOString().replace(/\.\d{3}Z$/, 'Z') + '"';
   return '/v4/users/me/dataTypes/heart-rate/dataPoints?filter=' +
-    encodeURIComponent(filter) + '&pageSize=1';
+    encodeURIComponent(filter) + '&pageSize=25';
 }
 
 function restingHeartRateQuery(now) {
@@ -261,85 +354,99 @@ function parseSleep(body) {
   return { minutes: minutes, efficiency: efficiency };
 }
 
-/** The most recent heart-rate sample; no sample is no reading, never zero. */
-function parseLatestHeartRate(body) {
-  var points = (body && body.dataPoints) || [];
-  var latest = null;
-  var latestTime = '';
-  points.forEach(function (point) {
-    var heartRate = point && point.heartRate;
-    var time = (heartRate && heartRate.sampleTime && heartRate.sampleTime.physicalTime) || '';
-    if (!latest || time > latestTime) {
-      latest = heartRate;
-      latestTime = time;
-    }
-  });
-  return latest ? safeParse(latest.beatsPerMinute) : null;
+/** Full device name, trimmed; empty when the point names no device. */
+function pointDevice(point) {
+  var device = point && point.dataSource && point.dataSource.device;
+  var name = (device && device.displayName) || '';
+  return String(name).trim();
 }
 
 /** Device behind a data point, trimmed for the watch's small string fields. */
 function deviceName(point) {
-  var device = point && point.dataSource && point.dataSource.device;
-  var name = (device && device.displayName) || '';
-  return name.slice(0, 20);
+  return pointDevice(point).slice(0, 20);
 }
 
-/** Device that supplied the most recent heart-rate sample. */
-function parseHeartSource(body) {
+/** True when the point came from the chosen device, or when any device is accepted. */
+function matchesDevice(point, device) {
+  return !device || pointDevice(point) === device;
+}
+
+function latestHeartPoint(body, device) {
   var points = (body && body.dataPoints) || [];
   var latest = null;
   var latestTime = '';
   points.forEach(function (point) {
     var heartRate = point && point.heartRate;
-    var time = (heartRate && heartRate.sampleTime && heartRate.sampleTime.physicalTime) || '';
+    if (!heartRate || !matchesDevice(point, device)) return;
+    var time = (heartRate.sampleTime && heartRate.sampleTime.physicalTime) || '';
     if (!latest || time > latestTime) {
       latest = point;
       latestTime = time;
     }
   });
-  return latest ? deviceName(latest) : '';
+  return latest;
 }
 
-/** The resting heart rate on the most recent date. */
-function parseRestingHeartRate(body) {
+function latestRestingPoint(body, device) {
   var points = (body && body.dataPoints) || [];
   var latest = null;
   var latestDate = -1;
   points.forEach(function (point) {
     var resting = point && point.dailyRestingHeartRate;
     var date = resting && resting.date;
-    if (!date) return;
-    var value = date.year * 10000 + date.month * 100 + date.day;
-    if (!latest || value > latestDate) {
-      latest = resting;
-      latestDate = value;
-    }
-  });
-  return latest ? safeParse(latest.beatsPerMinute) : null;
-}
-
-/** Device that supplied the most recent resting heart-rate value. */
-function parseRestingSource(body) {
-  var points = (body && body.dataPoints) || [];
-  var latest = null;
-  var latestDate = -1;
-  points.forEach(function (point) {
-    var resting = point && point.dailyRestingHeartRate;
-    var date = resting && resting.date;
-    if (!date) return;
+    if (!date || !matchesDevice(point, device)) return;
     var value = date.year * 10000 + date.month * 100 + date.day;
     if (!latest || value > latestDate) {
       latest = point;
       latestDate = value;
     }
   });
+  return latest;
+}
+
+/** Newest sample from [device]; no matching sample is no reading, never zero. */
+function parseLatestHeartRate(body, device) {
+  var latest = latestHeartPoint(body, device);
+  return latest ? safeParse(latest.heartRate.beatsPerMinute) : null;
+}
+
+/** Device that supplied the newest matching heart-rate sample. */
+function parseHeartSource(body, device) {
+  var latest = latestHeartPoint(body, device);
   return latest ? deviceName(latest) : '';
+}
+
+/** The resting heart rate on the most recent matching date. */
+function parseRestingHeartRate(body, device) {
+  var latest = latestRestingPoint(body, device);
+  return latest ? safeParse(latest.dailyRestingHeartRate.beatsPerMinute) : null;
+}
+
+/** Device that supplied the most recent matching resting value. */
+function parseRestingSource(body, device) {
+  var latest = latestRestingPoint(body, device);
+  return latest ? deviceName(latest) : '';
+}
+
+/** Every distinct device name seen in the points, sorted for a stable settings list. */
+function collectDevices(body) {
+  var points = (body && body.dataPoints) || [];
+  var seen = {};
+  var names = [];
+  points.forEach(function (point) {
+    var name = pointDevice(point);
+    if (!name || seen[name]) return;
+    seen[name] = true;
+    names.push(name);
+  });
+  return names.sort();
 }
 
 // ---------------------------------------------------------------- summary
 
 /** Every metric at once; a failed metric is null and leaves the rest usable. */
-async function loadSummary(token, now) {
+async function loadSummary(token, now, settings) {
+  var device = settings && settings.heartDevice ? settings.heartDevice : '';
   var rollup = {
     range: { start: { date: civilDate(now) }, end: { date: civilDate(now, 1) } },
     windowSizeDays: 1,
@@ -375,6 +482,9 @@ async function loadSummary(token, now) {
   if (auth) throw { code: 'AUTH_REQUIRED' };
   if (!answered) throw { code: errorCodeFor(status) };
 
+  // A failed heart-rate request must not erase the devices the settings page already offers.
+  if (bodies[3]) saveDevices(collectDevices(bodies[3]));
+
   var sleep = parseSleep(bodies[2]);
   return {
     stale: failed,
@@ -383,10 +493,10 @@ async function loadSummary(token, now) {
       activeZoneMinutes: parseActiveZoneMinutes(bodies[1]),
       sleepMinutes: sleep.minutes,
       sleepEfficiency: sleep.efficiency,
-      latestHeartRate: parseLatestHeartRate(bodies[3]),
-      restingHeartRate: parseRestingHeartRate(bodies[4]),
-      heartSource: parseHeartSource(bodies[3]),
-      restingSource: parseRestingSource(bodies[4]),
+      latestHeartRate: parseLatestHeartRate(bodies[3], device),
+      restingHeartRate: parseRestingHeartRate(bodies[4], device),
+      heartSource: parseHeartSource(bodies[3], device),
+      restingSource: parseRestingSource(bodies[4], device),
     },
   };
 }
@@ -470,7 +580,8 @@ if (typeof Pebble !== 'undefined') {
     }
 
     var now = Date.now();
-    var key = cacheKey(now);
+    var settings = readSettings();
+    var key = cacheKey(now, settings.heartDevice);
     var cached = getCached(key, now, false);
     if (cached) {
       // The goal is rebuilt from its current setting; the readings are as cached.
@@ -481,7 +592,7 @@ if (typeof Pebble !== 'undefined') {
     }
 
     try {
-      var summary = await loadSummary(token, now);
+      var summary = await loadSummary(token, now, settings);
       var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok', now);
       if (!summary.stale) cacheWrite(key, { values: summary.values, updatedAtMs: now }, now);
       respond.data(envelope(properties));
@@ -507,9 +618,12 @@ if (typeof Pebble !== 'undefined') {
     }
 
     var now = Date.now();
+    var settings = readSettings();
     try {
-      var summary = await loadSummary(token, now);
-      if (!summary.stale) cacheWrite(cacheKey(now), { values: summary.values, updatedAtMs: now }, now);
+      var summary = await loadSummary(token, now, settings);
+      if (!summary.stale) {
+        cacheWrite(cacheKey(now, settings.heartDevice), { values: summary.values, updatedAtMs: now }, now);
+      }
       // Subscribers get the new readings now rather than at their next interval.
       Pebble.refreshSources([SOURCE]);
       respond.ok({ text: summaryText(summary.values), refreshed: [SOURCE] });
@@ -528,6 +642,8 @@ if (typeof Pebble !== 'undefined') {
       connected: connected,
       expiresAt: isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
       stepGoal: stepGoal(),
+      settings: readSettings(),
+      devices: readDevices(),
     };
   }
 
@@ -584,6 +700,26 @@ if (typeof Pebble !== 'undefined') {
         return;
       }
 
+      case 'setSettings': {
+        if (!message.settings || typeof message.settings !== 'object') {
+          respond({ ok: false, error: 'Invalid settings.' });
+          return;
+        }
+        var saved;
+        try {
+          saved = normalizeSettings(message.settings);
+          writeSettings(saved);
+        } catch (error) {
+          respond({ ok: false, error: 'Could not save settings.' });
+          return;
+        }
+        // A cached summary belongs to the old filter; drop it and refetch now.
+        clearCache();
+        Pebble.refreshSources([SOURCE]);
+        respond({ ok: true, settings: saved });
+        return;
+      }
+
       case 'status':
       default:
         respond(await statusReply());
@@ -598,6 +734,16 @@ if (typeof module !== 'undefined' && module.exports) {
     safeParse: safeParse,
     localDate: localDate,
     shouldRefresh: shouldRefresh,
+    normalizeSettings: normalizeSettings,
+    readSettings: readSettings,
+    writeSettings: writeSettings,
+    pageOrderText: pageOrderText,
+    flagsValue: flagsValue,
+    themeValue: themeValue,
+    accentValue: accentValue,
+    readDevices: readDevices,
+    saveDevices: saveDevices,
+    collectDevices: collectDevices,
     cacheKey: cacheKey,
     getCached: getCached,
     cacheWrite: cacheWrite,

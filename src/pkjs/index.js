@@ -4,8 +4,15 @@
 
 var APP_UUID = '35824d8f-34cc-4aec-baba-dbda9c043abc';
 var CACHE_KEY = 'gh.lastAppMessage';
+var SETTINGS_KEY = 'gh.settings';
 var DETAIL_MAX = 60;
 var RETRY_MS = 3000;
+
+// Mirrors the plugin's settings contract, which lives under the same localStorage key.
+var PAGE_IDS = ['today', 'sleep', 'heart'];
+var PAGE_LETTER = { today: 'T', sleep: 'S', heart: 'H' };
+var THEMES = ['auto', 'dark', 'light'];
+var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 
 // Property name -> AppMessage key. A value that is missing or not a finite number goes out
 // as -1, so zero stays a real measurement.
@@ -47,6 +54,55 @@ function persist(payload) {
 
 function isNumber(value) {
   return typeof value === 'number' && isFinite(value);
+}
+
+function validPages(pages) {
+  if (!Array.isArray(pages) || pages.length !== PAGE_IDS.length) return false;
+  var seen = {};
+  for (var i = 0; i < pages.length; i += 1) {
+    if (PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return false;
+    seen[pages[i]] = true;
+  }
+  return true;
+}
+
+function readSettings() {
+  var raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+  } catch (e) {
+    raw = null;
+  }
+  if (!raw || typeof raw !== 'object') raw = {};
+  return {
+    pages: validPages(raw.pages) ? raw.pages : PAGE_IDS,
+    dots: typeof raw.dots === 'boolean' ? raw.dots : true,
+    time: typeof raw.time === 'boolean' ? raw.time : true,
+    battery: typeof raw.battery === 'boolean' ? raw.battery : true,
+    theme: THEMES.indexOf(raw.theme) >= 0 ? raw.theme : 'auto',
+    accent: ACCENTS.indexOf(raw.accent) >= 0 ? raw.accent : 'auto',
+  };
+}
+
+/** PageOrder, Flags, Theme and Accent go with every message, so a restart restores them. */
+function settingsPayload() {
+  var settings = readSettings();
+  var order = '';
+  for (var i = 0; i < settings.pages.length; i += 1) order += PAGE_LETTER[settings.pages[i]];
+  return {
+    PageOrder: order,
+    Flags: (settings.dots ? 1 : 0) | (settings.time ? 2 : 0) | (settings.battery ? 4 : 0),
+    Theme: THEMES.indexOf(settings.theme),
+    Accent: ACCENTS.indexOf(settings.accent),
+  };
+}
+
+function withSettings(payload) {
+  var settings = settingsPayload();
+  Object.keys(settings).forEach(function (key) {
+    payload[key] = settings[key];
+  });
+  return payload;
 }
 
 /** Prefer the instance the plugin names "current"; fall back to the first one it sent. */
@@ -131,16 +187,25 @@ function send(payload) {
   deliver(payload, seq, true);
 }
 
+/** Settings ride along with every payload; with no cached data they still reach the watch. */
+function sendLast() {
+  if (last) {
+    send(withSettings(last));
+    return;
+  }
+  send(settingsPayload());
+}
+
 function onData(envelope) {
   var instance = instanceOf(envelope);
   if (!instance) return;
   persist(dataPayload(instance.properties || {}));
-  send(last);
+  sendLast();
 }
 
 function onError(err) {
   persist(errorPayload(err));
-  send(last);
+  sendLast();
 }
 
 function subscribe() {
@@ -183,7 +248,7 @@ function refresh() {
   } catch (err) {
     refreshing = false;
     persist(errorPayload(err));
-    send(last);
+    sendLast();
     return;
   }
   pending.then(
@@ -191,26 +256,26 @@ function refresh() {
       refreshing = false;
       if (result && result.ok === false) {
         persist(errorPayload(result.code || 'UNKNOWN'));
-        send(last);
+        sendLast();
       }
     },
     function (err) {
       refreshing = false;
       persist(errorPayload(err));
-      send(last);
+      sendLast();
     }
   );
 }
 
 Pebble.addEventListener('ready', function () {
-  if (last) send(last);
+  sendLast();
   subscribe();
 });
 
 Pebble.addEventListener('appmessage', function (e) {
   var payload = e.payload || {};
   if (payload.Request === 1) {
-    if (last) send(last);
+    sendLast();
     return;
   }
   if (payload.Refresh === 1) refresh();
