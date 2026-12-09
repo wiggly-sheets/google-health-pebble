@@ -19,6 +19,11 @@ var NUMERIC = {
   resting_heart_rate: 'RestingHeartRate',
 };
 
+var STRINGS = {
+  source: 'Source',
+  resting_source: 'RestingSource',
+};
+
 var last = load();
 var subscription = null;
 var seq = 0;
@@ -67,6 +72,10 @@ function dataPayload(properties) {
   payload.UpdatedAt = updated && isNumber(updated.value)
     ? Math.round(updated.value)
     : (last && last.UpdatedAt) || 0;
+  Object.keys(STRINGS).forEach(function (name) {
+    var short = (properties[name] || {}).shortText;
+    payload[STRINGS[name]] = short && typeof short.text === 'string' ? short.text : '';
+  });
   var status = (properties.status || {}).shortText;
   var text = status && status.text;
   payload.Status = text === 'ok' || text === 'stale' ? text : 'stale';
@@ -99,6 +108,9 @@ function errorPayload(err) {
   Object.keys(NUMERIC).forEach(function (name) {
     var value = cached[NUMERIC[name]];
     payload[NUMERIC[name]] = isNumber(value) ? value : -1;
+  });
+  Object.keys(STRINGS).forEach(function (name) {
+    payload[STRINGS[name]] = cached[STRINGS[name]] || '';
   });
   return payload;
 }
@@ -152,6 +164,8 @@ function subscribe() {
       'resting_heart_rate',
       'updated_at',
       'status',
+      'source',
+      'resting_source',
     ],
     onData: onData,
     onError: onError,

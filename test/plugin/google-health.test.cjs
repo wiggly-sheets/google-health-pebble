@@ -255,6 +255,41 @@ test('envelope: one current instance under the app UUID', () => {
   assert.strictEqual(envelope.instances[0].properties, properties);
 });
 
+test('heart rate: the source is the device behind the latest sample', () => {
+  const body = {
+    dataPoints: [
+      {
+        dataSource: { device: { displayName: 'Fitbit Air' } },
+        heartRate: { sampleTime: { physicalTime: '2026-12-08T14:31:00Z' }, beatsPerMinute: '82' },
+      },
+      {
+        dataSource: { device: { displayName: 'Older Band' } },
+        heartRate: { sampleTime: { physicalTime: '2026-12-08T14:26:00Z' }, beatsPerMinute: '78' },
+      },
+    ],
+  };
+  assert.strictEqual(health.parseHeartSource(body), 'Fitbit Air');
+  assert.strictEqual(health.parseHeartSource({ dataPoints: [] }), '');
+  assert.strictEqual(health.parseHeartSource({ dataPoints: [{ heartRate: {} }] }), '');
+});
+
+test('resting heart rate: the source follows the most recent date', () => {
+  const body = {
+    dataPoints: [
+      {
+        dataSource: { device: { displayName: 'Fitbit Air' } },
+        dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 8 }, beatsPerMinute: '65' },
+      },
+      {
+        dataSource: { platform: 'HEALTH_KIT' },
+        dailyRestingHeartRate: { date: { year: 2026, month: 12, day: 7 }, beatsPerMinute: '63' },
+      },
+    ],
+  };
+  assert.strictEqual(health.parseRestingSource(body), 'Fitbit Air');
+  assert.strictEqual(health.parseRestingSource({}), '');
+});
+
 test('query filters use snake_case data type names', () => {
   const now = Date.now();
   assert.match(decodeURIComponent(health.heartRateQuery(now)), /heart_rate\.sample_time\.physical_time/);

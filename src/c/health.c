@@ -90,6 +90,15 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   if ((tuple = dict_find(iter, MESSAGE_KEY_StatusDetail)) && tuple->type == TUPLE_CSTRING) {
     snprintf(s_detail, sizeof(s_detail), "%s", tuple->value->cstring);
   }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Source)) && tuple->type == TUPLE_CSTRING) {
+    snprintf(s_summary.source, sizeof(s_summary.source), "%s", tuple->value->cstring);
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_RestingSource)) && tuple->type == TUPLE_CSTRING) {
+    snprintf(s_summary.resting_source, sizeof(s_summary.resting_source), "%s",
+             tuple->value->cstring);
+    touched = true;
+  }
   if (!touched) return;
 
   s_updating = false;

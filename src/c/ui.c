@@ -129,6 +129,7 @@ static void format_updated(char *out, size_t size) {
 
 typedef struct {
   GRect inner;
+  int inset;
   bool big;
   bool tight;
   int line_small;
@@ -144,6 +145,7 @@ static Layout layout_for(GRect bounds) {
   bool tight = inner.size.h < 140;
   return (Layout){
       .inner = inner,
+      .inset = inset,
       .big = big,
       .tight = tight,
       .line_small = big ? 22 : 18,
@@ -207,6 +209,25 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
     format_updated(text, sizeof(text));
     text_box(ctx, text, font, GRect(inner.origin.x, status_top - height, inner.size.w, height),
              MUTED);
+  }
+}
+
+/** Three dots down the right gutter show the page without stealing width from the text. */
+static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds) {
+  int radius = layout.big ? 3 : 2;
+  int gap = radius * 4;
+  int cx = bounds.size.w - PBL_IF_ROUND_ELSE(layout.inset / 2, radius + 2);
+  int cy = bounds.size.h / 2;
+  graphics_context_set_stroke_color(ctx, MUTED);
+  graphics_context_set_fill_color(ctx, INK);
+  graphics_context_set_stroke_width(ctx, 1);
+  for (int i = 0; i < PAGE_COUNT; i++) {
+    GPoint dot = GPoint(cx, cy + (i - PAGE_COUNT / 2) * gap);
+    if (i == s_page) {
+      graphics_fill_circle(ctx, dot, radius);
+    } else {
+      graphics_draw_circle(ctx, dot, radius);
+    }
   }
 }
 
@@ -345,15 +366,32 @@ static void draw_heart(GContext *ctx, Layout layout) {
   text_box(ctx, text, body_font(layout.big, layout.tight), GRect(x, y, w, layout.line_body), INK);
   y += layout.line_body;
 
-  // One line for provenance, or the state the footer cannot show on this page.
-  const char *bottom = health_is_updating() ? "Updating..."
-                        : (health_status() == HEALTH_AUTH || health_status() == HEALTH_OFFLINE ||
-                           health_status() == HEALTH_ERROR)
-                            ? health_status_text()
-                            : "Via Google Health";
-  text_wrapped(ctx, bottom, small_font(layout.big),
-               GRect(x, y + (layout.tight ? 0 : 2), w, layout.line_small * 2),
-               health_status() == HEALTH_OK || health_status() == HEALTH_STALE ? MUTED : INK);
+  // Provenance names the device that actually sent the heart readings, or the state the
+  // footer cannot show on this page.
+  HealthStatus status = health_status();
+  GFont small = small_font(layout.big);
+  GRect line = GRect(x, y + (layout.tight ? 0 : 2), w, layout.line_small * 2);
+  if (health_is_updating()) {
+    text_box(ctx, "Updating...", small, line, MUTED);
+  } else if (status == HEALTH_AUTH || status == HEALTH_OFFLINE || status == HEALTH_ERROR) {
+    text_wrapped(ctx, health_status_text(), small, line, INK);
+  } else if (summary->source[0] && summary->resting_source[0] &&
+             strcmp(summary->source, summary->resting_source) != 0) {
+    char text[36];
+    snprintf(text, sizeof(text), "Heart from %s", summary->source);
+    text_box(ctx, text, small, GRect(x, y, w, layout.line_small), MUTED);
+    snprintf(text, sizeof(text), "Resting from %s", summary->resting_source);
+    text_box(ctx, text, small, GRect(x, y + layout.line_small, w, layout.line_small), MUTED);
+  } else {
+    char text[36];
+    const char *source = summary->source[0] ? summary->source : summary->resting_source;
+    if (source[0]) {
+      snprintf(text, sizeof(text), "From %s", source);
+      text_wrapped(ctx, text, small, line, MUTED);
+    } else {
+      text_box(ctx, "Via Google Health", small, line, MUTED);
+    }
+  }
 }
 
 static void draw_empty(GContext *ctx, Layout layout) {
@@ -390,6 +428,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       draw_heart(ctx, layout);
       break;
   }
+  draw_page_dots(ctx, layout, layer_get_bounds(layer));
 }
 
 // ---------------------------------------------------------------- input

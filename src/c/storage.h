@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 1
+#define STORE_VERSION 2
 
 typedef struct {
   int32_t steps;
@@ -15,6 +15,8 @@ typedef struct {
   int16_t sleep_efficiency;
   int16_t latest_heart_rate;
   int16_t resting_heart_rate;
+  char source[20];
+  char resting_source[20];
   uint8_t version;
 } Summary;
 

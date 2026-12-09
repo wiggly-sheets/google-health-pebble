@@ -277,6 +277,29 @@ function parseLatestHeartRate(body) {
   return latest ? safeParse(latest.beatsPerMinute) : null;
 }
 
+/** Device behind a data point, trimmed for the watch's small string fields. */
+function deviceName(point) {
+  var device = point && point.dataSource && point.dataSource.device;
+  var name = (device && device.displayName) || '';
+  return name.slice(0, 20);
+}
+
+/** Device that supplied the most recent heart-rate sample. */
+function parseHeartSource(body) {
+  var points = (body && body.dataPoints) || [];
+  var latest = null;
+  var latestTime = '';
+  points.forEach(function (point) {
+    var heartRate = point && point.heartRate;
+    var time = (heartRate && heartRate.sampleTime && heartRate.sampleTime.physicalTime) || '';
+    if (!latest || time > latestTime) {
+      latest = point;
+      latestTime = time;
+    }
+  });
+  return latest ? deviceName(latest) : '';
+}
+
 /** The resting heart rate on the most recent date. */
 function parseRestingHeartRate(body) {
   var points = (body && body.dataPoints) || [];
@@ -293,6 +316,24 @@ function parseRestingHeartRate(body) {
     }
   });
   return latest ? safeParse(latest.beatsPerMinute) : null;
+}
+
+/** Device that supplied the most recent resting heart-rate value. */
+function parseRestingSource(body) {
+  var points = (body && body.dataPoints) || [];
+  var latest = null;
+  var latestDate = -1;
+  points.forEach(function (point) {
+    var resting = point && point.dailyRestingHeartRate;
+    var date = resting && resting.date;
+    if (!date) return;
+    var value = date.year * 10000 + date.month * 100 + date.day;
+    if (!latest || value > latestDate) {
+      latest = point;
+      latestDate = value;
+    }
+  });
+  return latest ? deviceName(latest) : '';
 }
 
 // ---------------------------------------------------------------- summary
@@ -344,6 +385,8 @@ async function loadSummary(token, now) {
       sleepEfficiency: sleep.efficiency,
       latestHeartRate: parseLatestHeartRate(bodies[3]),
       restingHeartRate: parseRestingHeartRate(bodies[4]),
+      heartSource: parseHeartSource(bodies[3]),
+      restingSource: parseRestingSource(bodies[4]),
     },
   };
 }
@@ -380,6 +423,10 @@ function buildProperties(values, goal, status, updatedAtMs) {
   if (values.restingHeartRate !== null) {
     properties.resting_heart_rate = numericProperty(
       values.restingHeartRate, 'bpm', values.restingHeartRate + ' bpm');
+  }
+  if (values.heartSource) properties.source = { shortText: { text: values.heartSource } };
+  if (values.restingSource) {
+    properties.resting_source = { shortText: { text: values.restingSource } };
   }
   properties.updated_at = {
     timestamp: { value: Math.floor(updatedAtMs / 1000) },
@@ -562,6 +609,8 @@ if (typeof module !== 'undefined' && module.exports) {
     parseSleep: parseSleep,
     parseLatestHeartRate: parseLatestHeartRate,
     parseRestingHeartRate: parseRestingHeartRate,
+    parseHeartSource: parseHeartSource,
+    parseRestingSource: parseRestingSource,
     buildProperties: buildProperties,
     envelope: envelope,
   };
