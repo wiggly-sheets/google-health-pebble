@@ -158,6 +158,7 @@ static bool cstring_ok(const Tuple *tuple) {
 static void inbox_received(DictionaryIterator *iter, void *context) {
   int32_t value;
   bool touched = false;
+  bool blob_touched = false;
   bool series_seen = false;
   bool updated_seen = false;
   bool status_ok = false;
@@ -358,7 +359,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_WatchBlob)) && tuple->type == TUPLE_BYTE_ARRAY) {
-    if (workout_apply(tuple->value->data, tuple->length)) touched = true;
+    if (workout_apply(tuple->value->data, tuple->length)) blob_touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_HeartSeries)) && tuple->type == TUPLE_BYTE_ARRAY) {
     uint16_t length = tuple->length;
@@ -397,37 +398,44 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.units = (uint8_t)value;
     touched = true;
   }
-  if (!touched) return;
+  if (!touched && !blob_touched) return;
 
-  // The series carries the day it belongs to, so the accepted day is stored beside the bytes.
-  // Any status advances it when a non-empty series arrives with its own UpdatedAt; without
-  // UpdatedAt the series is stored but no day is claimed for it. Only an ok payload with no
-  // series, its own newer UpdatedAt and no zero series clears the curve and the day.
-  bool series_empty = true;
-  for (int i = 0; i < (int)sizeof(s_summary.heart_series); i++) {
-    if (s_summary.heart_series[i] != 0) {
-      series_empty = false;
-      break;
+  // A blob-only message (a fresh workout set with no summary change) redraws below without
+  // the persist here: workout_apply already wrote the blob, so saving would rewrite the
+  // unchanged summary record to stable storage for nothing.
+  if (touched) {
+    // The series carries the day it belongs to, so the accepted day is stored beside the bytes.
+    // Any status advances it when a non-empty series arrives with its own UpdatedAt; without
+    // UpdatedAt the series is stored but no day is claimed for it. Only an ok payload with no
+    // series, its own newer UpdatedAt and no zero series clears the curve and the day.
+    bool series_empty = true;
+    for (int i = 0; i < (int)sizeof(s_summary.heart_series); i++) {
+      if (s_summary.heart_series[i] != 0) {
+        series_empty = false;
+        break;
+      }
     }
-  }
-  long updated_day = storage_day_index((time_t)s_summary.updated_at);
-  if (series_seen && !series_empty && updated_seen && updated_day >= 0) {
-    s_series_day = updated_day;
-  } else if (status_ok && !series_seen && updated_seen && updated_day > s_series_day) {
-    memset(s_summary.heart_series, 0, sizeof(s_summary.heart_series));
-    s_series_day = -1;
-  }
-  // A zero series is the clear message: it drops the curve and its day on any status.
-  // Contract: a HeartSeries-only message of 24 zeros clears the curve and its day, so PKJS can
-  // reset the watch after an account switch without sending any other key.
-  if (series_seen && series_empty) s_series_day = -1;
-  s_summary.series_day = (int32_t)s_series_day;
+    long updated_day = storage_day_index((time_t)s_summary.updated_at);
+    if (series_seen && !series_empty && updated_seen && updated_day >= 0) {
+      s_series_day = updated_day;
+    } else if (status_ok && !series_seen && updated_seen && updated_day > s_series_day) {
+      memset(s_summary.heart_series, 0, sizeof(s_summary.heart_series));
+      s_series_day = -1;
+    }
+    // A zero series is the clear message: it drops the curve and its day on any status.
+    // Contract: a HeartSeries-only message of 24 zeros clears the curve and its day, so PKJS can
+    // reset the watch after an account switch without sending any other key.
+    if (series_seen && series_empty) s_series_day = -1;
+    s_summary.series_day = (int32_t)s_series_day;
 
-  updating_clear();
-  // Normalize once at the boundary: on Aplite the look/overview values reset here, so the
-  // in-memory record matches the stored one instead of per-field guards in this parser.
-  storage_sanitize(&s_summary);
-  storage_save(&s_summary);
+    updating_clear();
+    // Normalize once at the boundary: on Aplite the look/overview values reset here, so the
+    // in-memory record matches the stored one instead of per-field guards in this parser.
+    storage_sanitize(&s_summary);
+    storage_save(&s_summary);
+  } else {
+    updating_clear();
+  }
   ui_redraw();
 }
 

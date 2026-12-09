@@ -1644,10 +1644,15 @@ async function loadSummary(token, now, settings, epoch) {
   // Once availability is known, a metric the user turned off is not requested at all. An
   // undefined metrics object is the first run, which fetches everything so detection works.
   var metrics = settings && settings.metrics ? settings.metrics : null;
+  // Aplite discards the battery reading and compiles out the workout overlay, so the four tail
+  // requests buy nothing there: the forecast bodies stay null and packWatchBlob zero-fills the
+  // rows, which keeps the blob valid for the Workouts page it still draws.
+  var aplite = watchPlatform() === 'aplite';
   var wanted = [];
   plan.forEach(function (request, index) {
     var gates = REQUEST_METRICS[index];
     var gated = index >= CORE || GATED_CORE.indexOf(index) >= 0;
+    if (aplite && index >= BATTERY_INDEX) return;
     if (gated && gates.length && metrics &&
       !gates.some(function (key) { return metrics[key] === true; })) return;
     wanted.push(index);

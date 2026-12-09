@@ -504,7 +504,7 @@ static void draw_header(GContext *ctx, Layout layout) {
   }
 }
 
-static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
+static void draw_footer(GContext *ctx, Layout layout, bool with_updated, const char *one_line) {
   GRect inner = layout.inner;
   int height = footer_line_h(layout);
   GFont font = small_font(layout.big);
@@ -524,6 +524,12 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated) {
   }
 
   if (with_updated) {
+    // Pages that probed the footer line for their layout hand the result over, so the
+    // format-and-measure pass runs once per frame instead of twice.
+    if (one_line) {
+      text_box(ctx, one_line, font, status, s_ink);
+      return;
+    }
     char line[64];
     if (footer_line_text(layout, line, sizeof(line))) {
       text_box(ctx, line, font, status, s_ink);
@@ -1039,7 +1045,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
   int available = bottom - y;
   if (available < 1) {
-    draw_footer(ctx, layout, true);
+    draw_footer(ctx, layout, true, footer_lines == 1 ? footer_probe : NULL);
     return;
   }
   int reserve = have_bar ? bar_h + bar_gap : 0;
@@ -1173,7 +1179,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
     }
   }
 
-  draw_footer(ctx, layout, true);
+  draw_footer(ctx, layout, true, footer_lines == 1 ? footer_probe : NULL);
 }
 
 #define HR_SERIES_HOURS 24
@@ -1393,7 +1399,7 @@ static void draw_today(GContext *ctx, Layout layout) {
 
   draw_grid(ctx, layout, x, w, grid_top, bottom, cells, count);
 
-  draw_footer(ctx, layout, true);
+  draw_footer(ctx, layout, true, footer_lines == 1 ? footer_probe : NULL);
 }
 /** Alternating 1 px columns, so a hatch reads as "different" on a black-and-white screen. */
 static void fill_hatch(GContext *ctx, GRect box) {
@@ -1512,7 +1518,7 @@ static void draw_sleep(GContext *ctx, Layout layout) {
   int count = sleep_cells(cells, layout.big);
   draw_grid(ctx, layout, x, w, y, bottom, cells, count);
 
-  draw_footer(ctx, layout, false);
+  draw_footer(ctx, layout, false, NULL);
 }
 
 #if CAP_BATTERY
@@ -1984,6 +1990,9 @@ static void beat_sync(void) {
     return;
   }
   if (bpm > 200) bpm = 200;
+#if CAP_HEARTBEAT
+  // The beat redraws the whole page twice per heartbeat; on Aplite that frame cost is the
+  // battery-expensive part, so the heart icon stays at one size there.
   if (s_beat_bpm != bpm) {
     if (s_beat_timer) {
       app_timer_cancel(s_beat_timer);
@@ -1993,6 +2002,7 @@ static void beat_sync(void) {
     s_beat_big = true;
     beat_schedule(BEAT_FRAME_MS);
   }
+#endif
 }
 
 void ui_redraw(void) {
