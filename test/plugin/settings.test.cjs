@@ -24,6 +24,7 @@ const DEFAULTS = {
   theme: 'auto',
   accent: 'auto',
   textSize: 'regular',
+  font: 'leco',
   heartDevice: '',
   swipe: 'horizontal',
   tap: 'bottom',
@@ -132,6 +133,11 @@ test('settings: page order, flags, theme and accent encode for AppMessage', () =
   assert.strictEqual(health.textSizeValue({ textSize: 'large' }), 2);
   assert.strictEqual(health.textSizeValue({ textSize: 'huge' }), 1);
   assert.strictEqual(health.textSizeValue(null), 1);
+  assert.strictEqual(health.fontValue(DEFAULTS), 0);
+  assert.strictEqual(health.fontValue({ font: 'bitham' }), 1);
+  assert.strictEqual(health.fontValue({ font: 'roboto' }), 2);
+  assert.strictEqual(health.fontValue({ font: 'comic' }), 0);
+  assert.strictEqual(health.fontValue(null), 0);
 });
 
 test('settings: text size accepts only the three named sizes', () => {
@@ -139,6 +145,14 @@ test('settings: text size accepts only the three named sizes', () => {
   assert.strictEqual(health.normalizeSettings({ textSize: 'large' }).textSize, 'large');
   for (const textSize of ['Compact', 'big', '', 0, null, ['large'], {}]) {
     assert.strictEqual(health.normalizeSettings({ textSize }).textSize, 'regular');
+  }
+});
+
+test('settings: font accepts only the three named families', () => {
+  assert.strictEqual(health.normalizeSettings({ font: 'bitham' }).font, 'bitham');
+  assert.strictEqual(health.normalizeSettings({ font: 'roboto' }).font, 'roboto');
+  for (const font of ['LECO', 'serif', '', 0, null, ['bitham'], {}]) {
+    assert.strictEqual(health.normalizeSettings({ font }).font, 'leco');
   }
 });
 

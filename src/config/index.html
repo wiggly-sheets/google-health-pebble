@@ -126,6 +126,12 @@
       <option value="dark">Always dark</option>
       <option value="light">Always light</option>
     </select>
+    <label for="font">Figure font</label>
+    <select id="font" class="settings-input">
+      <option value="leco">LECO (digital)</option>
+      <option value="bitham">Bitham (rounded)</option>
+      <option value="roboto">Roboto (bold)</option>
+    </select>
     <label for="textSize">Text size</label>
     <select id="textSize" class="settings-input">
       <option value="compact">Compact (fits more)</option>
@@ -240,6 +246,7 @@
   var THEMES = ['auto', 'dark', 'light'];
   var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
   var TEXTS = ['compact', 'regular', 'large'];
+  var FONTS = ['leco', 'bitham', 'roboto'];
   var SWIPES = ['horizontal', 'vertical', 'both'];
   var TAPS = ['bottom', 'anywhere', 'off'];
   var UNITS = ['auto', 'metric', 'imperial'];
@@ -269,7 +276,7 @@
   ];
   var DEFAULT_SETTINGS = {
     pages: PAGE_IDS.slice(), dots: true, time: true, battery: true,
-    theme: 'auto', accent: 'auto', textSize: 'regular', heartDevice: '',
+    theme: 'auto', accent: 'auto', textSize: 'regular', font: 'leco', heartDevice: '',
     swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined
   };
 
@@ -293,6 +300,7 @@
   var batteryEl = $('battery');
   var themeEl = $('theme');
   var textSizeEl = $('textSize');
+  var fontEl = $('font');
   var accentEl = $('accent');
   var unitsEl = $('units');
   var statsEl = document.getElementById('statsToday').parentElement;
@@ -323,7 +331,7 @@
   function cloneSettings(value) {
     return {
       pages: value.pages.slice(), dots: value.dots, time: value.time, battery: value.battery,
-      theme: value.theme, accent: value.accent, textSize: value.textSize,
+      theme: value.theme, accent: value.accent, textSize: value.textSize, font: value.font,
       heartDevice: value.heartDevice,
       swipe: value.swipe, tap: value.tap, units: value.units,
       activeHoursGoal: value.activeHoursGoal,
@@ -351,6 +359,7 @@
       theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
       accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
       textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
+      font: FONTS.indexOf(source.font) >= 0 ? source.font : 'leco',
       heartDevice: typeof source.heartDevice === 'string' ? source.heartDevice : '',
       swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
       tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',
@@ -476,6 +485,7 @@
     themeEl.value = settings.theme;
     accentEl.value = settings.accent;
     textSizeEl.value = settings.textSize;
+    fontEl.value = settings.font;
     unitsEl.value = settings.units;
     hoursGoalEl.value = String(settings.activeHoursGoal);
     renderStats();
@@ -593,6 +603,10 @@
   });
   accentEl.addEventListener('change', function () {
     settings.accent = accentEl.value;
+    queueSettingsSave();
+  });
+  fontEl.addEventListener('change', function () {
+    settings.font = fontEl.value;
     queueSettingsSave();
   });
   textSizeEl.addEventListener('change', function () {

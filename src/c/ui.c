@@ -33,6 +33,7 @@ static GColor s_ink = GColorWhite;
 static GColor s_muted = GColorWhite;
 // 0 compact, 1 regular, 2 large; set from the stored setting on every draw.
 static uint8_t s_text = 1;
+static uint8_t s_font = 0;
 static GColor s_accent = GColorWhite;
 static GColor s_background = GColorBlack;
 static GColor s_background_applied;
@@ -67,6 +68,7 @@ static GColor accent_color(uint8_t accent) {
 static void theme_colors(void) {
   bool light = theme_is_light();
   s_text = health_summary()->text_size <= 2 ? health_summary()->text_size : 1;
+  s_font = health_summary()->font <= 2 ? health_summary()->font : 0;
   s_background = light ? GColorWhite : GColorBlack;
   s_ink = light ? GColorBlack : GColorWhite;
 #if defined(PBL_COLOR)
@@ -163,10 +165,20 @@ static bool icon_fits(const char *text, Figure figure, GRect box, int icon) {
   return text_left >= box.origin.x + icon + 4;
 }
 
+/** Headline digits. Each family keeps roughly the same apparent size across text settings. */
 static Figure number_figure(int digits, bool big) {
+  if (s_font == 1) {
+    if (digits >= 5 || !big) {
+      return (Figure){fonts_get_system_font(FONT_KEY_BITHAM_34_MEDIUM_NUMBERS), 40};
+    }
+    return (Figure){fonts_get_system_font(FONT_KEY_BITHAM_42_MEDIUM_NUMBERS), 48};
+  }
+  if (s_font == 2) {
+    return (Figure){fonts_get_system_font(FONT_KEY_ROBOTO_BOLD_SUBSET_49), 56};
+  }
   if (s_text == 0) {
-    return big ? (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28}
-               : (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 22};
+    return big ? (Figure){fonts_get_system_font(FONT_KEY_LECO_32_BOLD_NUMBERS), 40}
+               : (Figure){fonts_get_system_font(FONT_KEY_LECO_28_LIGHT_NUMBERS), 36};
   }
   if (big) {
     if (digits >= 5) {
@@ -182,6 +194,14 @@ static Figure number_figure(int digits, bool big) {
 
 /** "7h 32m" contains letters, so it needs a proportional face; LECO is digits only. */
 static Figure duration_figure(bool big, bool tight) {
+  // Bitham has a proportional subset that suits "7h 32m"; Gothic bold is the fallback pair.
+  if (s_font == 1) {
+    return (Figure){fonts_get_system_font(FONT_KEY_BITHAM_34_LIGHT_SUBSET), big ? 40 : 38};
+  }
+  if (s_font == 2) {
+    // Roboto's subset has digits but no letters, and "7h 32m" needs them.
+    return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), big ? 34 : 32};
+  }
   if (s_text == 0) {
     return big ? (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28}
                : (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 22};

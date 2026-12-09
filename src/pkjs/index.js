@@ -17,6 +17,7 @@ var SWIPES = ['horizontal', 'vertical', 'both'];
 var TAPS = ['bottom', 'anywhere', 'off'];
 var UNITS = ['auto', 'metric', 'imperial'];
 var TEXTS = ['compact', 'regular', 'large'];
+var FONTS = ['leco', 'bitham', 'roboto'];
 // gh.settings.metrics keys, in EnabledMask bit order (must match the plugin and storage.h).
 var METRIC_KEYS = [
   'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
@@ -126,6 +127,7 @@ function readSettings() {
     theme: THEMES.indexOf(raw.theme) >= 0 ? raw.theme : 'auto',
     accent: ACCENTS.indexOf(raw.accent) >= 0 ? raw.accent : 'auto',
     textSize: TEXTS.indexOf(raw.textSize) >= 0 ? raw.textSize : 'regular',
+    font: FONTS.indexOf(raw.font) >= 0 ? raw.font : 'leco',
     swipe: SWIPES.indexOf(raw.swipe) >= 0 ? raw.swipe : 'horizontal',
     tap: TAPS.indexOf(raw.tap) >= 0 ? raw.tap : 'bottom',
     units: UNITS.indexOf(raw.units) >= 0 ? raw.units : 'auto',
@@ -165,6 +167,7 @@ function settingsPayload() {
     Theme: THEMES.indexOf(settings.theme),
     Accent: ACCENTS.indexOf(settings.accent),
     TextSize: TEXTS.indexOf(settings.textSize),
+    Font: FONTS.indexOf(settings.font),
     Swipe: SWIPES.indexOf(settings.swipe),
     Tap: TAPS.indexOf(settings.tap),
     Units: UNITS.indexOf(settings.units),

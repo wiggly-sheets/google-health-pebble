@@ -49,6 +49,7 @@ static void reset_summary(void) {
       .flags = STORE_DEFAULT_FLAGS,
       .theme = 0,
       .text_size = 1,
+      .font = 0,
       .accent = 0,
       .swipe = 0,
       .tap = 0,
@@ -120,6 +121,11 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   if ((tuple = dict_find(iter, MESSAGE_KEY_TextSize))) {
     int32_t size = tuple->value->int32;
     s_summary.text_size = (uint8_t)(size >= 0 && size <= 2 ? size : 1);
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_Font))) {
+    int32_t font = tuple->value->int32;
+    s_summary.font = (uint8_t)(font >= 0 && font <= 2 ? font : 0);
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveHours))) {
