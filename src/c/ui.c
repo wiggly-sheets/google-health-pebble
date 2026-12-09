@@ -12,11 +12,7 @@
 
 // Every platform slides page changes the same way; if the second layer cannot be
 // allocated on Aplite's small heap, transition_start falls back to a direct jump.
-#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 #define PAGE_ANIMATION 1
-#else
-#define PAGE_ANIMATION 1
-#endif
 
 typedef enum {
   PAGE_OVERVIEW,
@@ -31,8 +27,7 @@ static Window *s_window;
 static Layer *s_canvas;
 static int s_page;
 
-// Page transitions slide the whole page, like the stock menu. Aplite has no heap to spare, so it
-// jumps straight to the next page instead.
+// Page transitions slide the whole page, like the stock menu, on every platform.
 #if PAGE_ANIMATION
 // One-shot, 240 ms total, only when the user changes page.
 #define TRANSITION_STEP_MS 30
@@ -1917,8 +1912,15 @@ static bool transition_start(int axis, int dir) {
   s_transition_axis = axis;
   s_transition_dir = dir;
   s_transition_frame = 0;
-  s_transition_active = true;
   s_transition_timer = app_timer_register(TRANSITION_STEP_MS, transition_advance, NULL);
+  if (!s_transition_timer) {
+    // No timer, no slide: drop the incoming layer and let change_page jump directly,
+    // instead of leaving s_transition_active set with nothing to clear it.
+    layer_destroy(s_next_layer);
+    s_next_layer = NULL;
+    return false;
+  }
+  s_transition_active = true;
   return true;
 }
 
