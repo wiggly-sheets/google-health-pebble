@@ -87,13 +87,14 @@ static Summary base_record(void) {
 }
 
 /* The fields the checksum must cover, in declaration order. The tiling proof in
- * check_fields_cover_summary pins these spans to the struct itself, so a field
- * omitted from both lists opens a gap no alignment padding explains. */
-#define E(member)   {offsetof(Summary, member), sizeof(((Summary *)0)->member), __alignof__(((Summary *)0)->member)},
+ * check_fields_cover_summary pins these spans to the struct itself: full coverage
+ * before the checksum, checksum immediately before version. A field hidden after
+ * version inside tail padding stays invisible to layout checks; put new fields
+ * before the checksum. */
+#define E(member)   {offsetof(Summary, member), sizeof(((Summary *)0)->member)},
 static const struct {
   size_t offset;
   size_t size;
-  size_t align;
 } EXPECTED[] = {
     E(steps) E(step_goal) E(updated_at) E(series_day) E(distance_m) E(weight_g)
     E(battery_sync) E(active_zone_minutes) E(zone_fat_burn) E(zone_cardio)
@@ -138,9 +139,15 @@ static void check_fields_cover_summary(void) {
     }
   }
 
-  // Struct-driven proof: FIELDS spans may not overlap, the checksum bytes stay
-  // uncovered, version ends the record, and every gap before a declared field is
-  // smaller than that field's alignment (padding only, never a missing member).
+  if (listed == expected) {
+    for (size_t i = 0; i < listed; i++) {
+      CHECK(FIELDS[i].offset == EXPECTED[i].offset && FIELDS[i].size == EXPECTED[i].size);
+    }
+  }
+
+  // Struct-driven proof: FIELDS spans may not overlap, every byte before the
+  // checksum is covered exactly once, the checksum sits immediately before
+  // version, and version ends the record within tail padding.
   uint8_t covered[sizeof(Summary)];
   memset(covered, 0, sizeof(covered));
   for (size_t i = 0; i < listed; i++) {
@@ -158,25 +165,17 @@ static void check_fields_cover_summary(void) {
       failures++;
     }
   }
-  CHECK(offsetof(Summary, version) > offsetof(Summary, checksum));
-  size_t cursor = 0;
-  for (size_t j = 0; j < expected; j++) {
-    if (EXPECTED[j].offset < cursor) {
-      printf("FAIL: Summary fields out of order at offset %zu\n", EXPECTED[j].offset);
+  CHECK(offsetof(Summary, version) - offsetof(Summary, checksum) ==
+        sizeof(((Summary *)0)->checksum));
+  for (size_t b = 0; b < offsetof(Summary, checksum); b++) {
+    if (covered[b] != 1) {
+      printf("FAIL: Summary byte %zu before checksum is not covered exactly once\n", b);
       failures++;
-    } else {
-      size_t gap = EXPECTED[j].offset - cursor;
-      if (EXPECTED[j].offset == offsetof(Summary, version)) {
-        gap -= offsetof(Summary, version) - offsetof(Summary, checksum);
-      }
-      if (gap >= EXPECTED[j].align) {
-        printf("FAIL: gap before Summary field at offset %zu exceeds alignment padding\n",
-               EXPECTED[j].offset);
-        failures++;
-      }
     }
-    cursor = EXPECTED[j].offset + EXPECTED[j].size;
   }
+  const size_t version_end = offsetof(Summary, version) + sizeof(((Summary *)0)->version);
+  CHECK(version_end <= sizeof(Summary));
+  CHECK(sizeof(Summary) - version_end < __alignof__(Summary));
 }
 
 static void check_load_and_checksum(void) {
