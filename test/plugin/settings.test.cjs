@@ -1029,6 +1029,35 @@ test('tokens: a cancelled authorize holds the prior bundle and never rewinds the
   }
 });
 
+test('tokens: repeated cancelled connects leave only one encrypted bundle', async () => {
+  global.localStorage = fakeStorage();
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, health.accountEpoch());
+    loadPlugin(handlers);
+    await handlers.config({ type: 'connect' }, () => {});
+    await handlers.config({ type: 'connect' }, () => {});
+
+    assert.strictEqual(health.accountEpoch(), 2, 'each attempt still moves the epoch forward');
+    assert.strictEqual(items.size, 1, 'the dead prior and claim copies are gone');
+    assert.deepStrictEqual(await health.readTokenBundle(health.accountEpoch()),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 0 },
+      'the account it started on is still readable');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('settings: a storage failure while clearing account state still replies and stores the new token', async () => {
   global.localStorage = fakeStorage();
   const items = new Map([['gh.accessToken', 'old'], ['gh.brokerRefresh', 'old-broker']]);

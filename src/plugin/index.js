@@ -1802,6 +1802,11 @@ if (typeof Pebble !== 'undefined') {
           var restoreEpoch = accountEpoch();
           if (restoreEpoch === claimedEpoch || restoreEpoch === switchEpoch) {
             await holdTokenBundle(restoreEpoch, priorBundle);
+            // The bundle is now restored under the live epoch. The claim and the old key are
+            // dead copies of the same credentials, so remove them instead of leaving one more
+            // encrypted bundle behind on every cancelled connect.
+            if (priorEpoch !== restoreEpoch) await removeTokenBundle(priorEpoch);
+            if (claimedEpoch !== restoreEpoch) await removeTokenBundle(claimedEpoch);
           }
           var stillConnected = false;
           try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
