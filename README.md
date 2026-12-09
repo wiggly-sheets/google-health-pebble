@@ -113,4 +113,4 @@ Unit tests cover the plugin's pure parsing, settings validation and encoding, de
 
 ## Status
 
-Early prototype. The plugin manifest and OAuth flow follow the current Pebble plugin documentation (SDK 4.44). Verify the broker supports restricted Google Health scopes before relying on it outside your own test users.
+0.3.0 is published unlisted on all seven platforms. Sign-in through the Pebble OAuth broker is verified on iPhone. Google's app remains in Testing with one test user, so refresh tokens expire after seven days until the OAuth app is moved to Production.
