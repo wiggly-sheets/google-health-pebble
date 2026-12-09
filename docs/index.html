@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pebble Health Connect</title>
+<style>
+  :root { color-scheme: dark; --ink:#f5f5f5; --muted:#b8b8b8; --bg:#101010; --card:#1b1b1b; --line:#333; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+  main { max-width:780px; margin:0 auto; padding:56px 20px 72px; }
+  header { display:flex; gap:18px; align-items:center; margin-bottom:12px; }
+  img.logo { width:80px; height:80px; border-radius:18px; }
+  h1 { margin:0; font-size:2rem; letter-spacing:-.02em; }
+  p.tag { margin:4px 0 0; color:var(--muted); }
+  h2 { margin-top:40px; font-size:1.15rem; }
+  a { color:#8ecbff; }
+  .shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:14px; margin:28px 0 8px; }
+  .shots img { width:100%; image-rendering:pixelated; border-radius:8px; background:#000; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin:22px 0; }
+  ul { padding-left:1.2em; }
+  footer { margin-top:52px; padding-top:20px; border-top:1px solid var(--line); color:var(--muted); font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <img class="logo" src="assets/logo-120.png" alt="Pebble Health Connect icon">
+  <div>
+    <h1>Pebble Health Connect</h1>
+    <p class="tag">Your Google Health day on a Pebble watch.</p>
+  </div>
+</header>
+
+<p>Steps, sleep, heart rate, battery and the rest of your Google Health account, cached on
+your watch and refreshed while the app is open. Works on Pebble 2 Duo, Pebble Round 2, Pebble
+Time 2, and the classic Pebble models.</p>
+
+<div class="shots">
+  <img src="screenshots/flint-overview.png" alt="Overview on Pebble 2 Duo">
+  <img src="screenshots/flint-today.png" alt="Today on Pebble 2 Duo">
+  <img src="screenshots/flint-sleep.png" alt="Sleep on Pebble 2 Duo">
+  <img src="screenshots/flint-heart.png" alt="Heart on Pebble 2 Duo">
+  <img src="screenshots/flint-battery.png" alt="Battery on Pebble 2 Duo">
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">What it shows</h2>
+  <ul>
+    <li>Overview, Today, Sleep, Heart, and Battery pages, reorderable in settings</li>
+    <li>Steps and goal, distance, floors, active minutes, active hours, exercise days</li>
+    <li>Sleep duration, efficiency, stages, awake time, respiratory rate, blood oxygen, skin temperature</li>
+    <li>Latest and resting heart rate, HRV, a day graph, weight, VO2 max</li>
+    <li>Paired tracker battery and last sync</li>
+    <li>Clock and battery header, themes, text size, units, and metric toggles</li>
+  </ul>
+</div>
+
+<h2>Install</h2>
+<p>Install <strong>Pebble Health Connect</strong> from the RePebble app store, then open its
+settings in the Pebble phone app and connect Google Health. The watch never reads its own
+heart-rate sensor; every reading comes from Google Health.</p>
+<p>The app needs a Google Health account with data, usually from the Google Health app,
+a Fitbit tracker, or a Wear OS watch that syncs there.</p>
+
+<h2>Bring your own OAuth client</h2>
+<p>Prefer not to use the shared Pebble sign-in broker? The app can connect with your own
+Google Cloud OAuth client. The <a href="https://github.com/wiggly-sheets/google-health-pebble/blob/main/docs/byo-oauth.md">custom client guide</a>
+walks through the project, scopes, token helper, and settings.</p>
+
+<h2>Privacy</h2>
+<p>Read the <a href="privacy.html">privacy policy</a>. In short: readings go from Google Health
+to your phone and watch. Nothing is sent to the developer, and there is no analytics service.</p>
+
+<footer>
+  <p>Pebble Health Connect is an independent app. It is not made by, endorsed by, or affiliated
+  with Google or Pebble. Google Health and Fitbit are trademarks of Google LLC.</p>
+  <p><a href="https://github.com/wiggly-sheets/google-health-pebble">Source code</a> · MIT license</p>
+</footer>
+</main>
+</body>
+</html>
