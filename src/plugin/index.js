@@ -129,7 +129,7 @@ function normalizeSettings(raw) {
     theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
     accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
     textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
-    font: FONTS.indexOf(source.font) >= 0 ? source.font : 'leco',
+    font: FONTS.indexOf(source.font) >= 0 ? source.font : 'bitham',
     heartDevice: typeof source.heartDevice === 'string'
       ? source.heartDevice.trim().slice(0, DEVICE_MAX)
       : '',
@@ -188,7 +188,7 @@ function textSizeValue(settings) {
 
 function fontValue(settings) {
   var index = FONTS.indexOf(settings && settings.font);
-  return index >= 0 ? index : 0;
+  return index >= 0 ? index : 1;
 }
 
 function swipeValue(settings) {

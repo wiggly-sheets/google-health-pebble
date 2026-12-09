@@ -127,7 +127,7 @@ function readSettings() {
     theme: THEMES.indexOf(raw.theme) >= 0 ? raw.theme : 'auto',
     accent: ACCENTS.indexOf(raw.accent) >= 0 ? raw.accent : 'auto',
     textSize: TEXTS.indexOf(raw.textSize) >= 0 ? raw.textSize : 'regular',
-    font: FONTS.indexOf(raw.font) >= 0 ? raw.font : 'leco',
+    font: FONTS.indexOf(raw.font) >= 0 ? raw.font : 'bitham',
     swipe: SWIPES.indexOf(raw.swipe) >= 0 ? raw.swipe : 'horizontal',
     tap: TAPS.indexOf(raw.tap) >= 0 ? raw.tap : 'bottom',
     units: UNITS.indexOf(raw.units) >= 0 ? raw.units : 'auto',

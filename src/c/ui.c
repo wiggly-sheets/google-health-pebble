@@ -155,64 +155,65 @@ typedef struct {
   int height;
 } Figure;
 
-/** LECO figures shrink by one step for five digits, so 10000 steps still fit 144x168. */
-/** Icons sit beside the headline, but never under it on narrow 5-digit layouts. */
-static bool icon_fits(const char *text, Figure figure, GRect box, int icon) {
+// Centres the figure, then tucks the icon against its left edge. When the figure is too wide
+// for that, the icon takes the left edge and the figure centres in what remains.
+static GRect figure_layout(const char *text, Figure figure, GRect box, int icon_w, int icon_h,
+                           int gap, GPoint *icon_at) {
   GSize size = graphics_text_layout_get_content_size(
-      text, figure.font, GRect(0, 0, 1000, figure.height), GTextOverflowModeTrailingEllipsis,
+      text, figure.font, GRect(0, 0, 2000, figure.height), GTextOverflowModeTrailingEllipsis,
       GTextAlignmentCenter);
-  int text_left = box.origin.x + (box.size.w - size.w) / 2;
-  return text_left >= box.origin.x + icon + 4;
+  int text_x = box.origin.x + (box.size.w - size.w) / 2;
+  icon_at->y = box.origin.y + (box.size.h - icon_h) / 2;
+  if (text_x - icon_w - gap >= box.origin.x + 2) {
+    icon_at->x = text_x - icon_w - gap;
+    return box;
+  }
+  icon_at->x = box.origin.x + 2;
+  return GRect(box.origin.x + icon_w + gap, box.origin.y, box.size.w - icon_w - gap, box.size.h);
 }
 
+/** LECO figures shrink by one step for five digits, so 10000 steps still fit 144x168. */
+/** Icons sit beside the headline, but never under it on narrow 5-digit layouts. */
 /** Headline digits. Each family keeps roughly the same apparent size across text settings. */
 static Figure number_figure(int digits, bool big) {
+  (void)big;  // the text size setting drives the size, so families stay comparable
   if (s_font == 1) {
-    if (digits >= 5 || !big) {
+    if (s_text == 0) {
       return (Figure){fonts_get_system_font(FONT_KEY_BITHAM_34_MEDIUM_NUMBERS), 40};
     }
     return (Figure){fonts_get_system_font(FONT_KEY_BITHAM_42_MEDIUM_NUMBERS), 48};
   }
   if (s_font == 2) {
+    // Roboto has one bold numeric size in the SDK and it is wide, so a five-digit day falls
+    // back to Gothic bold rather than pushing the footprint icon off the line.
+    if (digits >= 5) return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34};
     return (Figure){fonts_get_system_font(FONT_KEY_ROBOTO_BOLD_SUBSET_49), 56};
   }
   if (s_text == 0) {
-    return big ? (Figure){fonts_get_system_font(FONT_KEY_LECO_32_BOLD_NUMBERS), 40}
-               : (Figure){fonts_get_system_font(FONT_KEY_LECO_28_LIGHT_NUMBERS), 36};
-  }
-  if (big) {
-    if (digits >= 5) {
-      return (Figure){fonts_get_system_font(FONT_KEY_LECO_36_BOLD_NUMBERS), 46};
-    }
-    return (Figure){fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS), 52};
-  }
-  if (digits >= 5) {
     return (Figure){fonts_get_system_font(FONT_KEY_LECO_32_BOLD_NUMBERS), 40};
   }
-  return (Figure){fonts_get_system_font(FONT_KEY_LECO_36_BOLD_NUMBERS), 46};
+  if (digits >= 5) {
+    return (Figure){fonts_get_system_font(FONT_KEY_LECO_36_BOLD_NUMBERS), 46};
+  }
+  return (Figure){fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS), 52};
 }
 
 /** "7h 32m" contains letters, so it needs a proportional face; LECO is digits only. */
 static Figure duration_figure(bool big, bool tight) {
   // Bitham has a proportional subset that suits "7h 32m"; Gothic bold is the fallback pair.
   if (s_font == 1) {
-    return (Figure){fonts_get_system_font(FONT_KEY_BITHAM_34_LIGHT_SUBSET), big ? 40 : 38};
+    // Bitham's proportional subset has no letters for "7h 32m"; Gothic bold keeps them legible.
+    return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), big ? 34 : 32};
   }
   if (s_font == 2) {
     // Roboto's subset has digits but no letters, and "7h 32m" needs them.
-    return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), big ? 34 : 32};
+    return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34};
   }
+  (void)tight;
   if (s_text == 0) {
-    return big ? (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28}
-               : (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 22};
+    return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28};
   }
-  if (s_text == 2) {
-    return big ? (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34}
-               : (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28};
-  }
-  if (big) return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34};
-  if (tight) return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), 22};
-  return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28};
+  return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34};
 }
 
 // ---------------------------------------------------------------- formatting
@@ -259,7 +260,7 @@ static void format_clock(char *out, size_t size, time_t when) {
   strftime(out, size, clock_is_24h_style() ? "%H:%M" : "%I:%M", local);
 }
 
-static void format_updated(char *out, size_t size) {
+static void format_updated_ex(char *out, size_t size, bool with_age) {
   const Summary *summary = health_summary();
   if (summary->updated_at == 0) {
     snprintf(out, size, "Updated --");
@@ -269,7 +270,9 @@ static void format_updated(char *out, size_t size) {
   format_clock(clock, sizeof(clock), (time_t)summary->updated_at);
   long age = (long)(time(NULL) - summary->updated_at);
   int minutes = age > 0 ? (int)(age / 60) : 0;
-  if (minutes >= 60) {
+  if (!with_age) {
+    snprintf(out, size, "Updated %s", clock);
+  } else if (minutes >= 60) {
     // Past an hour, plain minutes get long enough to read as a number rather than an age.
     snprintf(out, size, "Updated %s \xC2\xB7 %dh%02dm", clock, minutes / 60, minutes % 60);
   } else if (minutes >= 1) {
@@ -278,6 +281,8 @@ static void format_updated(char *out, size_t size) {
     snprintf(out, size, "Updated %s", clock);
   }
 }
+
+static void format_updated(char *out, size_t size) { format_updated_ex(out, size, true); }
 
 // ---------------------------------------------------------------- layout
 
@@ -375,11 +380,22 @@ static bool footer_line_text(Layout layout, char *out, size_t size) {
   char updated[32];
   format_updated(updated, sizeof(updated));
   if (status_is_alert()) return false;  // drawn as a highlighted bar with the age above
-  snprintf(out, size, "%s \xC2\xB7 %s", updated, status_line_text(layout));
   GFont font = small_font(layout.big);
   GRect measure = GRect(0, 0, 2000, layout.line_small);
+  snprintf(out, size, "%s \xC2\xB7 %s", updated, status_line_text(layout));
   GSize fit = graphics_text_layout_get_content_size(
       out, font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+  if (fit.w <= layout.inner.size.w) return true;
+  // A second line costs a grid row, so the age is the first thing to go on narrow screens.
+  format_updated_ex(updated, sizeof(updated), false);
+  snprintf(out, size, "%s \xC2\xB7 %s", updated, status_line_text(layout));
+  fit = graphics_text_layout_get_content_size(out, font, measure, GTextOverflowModeTrailingEllipsis,
+                                              GTextAlignmentCenter);
+  if (fit.w <= layout.inner.size.w) return true;
+  // Still too wide: drop the word, keep the clock and the status.
+  snprintf(out, size, "%s \xC2\xB7 %s", updated + 8, status_line_text(layout));
+  fit = graphics_text_layout_get_content_size(out, font, measure, GTextOverflowModeTrailingEllipsis,
+                                              GTextAlignmentCenter);
   return fit.w <= layout.inner.size.w;
 }
 
@@ -579,14 +595,30 @@ static void cell_minutes(char *out, size_t size, int minutes, bool big) {
 static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int bottom,
                       const MetricCell *cells, int count) {
   if (count <= 0 || bottom <= top) return;
-  int row_h = layout.big ? 24 : 18;
+  int base = layout.big ? 24 : 18;
   // GOTHIC_14 needs about 20 px, so compact rows stop there and take space from the figures.
-  if (s_text == 0) row_h = layout.big ? 22 : 20;
-  if (s_text == 2) row_h = layout.big ? 28 : 22;
-  int rows = (bottom - top) / row_h;
-  if (rows <= 0) return;
+  if (s_text == 0) base = layout.big ? 22 : 20;
+  if (s_text == 2) base = layout.big ? 28 : 22;
+  // Fit every cell when the space allows it: rows shrink and then the font steps down before
+  // a stat is hidden behind +N.
+  int need = (count + 1) / 2;
+  int fit = need > 0 ? (bottom - top) / need : base;
   GFont font = fonts_get_system_font(
       s_text == 2 || layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  int row_min = 16;
+  if (fit < 16) {
+    font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+    row_min = 14;
+  }
+  if (fit < 14) {
+    font = fonts_get_system_font(FONT_KEY_GOTHIC_09);
+    row_min = 10;
+  }
+  int row_h = fit;
+  if (row_h > base) row_h = base;
+  if (row_h < row_min) row_h = row_min;
+  int rows = (bottom - top) / row_h;
+  if (rows <= 0) return;
   int capacity = rows * 2;
   int shown = count <= capacity ? count : capacity - 1;
   // Keep the right gutter clear when page dots are on, or values collide with them.
@@ -1134,19 +1166,16 @@ static void draw_today(GContext *ctx, Layout layout) {
     snprintf(number, sizeof(number), "--");
   }
   Figure steps = number_figure(digits, layout.big);
-  // 14 mask columns; the bigger screens draw it at 2x.
+  // The footprint keeps its space: it tucks against the figure, or the figure centres in what
+  // is left when a wide font needs the room.
   int icon_h = layout.big ? 32 : 16;
   int icon_w = layout.big ? 28 : 14;
-  GRect figure_box = GRect(x, y, w, steps.height);
-  if (!icon_fits(number, steps, figure_box, icon_w)) {
-    icon_h = 16;
-    icon_w = 14;
-  }
-  if (icon_fits(number, steps, figure_box, icon_w)) {
-    icons_draw_steps(ctx, GPoint(x + (layout.big ? 4 : 2), y + (steps.height - icon_h) / 2),
-                     icon_h, s_muted, s_background);
-  }
-  text_box(ctx, number, steps.font, GRect(x, y, w, steps.height), s_ink);
+  int icon_gap = layout.big ? 6 : 4;
+  GPoint icon_at;
+  GRect steps_box = figure_layout(number, steps, GRect(x, y, w, steps.height), icon_w, icon_h,
+                                  icon_gap, &icon_at);
+  icons_draw_steps(ctx, icon_at, icon_h, s_muted, s_background);
+  text_box(ctx, number, steps.font, steps_box, s_ink);
   y += steps.height;
 
   char goal[32];
@@ -1157,17 +1186,10 @@ static void draw_today(GContext *ctx, Layout layout) {
   } else {
     snprintf(goal, sizeof(goal), "goal unknown");
   }
-  text_box(ctx, goal, small_font(layout.big), GRect(x, y, w, goal_h), s_muted);
-  y += goal_h;
 
-  if (have_goal) {
-    int percent = (int)(summary->steps * 100 / summary->step_goal);
-    if (percent > 100) percent = 100;
-    if (percent < 0) percent = 0;
-    GRect bar = GRect(x + w / 6, y + 2, w - w / 3, bar_h);
-    draw_progress(ctx, bar, percent);
-    y += bar_h + (layout.big ? 4 : 6);
-  }
+  MetricCell *cells = s_cells;
+  int count = today_cells(cells, layout.big);
+  int need_rows = (count + 1) / 2;
 
   // Status plus the Updated line stay reserved, so the grid never reaches them. The compact
   // footer normally collapses them onto one line, including on 180x180.
@@ -1175,20 +1197,42 @@ static void draw_today(GContext *ctx, Layout layout) {
   int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
 
-  // The week strip sits on the footer's shoulder; the grid yields the space above it.
-  if (metric_on(METRIC_EXERCISE_DAYS) && summary->exercise_days >= 0 && bottom - y > 40) {
-    int strip_h = layout.big ? 28 : 22;
+  // The week strip sits on the footer's shoulder, but only when the stats still fit above it.
+  const int row_min = 16;
+  int strip_h = layout.big ? 28 : 22;
+  if (metric_on(METRIC_EXERCISE_DAYS) && summary->exercise_days >= 0 &&
+      bottom - y - (strip_h + 2) >= need_rows * row_min + goal_h) {
     draw_exercise_strip(ctx, layout, x, w, bottom - strip_h);
     bottom -= strip_h + 2;
   }
 
-  MetricCell *cells = s_cells;
-  int count = today_cells(cells, layout.big);
-  draw_grid(ctx, layout, x, w, y, bottom, cells, count);
+  // Drop the bar, then the goal line, before letting the grid hide a stat behind +N.
+  bool show_bar = have_goal;
+  int grid_top = y + goal_h + (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
+  if (bottom - grid_top < need_rows * row_min) {
+    show_bar = false;
+    grid_top = y + goal_h;
+  }
+  bool show_goal = true;
+  if (bottom - grid_top < need_rows * row_min) {
+    show_goal = false;
+    grid_top = y;
+  }
+
+  if (show_goal) {
+    text_box(ctx, goal, small_font(layout.big), GRect(x, y, w, goal_h), s_muted);
+  }
+  if (show_bar) {
+    int percent = (int)(summary->steps * 100 / summary->step_goal);
+    if (percent > 100) percent = 100;
+    if (percent < 0) percent = 0;
+    draw_progress(ctx, GRect(x + w / 6, y + goal_h + 2, w - w / 3, bar_h), percent);
+  }
+
+  draw_grid(ctx, layout, x, w, grid_top, bottom, cells, count);
 
   draw_footer(ctx, layout, true);
 }
-
 /** Alternating 1 px columns, so a hatch reads as "different" on a black-and-white screen. */
 static void fill_hatch(GContext *ctx, GRect box) {
   graphics_context_set_fill_color(ctx, s_ink);
@@ -1282,13 +1326,12 @@ static void draw_sleep(GContext *ctx, Layout layout) {
   }
   Figure duration = duration_figure(layout.big, layout.tight);
   int icon = layout.big ? 24 : 18;
-  GRect figure_box = GRect(x, y, w, duration.height);
-  if (!icon_fits(text, duration, figure_box, icon)) icon = layout.big ? 16 : 12;
-  if (icon_fits(text, duration, figure_box, icon)) {
-    icons_draw_sleep(ctx, GPoint(x + (layout.big ? 4 : 2), y + (duration.height - icon) / 2), icon,
-                     s_muted, s_background);
-  }
-  text_box(ctx, text, duration.font, GRect(x, y, w, duration.height), s_ink);
+  int icon_gap = layout.big ? 6 : 4;
+  GPoint icon_at;
+  GRect duration_box = figure_layout(text, duration, GRect(x, y, w, duration.height), icon, icon,
+                                     icon_gap, &icon_at);
+  icons_draw_sleep(ctx, icon_at, icon, s_muted, s_background);
+  text_box(ctx, text, duration.font, duration_box, s_ink);
   y += duration.height;
 
   if (summary->sleep_efficiency >= 0) {
@@ -1323,18 +1366,15 @@ static void draw_heart(GContext *ctx, Layout layout) {
     format_number(number, sizeof(number), summary->latest_heart_rate, false);
     Figure value = number_figure(3, layout.big);
     int icon = (layout.big ? 24 : 18) + (s_beat_big ? (layout.big ? 6 : 5) : 0);
-    GRect figure_box = GRect(x, y, w, value.height);
-    if (!icon_fits(number, value, figure_box, icon)) {
-      icon = (layout.big ? 16 : 12) + (s_beat_big ? (layout.big ? 4 : 3) : 0);
-    }
-    if (icon_fits(number, value, figure_box, icon)) {
-      icons_draw_heart(ctx, GPoint(x + (layout.big ? 4 : 2), y + (value.height - icon) / 2), icon,
-                       s_muted, s_background);
-    }
+    int icon_gap = layout.big ? 6 : 4;
+    GPoint icon_at;
+    GRect value_box =
+        figure_layout(number, value, GRect(x, y, w, value.height), icon, icon, icon_gap, &icon_at);
+    icons_draw_heart(ctx, icon_at, icon, s_muted, s_background);
     // The accent belongs to the BPM figure alone; every other line stays ink. White accent
     // would vanish on the light theme, so it falls back to black there.
     GColor bpm_color = (summary->accent == 1 && theme_is_light()) ? GColorBlack : s_accent;
-    text_box(ctx, number, value.font, GRect(x, y, w, value.height), bpm_color);
+    text_box(ctx, number, value.font, value_box, bpm_color);
     y += value.height;
 
     char clock[8];

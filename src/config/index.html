@@ -276,7 +276,7 @@
   ];
   var DEFAULT_SETTINGS = {
     pages: PAGE_IDS.slice(), dots: true, time: true, battery: true,
-    theme: 'auto', accent: 'auto', textSize: 'regular', font: 'leco', heartDevice: '',
+    theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham', heartDevice: '',
     swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined
   };
 
@@ -359,7 +359,7 @@
       theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
       accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
       textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
-      font: FONTS.indexOf(source.font) >= 0 ? source.font : 'leco',
+      font: FONTS.indexOf(source.font) >= 0 ? source.font : 'bitham',
       heartDevice: typeof source.heartDevice === 'string' ? source.heartDevice : '',
       swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
       tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',
