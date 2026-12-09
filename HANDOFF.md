@@ -127,7 +127,7 @@ This is a starting layout, not a hard rule. Keep the C watchapp, PKJS, plugin, a
 
 ### Screens
 
-Use five pages with wrap-around navigation: Overview, Today, Sleep, Heart, and Battery. Every watch must work with buttons alone. Touch is an optional shortcut on Round 2 and Time 2.
+Use Overview plus four optional pages with wrap-around navigation: Today, Sleep, Heart, and Battery. Overview is always the first page; the others can be turned off and ordered. Every watch must work with buttons alone. Touch is an optional shortcut on Round 2 and Time 2.
 
 **Today**
 
@@ -722,7 +722,7 @@ Gate: no crashes, no runaway battery drain, and all controls usable without touc
 
 ### Milestone 5 — Legacy platforms and release
 
-Status: 1.0.0 is the release candidate and is committed but not published; 0.7.0 remains live and the listing is unlisted. It adds the Battery page (paired tracker name, percent, High/Medium/Low/Empty, last sync, colour-graded fill, reconnect hint until the settings scope is granted), five pages (Overview, Today, Sleep, Heart, Battery) all always on and reorderable, configurable Overview rows, a heartbeat animation toggle, the Heart BPM figure and its unit on one line, and a unit audit across every page. Storage is at version 16. The app is renamed Pebble Health Connect, has a linked-profile check and in-app disclosure, and supports a custom Google OAuth client with a token helper and guide. The public homepage and privacy policy are live at https://wiggly-sheets.github.io/google-health-pebble/ with the same URLs in Google Cloud branding. The Google app is now In production (unverified personal use): the 100-user cap and unverified warning remain, but weekly refresh-token expiry is gone. A second-account sign-in test and the 1.0.0 unlisted publish are still pending.
+Status: 1.0.0 is the release candidate and is committed but not published; 0.7.0 remains live and the listing is unlisted. It adds the Battery page (paired tracker name, percent, High/Medium/Low/Empty, last sync, colour-graded fill, reconnect hint until the settings scope is granted), five pages with Overview fixed first and Today, Sleep, Heart, and Battery individually toggleable and reorderable, configurable Overview rows, a heartbeat animation toggle, the Heart BPM figure and its unit on one line, and a unit audit across every page. Storage is at version 16. The app is renamed Pebble Health Connect, has a linked-profile check and in-app disclosure, and supports a custom Google OAuth client with a token helper and guide. The public homepage and privacy policy are live at https://wiggly-sheets.github.io/google-health-pebble/ with the same URLs in Google Cloud branding. The Google app is now In production (unverified personal use): the 100-user cap and unverified warning remain, but weekly refresh-token expiry is gone. A second-account sign-in test and the 1.0.0 unlisted publish are still pending.
 
 - Add aplite, basalt, chalk, and diorite only if the build and plugin path work.
 - Run layout checks at 144x168 and 180x180.

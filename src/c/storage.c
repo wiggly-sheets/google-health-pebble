@@ -107,7 +107,10 @@ static bool distinct_letters(const char *text, size_t count, const char *allowed
 }
 
 bool storage_valid_page_order(const char *text) {
-  return text && strlen(text) == 5 && distinct_letters(text, 5, "OTSHB");
+  if (!text) return false;
+  size_t length = strlen(text);
+  return length >= 1 && length <= 5 && text[0] == 'O' &&
+         distinct_letters(text, length, "OTSHB");
 }
 
 bool storage_valid_overview_rows(const char *text) {

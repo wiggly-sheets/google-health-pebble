@@ -97,8 +97,15 @@ static GColor progress_color(int percent) {
 #endif
 }
 
-/** Page drawn at a position in the configured order; bad letters fall back to Today. */
+/** How many pages the user turned on. Overview is always one of them. */
+static int page_count(void) {
+  size_t length = strlen(health_summary()->page_order);
+  return length >= 1 && length <= PAGE_COUNT ? (int)length : PAGE_COUNT;
+}
+
+/** Page drawn at a position in the configured order; bad letters fall back to Overview. */
 static PageType page_type_at(int index) {
+  if (index < 0 || index >= page_count()) return PAGE_OVERVIEW;
   switch (health_summary()->page_order[index]) {
     case 'T':
       return PAGE_TODAY;
@@ -491,11 +498,12 @@ static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds) {
   int gap = radius * 4;
   int cx = bounds.size.w - PBL_IF_ROUND_ELSE(layout.inset / 2, radius + 2);
   int cy = bounds.size.h / 2;
+  int count = page_count();
   graphics_context_set_stroke_color(ctx, s_muted);
   graphics_context_set_fill_color(ctx, s_ink);
   graphics_context_set_stroke_width(ctx, 1);
-  for (int i = 0; i < PAGE_COUNT; i++) {
-    GPoint dot = GPoint(cx, cy + (i - PAGE_COUNT / 2) * gap);
+  for (int i = 0; i < count; i++) {
+    GPoint dot = GPoint(cx, cy + (i - count / 2) * gap);
     if (i == s_page) {
       graphics_fill_circle(ctx, dot, radius);
     } else {
@@ -530,10 +538,10 @@ static void draw_progress(GContext *ctx, GRect bar, int percent) {
 
 typedef struct {
   const char *label;
-  char value[24];
+  char value[16];
 } MetricCell;
 
-// Static, not stack: the app stack is too small for one 320-byte array per draw.
+// Static, not stack: the app stack is too small for one full grid array per draw.
 static MetricCell s_cells[CELL_MAX];
 
 static bool metric_on(int bit) {
@@ -1753,6 +1761,8 @@ static void draw_empty(GContext *ctx, Layout layout) {
 
 static void canvas_update(Layer *layer, GContext *ctx) {
   theme_colors();
+  // A settings change can remove the page the user was looking at.
+  if (s_page >= page_count()) s_page = 0;
   Layout layout = layout_for(layer_get_bounds(layer));
   draw_header(ctx, layout);
 
@@ -1855,7 +1865,8 @@ void ui_redraw(void) {
 }
 
 static void set_page(int page) {
-  s_page = (page + PAGE_COUNT) % PAGE_COUNT;
+  int count = page_count();
+  s_page = (page % count + count) % count;
   ui_redraw();
 }
 

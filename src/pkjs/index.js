@@ -151,7 +151,7 @@ function upgradePages(pages) {
   return pages.concat(['battery']);
 }
 
-/** The stored page order upgraded, or the default when it is not every page exactly once. */
+/** The stored page order upgraded and forced to start at Overview, or the default. */
 function pageList(pages) {
   var upgraded = upgradePages(pages);
   if (!Array.isArray(upgraded) || upgraded.length !== PAGE_IDS.length) return PAGE_IDS;
@@ -160,7 +160,25 @@ function pageList(pages) {
     if (PAGE_IDS.indexOf(upgraded[i]) < 0 || seen[upgraded[i]]) return PAGE_IDS;
     seen[upgraded[i]] = true;
   }
-  return upgraded;
+  var list = upgraded.slice();
+  var overview = list.indexOf('overview');
+  if (overview > 0) {
+    list.splice(overview, 1);
+    list.unshift('overview');
+  }
+  return list;
+}
+
+/** Page ids the user turned off. Overview is mandatory, so it is never hidden. */
+function hiddenPageList(raw) {
+  if (!Array.isArray(raw)) return [];
+  var hidden = [];
+  for (var i = 0; i < raw.length; i += 1) {
+    var id = raw[i];
+    if (id === 'overview' || PAGE_IDS.indexOf(id) < 0 || hidden.indexOf(id) >= 0) continue;
+    hidden.push(id);
+  }
+  return hidden;
 }
 
 /** Unique Overview-row letters in the order given; unknown or empty input takes the default. */
@@ -197,6 +215,7 @@ function readSettings() {
     tap: TAPS.indexOf(raw.tap) >= 0 ? raw.tap : 'bottom',
     units: UNITS.indexOf(raw.units) >= 0 ? raw.units : 'auto',
     overviewRows: overviewRowsText(raw.overviewRows),
+    hiddenPages: hiddenPageList(raw.hiddenPages),
     metrics: normalizeMetrics(raw.metrics),
   };
 }
@@ -225,8 +244,12 @@ function metricsMask(metrics) {
  *  restores them. */
 function settingsPayload() {
   var settings = readSettings();
-  var order = '';
-  for (var i = 0; i < settings.pages.length; i += 1) order += PAGE_LETTER[settings.pages[i]];
+  var order = 'O';
+  for (var i = 0; i < settings.pages.length; i += 1) {
+    var id = settings.pages[i];
+    if (id === 'overview' || settings.hiddenPages.indexOf(id) >= 0) continue;
+    order += PAGE_LETTER[id];
+  }
   var payload = {
     PageOrder: order,
     Flags: (settings.dots ? 1 : 0) | (settings.time ? 2 : 0) | (settings.battery ? 4 : 0) |

@@ -575,8 +575,8 @@ test('config: nothing can be edited, saved or dragged before the first status re
   assert.match(PAGE, /<input id="goal" class="settings-input"/);
   assert.match(SCRIPT,
     /saveBtn\.disabled = settingsSaveDisabled\(settingsReady, settingsDirty, settingsTimer\);/);
-  assert.match(SCRIPT, /item\.draggable = settingsReady;/);
-  assert.match(SCRIPT, /if \(!item \|\| !settingsReady\) \{\n      dragIndex = -1;/);
+  assert.match(SCRIPT, /item\.draggable = settingsReady && id !== 'overview';/);
+  assert.match(SCRIPT, /if \(!item \|\| !settingsReady \|\| item\.dataset\.page === 'overview'\) \{\n      dragIndex = -1;/);
 });
 
 test('config: an invalid hourly goal is put back, not saved as 9', () => {
@@ -652,20 +652,20 @@ function letterMap(source) {
 test('config: five pages with Battery last, and a stored four-page order gains it', () => {
   const ids = arrayIn(SCRIPT, 'PAGE_IDS');
   assert.deepStrictEqual(ids, ['overview', 'today', 'sleep', 'heart', 'battery']);
-  assert.match(SCRIPT, /pages: PAGE_IDS\.slice\(\), dots: true, time: true, battery: true,/,
+  assert.match(SCRIPT, /pages: PAGE_IDS\.slice\(\), hiddenPages: \[\], dots: true, time: true, battery: true,/,
     'the default order is the full page list');
-  assert.match(PAGE, /All five pages stay on\./);
+  assert.match(PAGE, /Overview is always first\. Turn the other pages on or off/);
 
   const { normalisePages } = loadWith(
     'var PAGE_IDS = ' + JSON.stringify(ids) + ';\n', 'validPages', 'normalisePages');
 
   assert.deepStrictEqual(normalisePages(['heart', 'sleep', 'today', 'overview']),
-    ['heart', 'sleep', 'today', 'overview', 'battery'],
-    'a legacy four-page order keeps its order and gains Battery');
+    ['overview', 'heart', 'sleep', 'today', 'battery'],
+    'a legacy four-page order gains Battery and Overview leads');
   assert.deepStrictEqual(normalisePages(['overview', 'today', 'sleep', 'heart', 'battery']),
     ['overview', 'today', 'sleep', 'heart', 'battery'], 'a five-page order is kept');
   assert.deepStrictEqual(normalisePages(['battery', 'overview', 'today', 'sleep', 'heart']),
-    ['battery', 'overview', 'today', 'sleep', 'heart'], 'any valid five-page order is kept');
+    ['overview', 'battery', 'today', 'sleep', 'heart'], 'any valid five-page order is re-anchored');
 
   assert.deepStrictEqual(normalisePages(['heart', 'heart', 'today', 'overview', 'battery']), ids,
     'a duplicate falls back to the default');
@@ -674,6 +674,21 @@ test('config: five pages with Battery last, and a stored four-page order gains i
   assert.deepStrictEqual(normalisePages(['bogus']), ids);
   assert.deepStrictEqual(normalisePages(undefined), ids);
   assert.deepStrictEqual(normalisePages('overview'), ids);
+});
+
+test('config: each page has a toggle and Overview is locked first', () => {
+  assert.match(PAGE, /Overview is always first\. Turn the other pages on or off/);
+  assert.match(SCRIPT, /box\.dataset\.pageToggle = id;/);
+  assert.match(SCRIPT, /box\.checked = id === 'overview' \|\| !off;/);
+  assert.match(SCRIPT, /box\.disabled = !settingsReady \|\| id === 'overview';/);
+  assert.match(SCRIPT, /if \(from === 0 \|\| to <= 0 \|\| from === to/);
+
+  const { normaliseHiddenPages } = loadWith(
+    'var PAGE_IDS = ' + JSON.stringify(arrayIn(SCRIPT, 'PAGE_IDS')) + ';\n',
+    'normaliseHiddenPages');
+  assert.deepStrictEqual(normaliseHiddenPages(['sleep', 'overview', 'battery', 'sleep', 'x']),
+    ['sleep', 'battery']);
+  assert.deepStrictEqual(normaliseHiddenPages(undefined), []);
 });
 
 test('config: the default page order is OTSHB', () => {

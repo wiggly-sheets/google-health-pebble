@@ -97,7 +97,7 @@ typedef struct {
   char battery_name[21];   // 20 characters plus the terminator, as the plugin sends it
   uint8_t battery_status;  // BATTERY_STATUS_* code, 0 when unknown
   char overview_rows[7];    // Overview row letters, e.g. "SLHAUF", six plus the terminator
-  char page_order[6];  // 'O', 'T', 'S', 'H', 'B' in the chosen order, always all five
+  char page_order[6];  // enabled pages in order, always starting with Overview ('O')
   uint8_t heart_series[24];  // today's average bpm per local hour, 0 = no reading that hour
   uint16_t enabled_mask;  // METRIC_* bits from gh.settings.metrics, one per bit
   int8_t sleep_efficiency;  // percent, -1 when unknown
@@ -116,7 +116,7 @@ typedef struct {
   uint8_t version;
 } Summary;
 
-/** PageOrder must be all five letters, each exactly once; anything else is not an order. */
+/** PageOrder starts with O, then 0..4 unique letters of T, S, H, B; anything else is invalid. */
 bool storage_valid_page_order(const char *text);
 
 /**

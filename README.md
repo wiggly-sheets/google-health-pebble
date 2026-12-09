@@ -6,7 +6,7 @@ Architecture, glossary, and extension recipes are in [docs/architecture.md](docs
 
 ## What it shows
 
-Five pages, all always on and all reorderable: Overview, Today, Sleep, Heart, Battery.
+Five pages: Overview always first, then Today, Sleep, Heart, and Battery can each be turned on or off and reordered.
 
 - **Overview** — six configurable rows: Steps (with distance when distance is enabled), Sleep, Heart, Active minutes, Active hours, and Floors. Choose which rows appear and in what order in settings. The progress bar follows the Steps row only.
 - **Today** — steps against your goal with a progress bar, plus distance, floors, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout).
@@ -22,7 +22,7 @@ Data is labelled as coming from Google Health, not from a watch sensor. Fitbit t
 
 The settings page (Pebble app → Pebble Health Connect) controls:
 
-- **Pages** — order of Overview, Today, Sleep, Heart, and Battery, by drag or the up/down buttons. All five stay on; there is no page toggle.
+- **Pages** — Overview is always the first page. Turn Today, Sleep, Heart, and Battery on or off, and drag or use the up/down buttons to order the enabled pages.
 - **Overview rows** — which of Steps, Sleep, Heart, Active minutes, Active hours, and Floors appear on Overview, and their order. One row always stays on.
 - **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle; the Battery page itself is always available.
 - **Heartbeat animation** — on by default. Turn it off to keep the heart icon still.
@@ -55,7 +55,7 @@ Flint (144×168), Chalk (180×180), Emery (200×228), and Gabbro (260×260). All
 
 One PBW with four parts:
 
-1. **C watchapp** (`src/c`) renders five pages, stores the last summary in persistent storage, and sends AppMessages.
+1. **C watchapp** (`src/c`) renders the enabled pages, stores the last summary in persistent storage, and sends AppMessages.
 2. **Pebble plugin** (`src/plugin/index.js`) owns OAuth tokens, calls the Google Health API, caches results, and publishes the `googlehealth/summary` source and a `refresh` action.
 3. **PebbleKit JS** (`src/pkjs/index.js`) subscribes to that source and maps it to AppMessages.
 4. **Config page** (`src/config/index.html`) handles connect, disconnect, page order, overview rows, display, heartbeat, gestures, heart device, goals, and stats. It never hosts Google's consent screen; sign-in happens through the plugin OAuth broker in your browser.
@@ -138,7 +138,7 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-311 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, and token-expiry decisions against recorded fixtures. They never call the live API.
+315 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 

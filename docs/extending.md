@@ -55,29 +55,32 @@ Pitfalls:
 
 ## Add a page
 
-The pages are Overview, Today, Sleep, Heart and Battery, so `PageOrder` is five letters and
-`page_order` is `OTSHB` unless the user reorders it. Steps, in order:
+The pages are Overview, Today, Sleep, Heart and Battery. Overview is always first; the other
+four can be turned off, so `PageOrder` is `O` plus the enabled letters (for example `OTSHB` or
+`OB`). Steps, in order:
 
 1. `src/plugin/index.js` — add the id to `PAGE_IDS` and its letter to `PAGE_LETTER`
    (`pageList()` and `pageOrderText()` follow automatically), and to `LEGACY_PAGE_IDS` only if
    the old order should still upgrade.
 2. `src/pkjs/index.js` — the same `PAGE_IDS` and `PAGE_LETTER`, because PKJS encodes
    `PageOrder` itself.
-3. `src/c/storage.c` — `storage_valid_page_order()` currently accepts exactly the five
-   letters `O`, `T`, `S`, `H`, `B`, each once. Make it accept the new count and letter, or the
-   whole order is silently rejected and the default is drawn instead.
-4. `src/c/storage.h` — `page_order` is `char[6]`; size it for the new count plus the terminator
-   and bump `STORE_VERSION` (16 today).
-5. `src/c/ui.c` — add the `PageType` enum value, `PAGE_COUNT`, the case in `page_type_at()`,
-   the draw function, and the case in `canvas_update()`. Page dots read `PAGE_COUNT`.
-6. `src/config/index.html` — `PAGE_IDS`, `PAGE_LETTER` and `PAGE_LABELS`, and the "All five
-   pages stay on" hint if the count changed.
+3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O`, then 1 to 4 unique letters
+   from `T`, `S`, `H`, `B`. Add the new letter to the allowed set, or the whole order is
+   silently rejected and the default is drawn instead.
+4. `src/c/storage.h` — `page_order` is `char[6]` for one `O` plus four optional letters and the
+   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (16 today).
+5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
+   function, and the case in `canvas_update()`. `PAGE_COUNT` is the maximum; `page_count()`
+   reads the enabled length from `Summary.page_order`, and the dots and wrap-around use it.
+6. `src/config/index.html` — `PAGE_IDS`, `PAGE_LETTER`, `PAGE_LABELS`, and the page toggle in
+   `renderPageList()`. Overview's toggle is locked on and it cannot be dragged or moved.
 7. Tests — the settings tests assert the exact five-id list, so they fail until they are updated.
 
 Pitfalls:
 
 - Four independent `PAGE_IDS` lists exist. All of them, and both `PAGE_LETTER` maps, must
-  agree or the watch draws the default order. A five-letter order is `OTSHB`.
+  agree or the watch draws the default order. A full order is `OTSHB`; a reduced one still
+  starts with `O`.
 - A page persists in `Summary.page_order`, so forgetting the version bump reads old letters.
 - Overview is not a page you add: it is the first `PAGE_IDS` entry and draws the row string in
   `Summary.overview_rows`, which is `SLHAUF` by default. Its rows are a separate setting.
@@ -184,8 +187,8 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    (`pebble send-app-message --emulator flint --int 10002=8234 10003=10000`), and all strings
    in ONE `--string` flag (`--string 10010=ok "10012=Fitbit Air"`). Repeating the same flag
    silently drops all but the last group, and an empty string value drops the whole string send.
-   `HeartSeries` needs `--bytes 10014=<48 hex characters>`, and `PageOrder` is a string of all
-   five letters (`--string 10015=OTSHB`), not an int.
+   `HeartSeries` needs `--bytes 10014=<48 hex characters>`, and `PageOrder` is a string of `O`
+   plus the enabled letters (`--string 10015=OTSHB`), not an int.
 5. `pebble screenshot --no-open` for each platform, then compare against `docs/screenshots`.
 6. Bump the version in both places: `package.json` `version` and `package.json`
    `pebble.version`.

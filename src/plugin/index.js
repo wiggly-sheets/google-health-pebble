@@ -204,7 +204,7 @@ function upgradePages(pages) {
   return pages.concat(['battery']);
 }
 
-/** The stored page order upgraded, or the default when it is not every page exactly once. */
+/** The stored page order upgraded and forced to start at Overview, or the default. */
 function pageList(pages) {
   var upgraded = upgradePages(pages);
   if (!Array.isArray(upgraded) || upgraded.length !== PAGE_IDS.length) return PAGE_IDS.slice();
@@ -213,7 +213,25 @@ function pageList(pages) {
     if (PAGE_IDS.indexOf(upgraded[i]) < 0 || seen[upgraded[i]]) return PAGE_IDS.slice();
     seen[upgraded[i]] = true;
   }
-  return upgraded.slice();
+  var list = upgraded.slice();
+  var overview = list.indexOf('overview');
+  if (overview > 0) {
+    list.splice(overview, 1);
+    list.unshift('overview');
+  }
+  return list;
+}
+
+/** Page ids the user turned off. Overview is mandatory, so it is never hidden. */
+function hiddenPageList(raw) {
+  if (!Array.isArray(raw)) return [];
+  var hidden = [];
+  for (var i = 0; i < raw.length; i += 1) {
+    var id = raw[i];
+    if (id === 'overview' || PAGE_IDS.indexOf(id) < 0 || hidden.indexOf(id) >= 0) continue;
+    hidden.push(id);
+  }
+  return hidden;
 }
 
 /** Unique Overview-row letters in the order given; unknown or empty input takes the default. */
@@ -251,6 +269,7 @@ function normalizeSettings(raw) {
     activeHoursGoal: wholeInRange(source.activeHoursGoal,
       MIN_ACTIVE_HOURS, MAX_ACTIVE_HOURS, DEFAULT_ACTIVE_HOURS_GOAL),
     overviewRows: overviewRowsText(source.overviewRows),
+    hiddenPages: hiddenPageList(source.hiddenPages),
     metrics: normalizeMetrics(source.metrics),
   };
 }
@@ -269,9 +288,13 @@ function writeSettings(settings) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(settings)));
 }
 
-/** "OTSHB" for the chosen order; always every page letter. */
+/** "O" plus the enabled pages in order. Overview is always first, and never hidden. */
 function pageOrderText(settings) {
-  return pageList(settings.pages).map(function (id) { return PAGE_LETTER[id]; }).join('');
+  var hidden = hiddenPageList(settings.hiddenPages);
+  var pages = pageList(settings.pages).filter(function (id) {
+    return id === 'overview' || hidden.indexOf(id) < 0;
+  });
+  return pages.map(function (id) { return PAGE_LETTER[id]; }).join('');
 }
 
 /** Bit 1 dots, bit 2 time, bit 4 battery, bit 8 heartbeat. */
@@ -2199,6 +2222,7 @@ if (typeof module !== 'undefined' && module.exports) {
     readSettings: readSettings,
     writeSettings: writeSettings,
     pageOrderText: pageOrderText,
+    hiddenPageList: hiddenPageList,
     overviewRowsText: overviewRowsText,
     flagsValue: flagsValue,
     themeValue: themeValue,

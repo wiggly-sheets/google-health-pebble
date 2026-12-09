@@ -59,5 +59,5 @@ Contact: open an issue at https://github.com/wiggly-sheets/google-health-pebble/
 
 ## Permissions
 
-Internet, limited to health.googleapis.com, oauth2.googleapis.com, and the Pebble OAuth broker, appstore-api.rebble.com.
+Internet, limited to health.googleapis.com, oauth2.googleapis.com, and the Pebble OAuth broker, appstore-api.repebble.com.
 Used to fetch readings from Google Health and to refresh OAuth tokens, through the broker or directly for a custom client.

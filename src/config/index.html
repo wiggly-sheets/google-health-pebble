@@ -67,6 +67,7 @@
     background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
   }
   .page-item.dragging { opacity: .5; }
+  .page-item.page-off .name { color: var(--muted); font-weight: 500; }
   .page-item .name { flex: 1; font-weight: 600; font-size: 15px; }
   .page-item input[type=checkbox] { width: 22px; height: 22px; flex: none; }
   .page-item button {
@@ -120,7 +121,7 @@
 
   <section class="card" aria-labelledby="pagesTitle">
     <h2 id="pagesTitle">Pages</h2>
-    <p class="hint">Drag a page, or use the arrows, to change the order. All five pages stay on.</p>
+    <p class="hint">Overview is always first. Turn the other pages on or off, and drag or use the arrows to order them.</p>
     <ul id="pageList" class="pages"></ul>
   </section>
 
@@ -319,7 +320,7 @@
       keys: ['resting_heart_rate', 'hrv', 'weight', 'vo2_max'] }
   ];
   var DEFAULT_SETTINGS = {
-    pages: PAGE_IDS.slice(), dots: true, time: true, battery: true, heartbeat: true,
+    pages: PAGE_IDS.slice(), hiddenPages: [], dots: true, time: true, battery: true, heartbeat: true,
     overviewRows: OVERVIEW_ROW_DEFAULT,
     theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham', heartDevice: '',
     swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined
@@ -410,7 +411,8 @@
 
   function cloneSettings(value) {
     return {
-      pages: value.pages.slice(), dots: value.dots, time: value.time, battery: value.battery,
+      pages: value.pages.slice(), hiddenPages: value.hiddenPages.slice(),
+      dots: value.dots, time: value.time, battery: value.battery,
       heartbeat: value.heartbeat, overviewRows: value.overviewRows,
       theme: value.theme, accent: value.accent, textSize: value.textSize, font: value.font,
       heartDevice: value.heartDevice,
@@ -434,13 +436,30 @@
   function normalisePages(pages) {
     var list = Array.isArray(pages) ? pages.slice() : [];
     if (list.length === PAGE_IDS.length - 1) list.push('battery');
-    return validPages(list) ? list : PAGE_IDS.slice();
+    if (!validPages(list)) return PAGE_IDS.slice();
+    var overview = list.indexOf('overview');
+    if (overview > 0) {
+      list.splice(overview, 1);
+      list.unshift('overview');
+    }
+    return list;
+  }
+
+  /** Overview cannot be hidden; unknown ids are ignored. */
+  function normaliseHiddenPages(raw) {
+    if (!Array.isArray(raw)) return [];
+    var hidden = [];
+    raw.forEach(function (id) {
+      if (id !== 'overview' && PAGE_IDS.indexOf(id) >= 0 && hidden.indexOf(id) < 0) hidden.push(id);
+    });
+    return hidden;
   }
 
   function normalise(raw) {
     var source = raw && typeof raw === 'object' ? raw : {};
     return {
       pages: normalisePages(source.pages),
+      hiddenPages: normaliseHiddenPages(source.hiddenPages),
       dots: typeof source.dots === 'boolean' ? source.dots : true,
       time: typeof source.time === 'boolean' ? source.time : true,
       battery: typeof source.battery === 'boolean' ? source.battery : true,
@@ -550,55 +569,78 @@
   // ------------------------------------------------------------ settings UI
 
   function renderPageList() {
-    // Every arrow button is rebuilt here, so remember which one had focus and put it back.
+    // Every control is rebuilt here, so remember which one had focus and put it back.
     var focus = null;
     var active = document.activeElement;
     var activeItem = active && active.closest ? active.closest('.page-item') : null;
-    if (activeItem && active && active.dataset && active.dataset.move) {
-      focus = { page: activeItem.dataset.page, move: active.dataset.move };
+    if (activeItem && active && active.dataset) {
+      if (active.dataset.move) focus = { page: activeItem.dataset.page, move: active.dataset.move };
+      if (active.dataset.pageToggle) {
+        focus = { page: activeItem.dataset.page, toggle: active.dataset.pageToggle };
+      }
     }
 
     pageList.textContent = '';
     settings.pages.forEach(function (id, index) {
+      var off = settings.hiddenPages.indexOf(id) >= 0;
       var item = document.createElement('li');
-      item.className = 'page-item';
-      item.draggable = settingsReady;
+      item.className = off ? 'page-item page-off' : 'page-item';
+      // Overview is the anchor page, so it cannot be dragged or moved.
+      item.draggable = settingsReady && id !== 'overview';
       item.dataset.index = String(index);
       item.dataset.page = id;
 
-      var grip = document.createElement('span');
-      grip.className = 'grip';
-      grip.setAttribute('aria-hidden', 'true');
-      grip.textContent = '\u2630';
+      var box = document.createElement('input');
+      box.type = 'checkbox';
+      box.id = 'page-toggle-' + id;
+      box.className = 'settings-input';
+      box.dataset.pageToggle = id;
+      box.checked = id === 'overview' || !off;
+      box.disabled = !settingsReady || id === 'overview';
+      box.setAttribute('aria-label', 'Show ' + (PAGE_LABELS[id] || id));
 
-      var name = document.createElement('span');
+      var name = document.createElement('label');
       name.className = 'name';
+      name.setAttribute('for', box.id);
       name.textContent = PAGE_LABELS[id] || id;
 
-      var up = document.createElement('button');
-      up.type = 'button';
-      up.dataset.move = 'up';
-      up.dataset.index = String(index);
-      up.setAttribute('aria-label', 'Move ' + name.textContent + ' up');
-      up.textContent = '\u25B2';
-
-      var down = document.createElement('button');
-      down.type = 'button';
-      down.dataset.move = 'down';
-      down.dataset.index = String(index);
-      down.setAttribute('aria-label', 'Move ' + name.textContent + ' down');
-      down.textContent = '\u25BC';
-
-      item.appendChild(grip);
+      item.appendChild(box);
       item.appendChild(name);
-      item.appendChild(up);
-      item.appendChild(down);
+
+      if (id !== 'overview') {
+        var grip = document.createElement('span');
+        grip.className = 'grip';
+        grip.setAttribute('aria-hidden', 'true');
+        grip.textContent = '\u2630';
+
+        var up = document.createElement('button');
+        up.type = 'button';
+        up.dataset.move = 'up';
+        up.dataset.index = String(index);
+        up.setAttribute('aria-label', 'Move ' + name.textContent + ' up');
+        up.textContent = '\u25B2';
+        up.disabled = !settingsReady || off;
+
+        var down = document.createElement('button');
+        down.type = 'button';
+        down.dataset.move = 'down';
+        down.dataset.index = String(index);
+        down.setAttribute('aria-label', 'Move ' + name.textContent + ' down');
+        down.textContent = '\u25BC';
+        down.disabled = !settingsReady || off;
+
+        item.appendChild(grip);
+        item.appendChild(up);
+        item.appendChild(down);
+      }
       pageList.appendChild(item);
     });
 
     if (focus) {
-      var restored = pageList.querySelector('.page-item[data-page="' + focus.page +
-        '"] button[data-move="' + focus.move + '"]');
+      var restored = focus.toggle ?
+        pageList.querySelector('input[data-page-toggle="' + focus.toggle + '"]') :
+        pageList.querySelector('.page-item[data-page="' + focus.page +
+          '"] button[data-move="' + focus.move + '"]');
       if (restored) restored.focus();
     }
   }
@@ -720,7 +762,8 @@
   }
 
   function movePage(from, to) {
-    if (from === to || to < 0 || to >= settings.pages.length) return;
+    // Overview owns slot 0, so neither it nor another page may cross that boundary.
+    if (from === 0 || to <= 0 || from === to || to >= settings.pages.length) return;
     var pages = settings.pages.slice();
     var moved = pages.splice(from, 1)[0];
     pages.splice(to, 0, moved);
@@ -777,10 +820,30 @@
     movePage(index, button.dataset.move === 'up' ? index - 1 : index + 1);
   });
 
+  pageList.addEventListener('change', function (event) {
+    var box = event.target;
+    if (!box || !box.dataset || !box.dataset.pageToggle) return;
+    var id = box.dataset.pageToggle;
+    if (id === 'overview') {
+      box.checked = true;
+      return;
+    }
+    var hidden = settings.hiddenPages.slice();
+    var at = hidden.indexOf(id);
+    if (box.checked === true) {
+      if (at >= 0) hidden.splice(at, 1);
+    } else if (at < 0) {
+      hidden.push(id);
+    }
+    settings.hiddenPages = hidden;
+    renderPageList();
+    queueSettingsSave();
+  });
+
   var dragIndex = -1;
   pageList.addEventListener('dragstart', function (event) {
     var item = event.target && event.target.closest ? event.target.closest('.page-item') : null;
-    if (!item || !settingsReady) {
+    if (!item || !settingsReady || item.dataset.page === 'overview') {
       dragIndex = -1;
       return;
     }
@@ -809,7 +872,8 @@
     var to = item ? parseInt(item.dataset.index, 10) : settings.pages.length - 1;
     var from = dragIndex;
     dragIndex = -1;
-    movePage(from, to);
+    // Dropping onto Overview means "first available slot after it".
+    movePage(from, Math.max(1, to));
   });
 
   overviewRowsEl.addEventListener('click', function (event) {

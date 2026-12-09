@@ -14,8 +14,8 @@ and which platform constraints shaped the code.
 | Config page | `src/config/index.html` | Settings WebView in the Pebble phone app |
 
 The watchapp never talks to Google. It draws a stored summary and exchanges AppMessages with
-PKJS. It has five pages, Overview, Today, Sleep, Heart and Battery, drawn in the order stored
-in `Summary.page_order`. PKJS owns no network code and no tokens. The plugin owns OAuth, the
+PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart and Battery,
+in the order stored in `Summary.page_order`. PKJS owns no network code and no tokens. The plugin owns OAuth, the
 Google Health calls and the phone cache. The config page sends config messages to the
 plugin and status or cache-clear messages to PKJS.
 
@@ -94,7 +94,7 @@ writes them to `build/appinfo.json`; the C code uses `MESSAGE_KEY_<Name>`.
 | Time and status | `UpdatedAt` (int seconds), `Status`, `StatusDetail` (string) |
 | Provenance | `Source`, `RestingSource` (string) |
 | Series | `HeartSeries` (24 bytes, today's average bpm per local hour) |
-| Settings | `PageOrder` (5 letters), `OverviewRows` (row letters), `Flags`, `Theme`, `Accent`, `TextSize`, `Font`, `Swipe`, `Tap`, `Units`, `EnabledMask` |
+| Settings | `PageOrder` (`O` plus enabled letters), `OverviewRows` (row letters), `Flags`, `Theme`, `Accent`, `TextSize`, `Font`, `Swipe`, `Tap`, `Units`, `EnabledMask` |
 | Battery | `BatteryLevel`, `BatteryStatus`, `BatterySync`, `BatteryName` |
 
 Rules:
@@ -110,7 +110,7 @@ Rules:
   three from its own error mapping.
 - Settings keys ride with every payload, so a watch restart restores the layout before any
   reading arrives. PKJS sends them alone when it has no cached data.
-- `PageOrder` is always all five letters, for example `OTSHB`. `Flags` packs the display
+- `PageOrder` is `O` plus the enabled page letters, for example `OTSHB` or `OB`. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
@@ -142,7 +142,7 @@ heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 16.
 - `storage_load()` sanitizes every field: readings clamp into their ranges, a below-range skin
   temperature reads as unknown, an invalid `overview_rows` falls back to `SLHAUF`, and an
   invalid `page_order` falls back to `OTSHB`, because a corrupt order would strand every other
-  page.
+  page. A valid order is 1 to 5 letters, starts with `O`, and repeats no page.
 - `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 192, ...)`, which fails the build
   when the record outgrows the small persistent slot.
 - `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user

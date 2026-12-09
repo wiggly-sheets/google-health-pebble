@@ -172,6 +172,7 @@ function harness(options = {}) {
 function settings(values) {
   return {
     pages: ['overview', 'today', 'sleep', 'heart', 'battery'],
+    hiddenPages: [],
     dots: true, time: true, battery: true, heartbeat: true,
     overviewRows: 'SLHAUF',
     theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham',
@@ -323,7 +324,7 @@ test('pkjs: settings ride with every payload', () => {
   })));
   h.start().data({ updated_at: { timestamp: { value: 10 } }, status: { shortText: { text: 'ok' } } });
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'HSTOB');
+  assert.strictEqual(payload.PageOrder, 'OHSTB');
   assert.strictEqual(payload.Flags, 10);
   assert.strictEqual(payload.OverviewRows, 'SLHAUF');
   assert.strictEqual(payload.Theme, 2);
@@ -964,7 +965,7 @@ test('pkjs: the gap payload keeps the layout and the stored mask', () => {
 
   h.request();
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'HSTOB');
+  assert.strictEqual(payload.PageOrder, 'OHSTB');
   assert.strictEqual(payload.Flags, 10);
   assert.strictEqual(payload.EnabledMask, 1 << 8, 'the optional rows are not zeroed');
   assert.strictEqual(payload.Steps, undefined);
@@ -1037,6 +1038,7 @@ test('pkjs: a status request answers with the stored settings', () => {
   const reply = h.config({ type: 'status' });
   assert.strictEqual(reply.ok, true);
   assert.strictEqual(String(reply.settings.pages.join(',')), 'sleep,heart,overview,today');
+  assert.strictEqual(reply.settings.hiddenPages.length, 0);
 });
 
 test('pkjs: a synchronously answered refresh does not throw', async () => {
@@ -1098,13 +1100,30 @@ test('pkjs: five page letters reach the watch, and a four-letter order upgrades'
     heartbeat: false,
   })));
   legacy.start().data({ status: { shortText: { text: 'ok' } } });
-  assert.strictEqual(legacy.lastSent().PageOrder, 'SHOTB', 'battery is appended, not reset');
+  assert.strictEqual(legacy.lastSent().PageOrder, 'OSHTB', 'battery is appended and Overview leads');
   assert.strictEqual(legacy.lastSent().Flags, 7, 'dots, time and battery stay on, heartbeat off');
 
   const full = harness();
   full.start().data({ status: { shortText: { text: 'ok' } } });
   assert.strictEqual(full.lastSent().PageOrder, 'OTSHB');
   assert.strictEqual(full.lastSent().Flags, 15, 'dots 1, time 2, battery 4, heartbeat 8');
+});
+
+test('pkjs: hidden pages shorten PageOrder and Overview stays first', () => {
+  const h = harness();
+  h.store.set(SETTINGS_KEY, JSON.stringify(settings({
+    pages: ['battery', 'overview', 'sleep', 'today', 'heart'],
+    hiddenPages: ['sleep', 'heart'],
+  })));
+  h.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(h.lastSent().PageOrder, 'OBT');
+
+  const only = harness();
+  only.store.set(SETTINGS_KEY, JSON.stringify(settings({
+    hiddenPages: ['today', 'sleep', 'heart', 'battery'],
+  })));
+  only.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(only.lastSent().PageOrder, 'O');
 });
 
 test('pkjs: heartbeat defaults on and rides in Flags bit 8', () => {
@@ -1150,7 +1169,7 @@ test('pkjs: a settings-only payload carries OverviewRows and the page order', ()
   // No cached summary at all, so the settings travel alone.
   h.start().request();
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'TOSHB');
+  assert.strictEqual(payload.PageOrder, 'OTSHB');
   assert.strictEqual(payload.OverviewRows, 'HUS');
   assert.strictEqual(payload.Flags, 7);
   assert.strictEqual(payload.Steps, undefined);
