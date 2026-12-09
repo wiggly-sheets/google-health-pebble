@@ -53,12 +53,13 @@ now plus the 5-minute cache TTL.
 **exercise days** — Mon-first bitmask of days this local week with an exercise session. The watch
 draws it as a MTWTFSS strip.
 
-**flexible binary** — One binary that adapts to several platforms at launch (colour, touch).
-This app ships one binary per platform instead, so `pebble doctor` flexible-binary advisories
-are expected and silenced with `pebble-doctor: ignore` comments.
-
 **fat burn / cardio / peak** — The three active-zone intensities, read from
 `sumInFatBurnHeartZone`, `sumInCardioHeartZone` and `sumInPeakHeartZone`.
+
+**flexible binary** — One binary that adapts to several platforms at launch (colour, touch).
+This app ships one binary per platform instead, so `pebble doctor` flexible-binary advisories
+are expected; `pebble-doctor: ignore` comments cover only the two `PBL_PLATFORM_APLITE`
+sites.
 
 **heartbeat flag** — Bit 8 of `Flags`. Set when the heartbeat animation is on, which is the
 default; the settings page exposes it as one checkbox.
@@ -149,21 +150,22 @@ from `UpdatedAt`; the plugin sends `status: stale` when a core metric failed.
 **timestamp** — A property shape: `{value}` in epoch seconds. Used by `updated_at` and
 `battery_sync`.
 
-**touch bridge** — The system touch-gesture session a touch window joins; interaction
-sessions deliver swipe/tap positions to the app. This app reads raw `touch_event` swipes
-instead of SDK 4.33 recognizers and ignores non-navigational events, so the first swipe
-after idle is swallowed; buttons run the same handlers, so migration is optional.
+**touch bridge** — The optional bridge that lets system recognizers (swipe/tap/pan from
+SDK 4.33) drive navigation in layers such as `MenuLayer` and `ScrollLayer`; a window
+attaching its own recognizers opts out of the system set. This app neither enables nor
+disables it: it reads raw `touch_event` swipes via `touch_service_subscribe` and ignores
+non-navigational events, so the first swipe after idle is swallowed; buttons run the same
+handlers, so migration is optional.
 
 **VO2 max** — Cardio fitness estimate in tenths of ml/kg/min, for example 442 for 44.2.
 
-**WatchInfo** — `Pebble.getActiveWatchInfo()` in PKJS: platform, model, language, firmware.
-No touch or colour fields. When the connected watch's platform is absent from
-`targetPlatforms` it falls back to the installed build's platform, so `watchPlatform()`
-reads the build platform, not always the hardware.
-
 **wakeup** — The wakeup API schedules a future launch (`APP_LAUNCH_WAKEUP`): at most 8 per
-app, none within 30 seconds, fired within ±60 seconds of the requested time. Unused here; a
-background-freshness feature could use it behind a setting.
+app, none within 30 seconds of the current time, fired within ±60 seconds of the requested
+time. Unused here; a background-freshness feature could use it behind a setting.
+
+**WatchInfo** — `Pebble.getActiveWatchInfo()` in PKJS: platform, model, language, firmware.
+No touch or colour fields, and the platform may be absent; `watchPlatform()` then returns
+`''`, which the app treats as a non-Aplite watch.
 
 ## Platform codenames
 

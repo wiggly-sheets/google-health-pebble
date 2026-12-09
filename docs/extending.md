@@ -64,8 +64,8 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
    the old order should still upgrade.
 2. `src/pkjs/index.js` — the same `PAGE_IDS` and `PAGE_LETTER`, because PKJS encodes
    `PageOrder` itself.
-3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O`, then 1 to 5 unique letters
-   from `T`, `S`, `H`, `B`, `W`. Add the new letter to the allowed set, or the whole order is
+3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O` plus 0 to 5 unique letters
+   (total length 1 to 6) from `T`, `S`, `H`, `B`, `W`. Add the new letter to the allowed set, or the whole order is
    silently rejected and the default is drawn instead.
 4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
    terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today).
@@ -78,8 +78,8 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
 
 Pitfalls:
 
-- Four independent `PAGE_IDS` lists exist. All of them, and both `PAGE_LETTER` maps, must
-  agree or the watch draws the default order. A full order is `OTSHBW`; a reduced one still
+- Three independent `PAGE_IDS` lists exist. All of them, and all three `PAGE_LETTER` maps,
+  must agree or the watch draws the default order. A full order is `OTSHBW`; a reduced one still
   starts with `O`.
 - A page persists in `Summary.page_order`, so forgetting the version bump reads old letters.
 - Overview is not a page you add: it is the first `PAGE_IDS` entry and draws the row string in
@@ -185,8 +185,9 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    Aplite variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
 3. `pebble doctor` — manifest and resource checks. Seven flexible-binary advisories are
-   expected (`PBL_COLOR`, `PBL_TOUCH`, `PBL_PLATFORM_APLITE`); the sanctioned
-   `pebble-doctor: ignore` comments silence them, so do not chase them: this app ships one
+   expected (`PBL_COLOR`, `PBL_TOUCH`, `PBL_PLATFORM_APLITE`); `pebble-doctor: ignore`
+   comments cover only the two `PBL_PLATFORM_APLITE` sites (`src/c/caps.h`, `src/c/ui.c`),
+   and the remaining advisories are expected too — do not chase them: this app ships one
    binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
    `manifestVersion`) while the build already emits manifestVersion 2 in `build/appinfo.json`;
    before committing a manifest change, run `pebble convert-manifest` in a scratch copy and
@@ -199,7 +200,7 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    in ONE `--string` flag (`--string 10010=ok "10012=Fitbit Air"`). Repeating the same flag
    silently drops all but the last group, and an empty string value drops the whole string send.
    `HeartSeries` needs `--bytes 10014=<48 hex characters>`, and `PageOrder` is a string of `O`
-   plus the enabled letters (`--string 10015=OTSHB`), not an int.
+   plus the enabled letters (`--string 10015=OTSHBW`), not an int.
 5. `pebble screenshot --no-open` for each platform, then compare against `docs/screenshots`.
 6. Bump the version in both places: `package.json` `version` and `package.json`
    `pebble.version`.
@@ -212,8 +213,9 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
 
 - Font inventory is fixed. `FONT_KEY_ROBOTO_BOLD_SUBSET_49` is digits only, so text with
   letters ("7h 32m") falls back to a Gothic bold face. `FONT_KEY_GOTHIC_09` is defined in
-  every platform header even though the font guide omits it; verify any font in
-  `api-index.json` before use.
+  every platform header even though the font guide omits it; verify any font in the
+  platform `pebble_fonts.h` header before use (`api-index.json` carries no `FONT_KEY`
+  entries).
 - There is one bold Roboto size; a five-digit figure in that font is wide enough to push the
   footprint icon off the line, so it falls back to Gothic bold.
 - LECO is digits only for the same reason; small figures step down for five digits.
