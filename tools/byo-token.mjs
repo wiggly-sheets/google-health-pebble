@@ -81,7 +81,7 @@ function finish(code, error) {
       try {
         // O_NOFOLLOW refuses a symlink instead of writing the token through it; the
         // fchmod tightens a pre-existing file before any bytes land.
-        fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+        fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o600);
       } catch (e) {
         console.error('Could not open ' + out + ' for writing: ' + e.message);
         process.exit(1);
