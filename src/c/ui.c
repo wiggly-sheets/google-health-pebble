@@ -10,9 +10,10 @@
 // to work from 144x168 up to 260x260, round or square.
 #define PAGE_COUNT 6
 
-// Aplite has no heap for a second page layer, so it jumps straight to the next page.
+// Every platform slides page changes the same way; if the second layer cannot be
+// allocated on Aplite's small heap, transition_start falls back to a direct jump.
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-#define PAGE_ANIMATION 0
+#define PAGE_ANIMATION 1
 #else
 #define PAGE_ANIMATION 1
 #endif
