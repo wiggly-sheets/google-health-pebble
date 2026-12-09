@@ -1,0 +1,17 @@
+# Agent notes
+
+Project: Pebble watchapp and phone plugin showing Google Health data. See README.md for features and HANDOFF.md for the delivery plan and milestone status.
+
+## Build and test
+
+- `pebble build` builds all seven platforms. The PBW lands in `build/`.
+- `npm test` runs the plugin unit tests with the Node test runner.
+- `pebble doctor` checks the project manifest and resources.
+- Emulator flow: `pebble install --emulator flint`, wait about 12 seconds, inject data with `pebble send-app-message`, then `pebble screenshot --no-open`. Message key IDs are in `build/appinfo.json`.
+- Publishing: `pebble publish --pbw build/google-health-pebble.pbw ...`. The app is on the RePebble store and released unlisted.
+
+## Pebble documentation for agents
+
+- `https://developer.rebble.com/llms.txt` indexes every documentation page. Fetch the `.md` version of a page before using an API.
+- `https://developer.rebble.com/api-index.json` lists every C and PebbleKit JS symbol with its signature and supported platforms.
+- The project ships the Core Devices agent skill in `.opencode/skills/pebble-watchface/`. Load it for new Pebble UI or build work.
