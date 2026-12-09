@@ -641,6 +641,8 @@ test('availability: only metrics with a real reading are detected', () => {
     hrv: false,
     weight: true,
     vo2_max: false,
+    active_hours: false,
+    exercise_days: false,
   });
 
   const none = health.detectMetrics({});
@@ -775,3 +777,142 @@ test('queries: the heart series asks for today only, at list page size', () => {
   assert.match(query, /heart_rate\.sample_time\.physical_time >= "2026-12-08T/);
   assert.match(query, /pageSize=1000/);
 });
+
+test('hourly activity: today only, one hour per 250+ steps bucket', () => {
+  const now = new Date(2026, 11, 9, 15, 30, 0).getTime();
+  const at = (day, hour) => new Date(2026, 11, day, hour, 0, 0).toISOString();
+  const body = {
+    rollupDataPoints: [
+      { startTime: at(9, 10), endTime: at(9, 11), steps: { countSum: '250' } },
+      { startTime: at(9, 11), endTime: at(9, 12), steps: { countSum: '249' } },
+      { startTime: at(9, 12), endTime: at(9, 13), steps: { countSum: '1200' } },
+      { startTime: at(8, 13), endTime: at(8, 14), steps: { countSum: '900' } },
+      { startTime: 'not a time', steps: { countSum: '900' } },
+      { steps: { countSum: '900' } },
+    ],
+  };
+  assert.strictEqual(health.parseHourlySteps(body, now), 2);
+});
+
+test('hourly activity: a full day caps at 24 hours', () => {
+  const now = new Date(2026, 11, 9, 23, 30, 0).getTime();
+  const points = [];
+  for (let hour = 0; hour < 30; hour += 1) {
+    points.push({
+      startTime: new Date(2026, 11, 9, hour % 24, 0, 0).toISOString(),
+      steps: { countSum: '300' },
+    });
+  }
+  assert.strictEqual(health.parseHourlySteps({ rollupDataPoints: points }, now), 24);
+});
+
+test('hourly activity: an unusable body is null, an empty result is zero', () => {
+  const now = Date.now();
+  assert.strictEqual(health.parseHourlySteps(null, now), null);
+  assert.strictEqual(health.parseHourlySteps({}, now), null);
+  assert.strictEqual(health.parseHourlySteps({ rollupDataPoints: 'none' }, now), null);
+  assert.strictEqual(health.parseHourlySteps({ rollupDataPoints: [] }, now), 0);
+});
+
+test('exercise days: a Mon-first mask covers this local week only', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0).getTime();
+  const session = (day, hour) => ({
+    exercise: {
+      exerciseType: 'RUNNING',
+      displayName: 'Run',
+      interval: {
+        startTime: new Date(2026, 11, day, hour, 0, 0).toISOString(),
+        endTime: new Date(2026, 11, day, hour + 1, 0, 0).toISOString(),
+      },
+    },
+  });
+  const body = {
+    dataPoints: [
+      session(7, 7),
+      session(9, 18),
+      session(13, 9),
+      session(6, 9),
+      session(14, 9),
+    ],
+  };
+  assert.deepStrictEqual(health.parseExerciseDays(body, now), { mask: 1 + 4 + 64, count: 3 });
+});
+
+test('exercise days: an unusable body is null, an empty result is zero', () => {
+  const now = Date.now();
+  assert.strictEqual(health.parseExerciseDays(null, now), null);
+  assert.strictEqual(health.parseExerciseDays({}, now), null);
+  assert.deepStrictEqual(health.parseExerciseDays({ dataPoints: [] }, now), { mask: 0, count: 0 });
+});
+
+test('exercise days: sessions without a usable interval are ignored', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0).getTime();
+  const body = {
+    dataPoints: [
+      { exercise: {} },
+      { exercise: { interval: { startTime: 'nope' } } },
+      {},
+    ],
+  };
+  assert.deepStrictEqual(health.parseExerciseDays(body, now), { mask: 0, count: 0 });
+});
+
+test('availability: active hours and exercise days follow their readings', () => {
+  assert.strictEqual(health.detectMetrics({ activeHours: 0 }).active_hours, true);
+  assert.strictEqual(health.detectMetrics({ activeHours: null }).active_hours, false);
+  assert.strictEqual(health.detectMetrics({ exerciseDays: 0 }).exercise_days, true);
+  assert.strictEqual(health.detectMetrics({ exerciseDays: null }).exercise_days, false);
+});
+
+test('properties: active hours and exercise days use the contract text', () => {
+  const values = { steps: 0, activeHours: 5, exerciseDays: 69 };
+  const properties = health.buildProperties(values, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32), 9);
+
+  assert.deepStrictEqual(properties.active_hours.numericValue,
+    { value: 5, unit: 'hours', min: 0, max: 24 });
+  assert.strictEqual(properties.active_hours.shortText.text, '5/9');
+  assert.deepStrictEqual(properties.active_hours_goal.numericValue,
+    { value: 9, unit: 'hours', max: 24 });
+  assert.deepStrictEqual(properties.exercise_days.numericValue,
+    { value: 69, unit: 'days', min: 0, max: 127 });
+  assert.strictEqual(properties.exercise_days.shortText.text, '3/7');
+});
+
+test('properties: no hourly or exercise reading omits the property and its goal', () => {
+  const properties = health.buildProperties(
+    { steps: 0, activeHours: null, exerciseDays: null }, 10000, 'ok', Date.now(), 9);
+  assert.strictEqual(properties.active_hours, undefined);
+  assert.strictEqual(properties.active_hours_goal, undefined);
+  assert.strictEqual(properties.exercise_days, undefined);
+});
+
+test('properties: the hourly goal defaults to 9 when none is passed', () => {
+  const properties = health.buildProperties({ activeHours: 5 }, 10000, 'ok', Date.now());
+  assert.strictEqual(properties.active_hours.shortText.text, '5/9');
+  assert.strictEqual(properties.active_hours_goal.numericValue.value, 9);
+});
+
+test('queries: hourly steps roll up in one-hour windows with second-precision ISO', () => {
+  const now = new Date(2026, 11, 9, 15, 30, 0).getTime();
+  const query = health.hourlyStepsQuery(now);
+
+  assert.match(query.path, /\/dataTypes\/steps\/dataPoints:rollUp$/);
+  assert.strictEqual(query.body.windowSize, '3600s');
+  assert.strictEqual(query.body.pageSize, 100);
+  assert.strictEqual(query.body.range.startTime,
+    new Date(2026, 11, 9, 0, 0, 0).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+  assert.strictEqual(query.body.range.endTime,
+    new Date(2026, 11, 10, 0, 0, 0).toISOString().replace(/\.\d{3}Z$/, 'Z'));
+  assert.doesNotMatch(query.body.range.startTime, /\.\d{3}Z$/);
+});
+
+test('queries: exercise asks for civil start times since Monday, with no zone', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0).getTime();
+  const query = decodeURIComponent(health.exerciseDaysQuery(now));
+
+  assert.match(query, /\/dataTypes\/exercise\/dataPoints\?filter=/);
+  assert.match(query, /exercise\.interval\.civil_start_time >= "2026-12-07T00:00:00"/);
+  assert.doesNotMatch(query, /T00:00:00Z/);
+  assert.match(query, /pageSize=100/);
+});
+

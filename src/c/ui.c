@@ -686,12 +686,10 @@ static int heart_cells(MetricCell *cells, bool big) {
 #define ROW_ICON_SLEEP 2
 #define ROW_ICON_HEART 3
 #define ROW_ICON_ACTIVE 4
+#define ROW_ICON_CLOCK 5
 
 static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const char *label,
-                        const char *value, const char *compact, int icon) {
-  // 180x180 loses so much to the round inset that the rows and bar must give some back.
-  bool short_screen = !layout.big && layout.inner.size.h < 140;
-  int row_h = layout.big ? 30 : (short_screen ? 20 : 22);
+                        const char *value, const char *compact, int icon, int row_h) {
   // Names lead with the page icon so the rows read at a glance, not as a table of numbers.
   int icon_size = 16;
   int icon_gap = icon == ROW_ICON_NONE ? 0 : icon_size + 4;
@@ -703,6 +701,8 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
       icons_draw_sleep(ctx, at, icon_size, s_muted, s_background);
     } else if (icon == ROW_ICON_ACTIVE) {
       icons_draw_active(ctx, at, icon_size, s_muted, s_background);
+    } else if (icon == ROW_ICON_CLOCK) {
+      icons_draw_clock(ctx, at, icon_size, s_muted, s_background);
     } else {
       icons_draw_heart(ctx, at, icon_size, s_muted, s_background);
     }
@@ -752,7 +752,23 @@ static void draw_overview(GContext *ctx, Layout layout) {
   int y = inner.origin.y + header_h(layout) + inner.size.h / (layout.tight ? 22 : 14);
   // Keep clear of the page dots, which sit in the right gutter.
   if (show_dots()) w -= layout.big ? 14 : 10;
-  char value[40];
+  char value[48];
+  char compact[32];
+
+  bool hourly = metric_on(METRIC_ACTIVE_HOURS) && summary->active_hours >= 0;
+  bool have_bar = summary->step_goal > 0 && summary->steps >= 0;
+  int bar_h = layout.big ? 6 : (layout.inner.size.h < 140 ? 3 : 4);
+  int rows = 4 + (hourly ? 1 : 0);
+
+  // Rows share what the footer and the bar leave, so a fifth row cannot push the footer off.
+  char footer_probe[64];
+  int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
+  int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
+  int reserve = have_bar ? bar_h + (layout.big ? 8 : 4) : 0;
+  int row_h = (bottom - y - reserve) / rows;
+  int row_cap = layout.big ? 30 : (layout.inner.size.h < 140 ? 20 : 22);
+  if (row_h > row_cap) row_h = row_cap;
+  if (row_h < 16) row_h = 16;
 
   char steps[16];
   if (summary->steps >= 0) {
@@ -760,17 +776,30 @@ static void draw_overview(GContext *ctx, Layout layout) {
   } else {
     snprintf(steps, sizeof(steps), "--");
   }
+  char goal[16] = "";
   if (summary->step_goal > 0) {
-    char goal[16];
     format_number(goal, sizeof(goal), summary->step_goal, summary->step_goal >= 10000);
+  }
+  if (goal[0]) {
     snprintf(value, sizeof(value), "%s / %s", steps, goal);
   } else {
     snprintf(value, sizeof(value), "%s", steps);
   }
-  y = overview_row(ctx, layout, x, w, y, "Steps", value, steps, ROW_ICON_STEPS);
+  snprintf(compact, sizeof(compact), "%s", steps);
+  if (metric_on(METRIC_DISTANCE) && summary->distance_m >= 0) {
+    char distance[16];
+    // The unit stays even on small screens: "8234 · 3.2" does not say miles or kilometres.
+    format_distance(distance, sizeof(distance), (int)summary->distance_m, true);
+    snprintf(compact, sizeof(compact), "%s \xC2\xB7 %s", steps, distance);
+    if (goal[0]) {
+      snprintf(value, sizeof(value), "%s / %s \xC2\xB7 %s", steps, goal, distance);
+    } else {
+      snprintf(value, sizeof(value), "%s", compact);
+    }
+  }
+  y = overview_row(ctx, layout, x, w, y, "Steps", value, compact, ROW_ICON_STEPS, row_h);
 
-  if (summary->step_goal > 0 && summary->steps >= 0) {
-    int bar_h = layout.big ? 6 : (layout.inner.size.h < 140 ? 3 : 4);
+  if (have_bar) {
     draw_progress(ctx, GRect(x, y + 2, w, bar_h), (int)(summary->steps * 100 / summary->step_goal));
     y += bar_h + (layout.big ? 8 : 4);
   }
@@ -786,7 +815,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
   } else {
     snprintf(value, sizeof(value), "%s", sleep);
   }
-  y = overview_row(ctx, layout, x, w, y, "Sleep", value, sleep, ROW_ICON_SLEEP);
+  y = overview_row(ctx, layout, x, w, y, "Sleep", value, sleep, ROW_ICON_SLEEP, row_h);
 
   char heart[16];
   if (summary->latest_heart_rate > 0) {
@@ -800,11 +829,25 @@ static void draw_overview(GContext *ctx, Layout layout) {
     snprintf(heart, sizeof(heart), "--");
     snprintf(value, sizeof(value), "%s", heart);
   }
-  y = overview_row(ctx, layout, x, w, y, "Heart", value, heart, ROW_ICON_HEART);
+  y = overview_row(ctx, layout, x, w, y, "Heart", value, heart, ROW_ICON_HEART, row_h);
 
   // Plain active minutes read without a glossary; the zone split lives on Today.
   cell_minutes(value, sizeof(value), summary->active_minutes, layout.big);
-  y = overview_row(ctx, layout, x, w, y, "Active", value, value, ROW_ICON_ACTIVE);
+  y = overview_row(ctx, layout, x, w, y, "Active", value, value, ROW_ICON_ACTIVE, row_h);
+
+  if (hourly) {
+    char hours[8];
+    snprintf(hours, sizeof(hours), "%d", summary->active_hours);
+    if (summary->active_hours_goal > 0) {
+      snprintf(value, sizeof(value), "%d / %d", summary->active_hours, summary->active_hours_goal);
+      snprintf(compact, sizeof(compact), "%d/%d", summary->active_hours,
+               summary->active_hours_goal);
+    } else {
+      snprintf(value, sizeof(value), "%s", hours);
+      snprintf(compact, sizeof(compact), "%s", hours);
+    }
+    y = overview_row(ctx, layout, x, w, y, "Hourly", value, compact, ROW_ICON_CLOCK, row_h);
+  }
 
   draw_footer(ctx, layout, true);
 }
@@ -893,6 +936,41 @@ static void draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
   (void)layout;
 }
 
+/** Mon-Sun strip: filled dot for a day with exercise, a ring for today, hollow otherwise. */
+static void draw_exercise_strip(GContext *ctx, Layout layout, int x, int w, int y) {
+  static const char LETTERS[] = "MTWTFSS";
+  int mask = health_summary()->exercise_days;
+  time_t now = time(NULL);
+  struct tm *local = localtime(&now);
+  int today = local ? (local->tm_wday + 6) % 7 : -1;
+  GFont font = fonts_get_system_font(layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  int letter_h = layout.big ? 18 : 14;
+  int radius = layout.big ? 3 : 2;
+  int cell = w / 7;
+
+  for (int i = 0; i < 7; i++) {
+    char letter[2] = {LETTERS[i], 0};
+    GPoint dot = GPoint(x + cell * i + cell / 2, y + letter_h + radius + 1);
+    graphics_context_set_text_color(ctx, i == today ? s_ink : s_muted);
+    graphics_draw_text(ctx, letter, font, GRect(x + cell * i, y, cell, letter_h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    if (i > today) continue;
+    if (mask & (1 << i)) {
+      graphics_context_set_fill_color(ctx, s_ink);
+      graphics_fill_circle(ctx, dot, radius);
+    } else {
+      graphics_context_set_stroke_color(ctx, s_muted);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_circle(ctx, dot, radius);
+    }
+    if (i == today) {
+      graphics_context_set_stroke_color(ctx, s_accent);
+      graphics_context_set_stroke_width(ctx, 1);
+      graphics_draw_circle(ctx, dot, radius + 2);
+    }
+  }
+}
+
 static void draw_today(GContext *ctx, Layout layout) {
   const Summary *summary = health_summary();
   GRect inner = layout.inner;
@@ -952,6 +1030,14 @@ static void draw_today(GContext *ctx, Layout layout) {
   char footer_probe[64];
   int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
+
+  // The week strip sits on the footer's shoulder; the grid yields the space above it.
+  if (metric_on(METRIC_EXERCISE_DAYS) && summary->exercise_days >= 0 && bottom - y > 60) {
+    int strip_h = layout.big ? 28 : 22;
+    draw_exercise_strip(ctx, layout, x, w, bottom - strip_h);
+    bottom -= strip_h + 2;
+  }
+
   MetricCell *cells = s_cells;
   int count = today_cells(cells, layout.big);
   draw_grid(ctx, layout, x, w, y, bottom, cells, count);

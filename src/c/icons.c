@@ -52,6 +52,50 @@ void icons_draw_steps(GContext *ctx, GPoint origin, int size, GColor colour, GCo
 }
 
 // A barbell reads as activity at 16 px where a walking figure turns to mush: two plates, a bar.
+static const char *const CLOCK_ROWS[] = {
+    "....XXXXXX....",
+    "..XX......XX..",
+    ".X..........X.",
+    "X......X.....X",
+    "X......X.....X",
+    "X......XXX...X",
+    "X............X",
+    "X............X",
+    ".X..........X.",
+    "..XX......XX..",
+    "....XXXXXX....",
+};
+
+/** One mask renderer shared by the pixel-art glyphs. */
+static void draw_mask(GContext *ctx, GPoint origin, int size, const char *const *rows, int rows_count,
+                      int scale) {
+  int ox = origin.x;
+  int oy = origin.y + (size - rows_count * scale) / 2;
+  for (int y = 0; y < rows_count; y++) {
+    const char *row = rows[y];
+    int x = 0;
+    while (row[x]) {
+      if (row[x] == 'X') {
+        int run = 1;
+        while (row[x + run] == 'X') run++;
+        graphics_fill_rect(ctx, GRect(ox + x * scale, oy + y * scale, run * scale, scale), 0,
+                           GCornerNone);
+        x += run;
+      } else {
+        x++;
+      }
+    }
+  }
+}
+
+void icons_draw_clock(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
+  (void)background;
+  graphics_context_set_fill_color(ctx, colour);
+  int rows = sizeof(CLOCK_ROWS) / sizeof(CLOCK_ROWS[0]);
+  int scale = size >= rows * 2 ? 2 : 1;
+  draw_mask(ctx, origin, size, CLOCK_ROWS, rows, scale);
+}
+
 static const char *const BARBELL_ROWS[] = {
     "..............",
     ".XXX......XXX.",

@@ -182,7 +182,7 @@
   </section>
 
   <section class="card" aria-labelledby="goalTitle">
-    <h2 id="goalTitle">Daily step goal</h2>
+    <h2 id="goalTitle">Daily goals</h2>
     <label for="goal">Step goal</label>
     <div class="field">
       <input id="goal" type="number" inputmode="numeric" min="1000" max="100000" value="10000">
@@ -191,6 +191,12 @@
     <button id="saveGoal" class="secondary" type="button">Save</button>
     <p id="goalMsg" class="msg" role="status" aria-live="polite"></p>
     <p id="goalNote" class="hint">Saved in the Pebble app on this phone.</p>
+    <label for="activeHoursGoal">Hourly activity goal</label>
+    <div class="field">
+      <input id="activeHoursGoal" type="number" inputmode="numeric" min="1" max="24" value="9"
+        class="settings-input">
+    </div>
+    <p class="hint">Hours today with 250 or more steps. Saved automatically.</p>
   </section>
 
   <section class="card" aria-labelledby="shownTitle">
@@ -233,7 +239,8 @@
   var METRIC_KEYS = [
     'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
     'sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp',
-    'resting_heart_rate', 'hrv', 'weight', 'vo2_max'
+    'resting_heart_rate', 'hrv', 'weight', 'vo2_max',
+    'active_hours', 'exercise_days'
   ];
   var METRIC_LABELS = {
     distance: 'Distance', floors: 'Floors', active_minutes: 'Active minutes',
@@ -241,11 +248,13 @@
     sleep_stages: 'Sleep stages', sleep_awake: 'Awake minutes',
     respiratory_rate: 'Respiratory rate', spo2: 'Blood oxygen',
     skin_temp: 'Skin temperature', resting_heart_rate: 'Resting heart rate',
-    hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max'
+    hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max',
+    active_hours: 'Active hours', exercise_days: 'Exercise days'
   };
   var METRIC_GROUPS = [
     { title: 'Today', host: 'statsToday',
-      keys: ['distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes'] },
+      keys: ['distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
+        'active_hours', 'exercise_days'] },
     { title: 'Sleep', host: 'statsSleep',
       keys: ['sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'] },
     { title: 'Heart', host: 'statsHeart',
@@ -254,7 +263,7 @@
   var DEFAULT_SETTINGS = {
     pages: PAGE_IDS.slice(), dots: true, time: true, battery: true,
     theme: 'auto', accent: 'auto', heartDevice: '',
-    swipe: 'horizontal', tap: 'bottom', units: 'auto', metrics: undefined
+    swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined
   };
 
   function $(id) { return document.getElementById(id); }
@@ -264,6 +273,7 @@
   var connectBtn = $('connect');
   var disconnectBtn = $('disconnect');
   var goalInput = $('goal');
+  var hoursGoalEl = $('activeHoursGoal');
   var goalTag = $('goalTag');
   var goalMsg = $('goalMsg');
   var goalNote = $('goalNote');
@@ -307,6 +317,7 @@
       pages: value.pages.slice(), dots: value.dots, time: value.time, battery: value.battery,
       theme: value.theme, accent: value.accent, heartDevice: value.heartDevice,
       swipe: value.swipe, tap: value.tap, units: value.units,
+      activeHoursGoal: value.activeHoursGoal,
       metrics: value.metrics ? cloneMetrics(value.metrics) : undefined
     };
   }
@@ -334,8 +345,14 @@
       swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
       tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',
       units: UNITS.indexOf(source.units) >= 0 ? source.units : 'auto',
+      activeHoursGoal: wholeInRange(source.activeHoursGoal, 1, 24, 9),
       metrics: normaliseMetrics(source.metrics)
     };
+  }
+
+  function wholeInRange(value, min, max, fallback) {
+    var number = Number(value);
+    return number === Math.floor(number) && number >= min && number <= max ? number : fallback;
   }
 
   /** Undefined means "not chosen yet"; the plugin then detects on its next refresh. */
@@ -449,6 +466,7 @@
     themeEl.value = settings.theme;
     accentEl.value = settings.accent;
     unitsEl.value = settings.units;
+    hoursGoalEl.value = String(settings.activeHoursGoal);
     renderStats();
     swipeEl.value = settings.swipe;
     tapEl.value = settings.tap;
@@ -631,6 +649,11 @@
   });
   unitsEl.addEventListener('change', function () {
     settings.units = unitsEl.value;
+    queueSettingsSave();
+  });
+  hoursGoalEl.addEventListener('change', function () {
+    settings.activeHoursGoal = wholeInRange(hoursGoalEl.value, 1, 24, 9);
+    hoursGoalEl.value = String(settings.activeHoursGoal);
     queueSettingsSave();
   });
 

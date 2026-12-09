@@ -41,6 +41,9 @@ static void reset_summary(void) {
       .respiratory_rate = -1,
       .hrv = -1,
       .vo2_max = -1,
+      .active_hours = -1,
+      .active_hours_goal = 9,
+      .exercise_days = -1,
       .page_order = STORE_DEFAULT_ORDER,
       .enabled_mask = 0,
       .flags = STORE_DEFAULT_FLAGS,
@@ -111,6 +114,20 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_ZonePeak))) {
     s_summary.zone_peak = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveHours))) {
+    s_summary.active_hours = (int16_t)tuple->value->int32;
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_ActiveHoursGoal))) {
+    int32_t goal = tuple->value->int32;
+    s_summary.active_hours_goal = (int16_t)(goal > 0 && goal <= 24 ? goal : 9);
+    touched = true;
+  }
+  if ((tuple = dict_find(iter, MESSAGE_KEY_ExerciseDays))) {
+    int32_t mask = tuple->value->int32;
+    s_summary.exercise_days = (int16_t)(mask >= 0 && mask <= 127 ? mask : -1);
     touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_SleepMinutes))) {

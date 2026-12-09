@@ -13,7 +13,7 @@ Always shown:
 
 Chosen in the Stats settings, drawn as a compact two-column grid on each page:
 
-- **Today** — distance, floors, active minutes, calories, and active zone minutes broken into the total plus fat-burn, cardio and peak
+- **Today** — distance, floors, active minutes, calories, active zone minutes broken into the total plus fat-burn, cardio and peak, hourly activity (hours today with 250+ steps against a goal), and exercise days (days this week with a workout)
 - **Sleep** — a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, skin temperature
 - **Heart** — resting heart rate, heart-rate variability, weight, VO2 max
 
@@ -37,6 +37,7 @@ The settings page (Pebble app → Google Health) controls:
 - **Tap to refresh** — Bottom quarter (default), Anywhere on screen, or Off. Buttons always work; touch is only on Round 2 and Time 2.
 - **Heart-rate device** — Any device, or one device seen in recent heart-rate data. The filter applies to latest and resting heart rate; no matching reading shows as no reading, never zero.
 - **Daily step goal** — also used to colour the progress bar: red under 34%, orange under 67%, green at or above, on colour watches.
+- **Hourly activity goal** — hours today with 250+ steps to reach, 1 to 24, 9 by default.
 
 Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A settings change drops the cached summary so the new device filter applies immediately.
 

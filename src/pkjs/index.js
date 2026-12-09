@@ -21,6 +21,7 @@ var METRIC_KEYS = [
   'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
   'sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp',
   'resting_heart_rate', 'hrv', 'weight', 'vo2_max',
+  'active_hours', 'exercise_days',
 ];
 
 // The watch stores these as tenths of a unit, and -1 means unknown. A tenths field that is
@@ -48,6 +49,9 @@ var NUMERIC = {
   active_minutes: 'ActiveMinutes',
   calories: 'Calories',
   hrv: 'Hrv',
+  active_hours: 'ActiveHours',
+  active_hours_goal: 'ActiveHoursGoal',
+  exercise_days: 'ExerciseDays',
 };
 
 // Property name -> AppMessage key for a value the watch wants in tenths.
@@ -357,6 +361,9 @@ function subscribe() {
       'heart_series',
       'weight',
       'vo2_max',
+      'active_hours',
+      'active_hours_goal',
+      'exercise_days',
       'updated_at',
       'status',
       'source',

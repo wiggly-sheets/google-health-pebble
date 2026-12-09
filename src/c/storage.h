@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 8
+#define STORE_VERSION 9
 
 // Settings defaults, also used when an old-version record is discarded.
 #define STORE_DEFAULT_ORDER "OTSH"
@@ -25,7 +25,9 @@
 #define METRIC_HRV 11
 #define METRIC_WEIGHT 12
 #define METRIC_VO2_MAX 13
-#define METRIC_COUNT 14
+#define METRIC_ACTIVE_HOURS 14
+#define METRIC_EXERCISE_DAYS 15
+#define METRIC_COUNT 16
 
 // Unknown values are -1, except skin_temp_delta: -1 is a real reading there, so it uses
 // INT16_MIN instead. Same convention as the AppMessage payload.
@@ -56,6 +58,9 @@ typedef struct {
   int16_t respiratory_rate; // tenths of a breath per minute, e.g. 145; -1 unknown
   int16_t hrv;              // milliseconds, -1 unknown
   int16_t vo2_max;          // tenths of ml/kg/min, e.g. 442; -1 unknown
+  int16_t active_hours;     // local hours today with 250+ steps, -1 unknown
+  int16_t active_hours_goal;  // hours to reach, 9 by default
+  int16_t exercise_days;    // Mon-first bitmask of days with exercise this week, -1 unknown
   char source[20];
   char resting_source[20];
   uint8_t heart_series[24];  // today's average bpm per local hour, 0 = no reading that hour

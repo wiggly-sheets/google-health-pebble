@@ -30,6 +30,7 @@ var METRIC_KEYS = [
   'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
   'sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp',
   'resting_heart_rate', 'hrv', 'weight', 'vo2_max',
+  'active_hours', 'exercise_days',
 ];
 var DEVICE_MAX = 40;
 
@@ -40,6 +41,9 @@ var REFRESH_MARGIN_MS = 60 * 1000;
 var DEFAULT_GOAL = 10000;
 var MIN_GOAL = 1000;
 var MAX_GOAL = 100000;
+var DEFAULT_ACTIVE_HOURS_GOAL = 9;
+var MIN_ACTIVE_HOURS = 1;
+var MAX_ACTIVE_HOURS = 24;
 
 // ---------------------------------------------------------------- numbers and dates
 
@@ -65,6 +69,26 @@ function civilDate(ms, offsetDays) {
   var date = new Date(ms);
   date.setDate(date.getDate() + (offsetDays || 0));
   return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
+}
+
+/** A whole number inside [min, max], or the fallback. */
+function wholeInRange(value, min, max, fallback) {
+  var number = Number(value);
+  return Number.isSafeInteger(number) && number >= min && number <= max ? number : fallback;
+}
+
+/** Local midnight of the Monday that starts the current Mon..Sun week. */
+function startOfLocalWeek(ms) {
+  var date = new Date(ms);
+  date.setHours(0, 0, 0, 0);
+  // getDay() is Sunday-first; shift so Monday is day 0.
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return date;
+}
+
+/** ISO 8601 with whole seconds; the API rejects a millisecond fraction. */
+function isoZ(date) {
+  return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
 function localTime(ms) {
@@ -108,6 +132,8 @@ function normalizeSettings(raw) {
     swipe: SWIPES.indexOf(source.swipe) >= 0 ? source.swipe : 'horizontal',
     tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',
     units: UNITS.indexOf(source.units) >= 0 ? source.units : 'auto',
+    activeHoursGoal: wholeInRange(source.activeHoursGoal,
+      MIN_ACTIVE_HOURS, MAX_ACTIVE_HOURS, DEFAULT_ACTIVE_HOURS_GOAL),
     metrics: normalizeMetrics(source.metrics),
   };
 }
@@ -389,6 +415,30 @@ function latestPath(dataType) {
   return '/v4/users/me/dataTypes/' + dataType + '/dataPoints?pageSize=1';
 }
 
+/** Today's steps in one-hour rollup buckets. */
+function hourlyStepsQuery(now) {
+  var start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  var end = new Date(start.getTime());
+  end.setDate(end.getDate() + 1);
+  return {
+    path: '/v4/users/me/dataTypes/steps/dataPoints:rollUp',
+    body: {
+      range: { startTime: isoZ(start), endTime: isoZ(end) },
+      windowSize: '3600s',
+      pageSize: 100,
+    },
+  };
+}
+
+/** Exercise sessions since Monday; the civil filter takes no time zone suffix. */
+function exerciseDaysQuery(now) {
+  var filter = 'exercise.interval.civil_start_time >= "' +
+    localDate(startOfLocalWeek(now).getTime()) + 'T00:00:00"';
+  return '/v4/users/me/dataTypes/exercise/dataPoints?filter=' +
+    encodeURIComponent(filter) + '&pageSize=100';
+}
+
 // ---------------------------------------------------------------- parsing
 
 /** Today's step total from the daily rollup. */
@@ -620,6 +670,50 @@ function parseVo2Max(body) {
   return vo2 ? tenths(vo2.vo2Max) : null;
 }
 
+/** Hours today with at least 250 steps: one per hourly bucket, 24 at most. */
+function parseHourlySteps(body, now) {
+  if (!body || !Array.isArray(body.rollupDataPoints)) return null;
+  var today = localDate(now);
+  var count = 0;
+  body.rollupDataPoints.forEach(function (point) {
+    var time = point && point.startTime;
+    if (typeof time !== 'string') return;
+    var at = Date.parse(time);
+    if (!isFinite(at) || localDate(at) !== today) return;
+    var steps = point.steps ? safeParse(point.steps.countSum) : null;
+    if (steps === null || steps < 250) return;
+    count += 1;
+  });
+  return Math.min(count, 24);
+}
+
+function popcount(mask) {
+  var count = 0;
+  for (var bits = mask; bits; bits >>= 1) count += bits & 1;
+  return count;
+}
+
+/** Mon-first bitmask of days this local week that have an exercise session. */
+function parseExerciseDays(body, now) {
+  if (!body || !Array.isArray(body.dataPoints)) return null;
+  var monday = startOfLocalWeek(now);
+  var mask = 0;
+  body.dataPoints.forEach(function (point) {
+    var interval = point && point.exercise && point.exercise.interval;
+    var time = interval && interval.startTime;
+    if (typeof time !== 'string') return;
+    var at = Date.parse(time);
+    if (!isFinite(at)) return;
+    var day = new Date(at);
+    day.setHours(0, 0, 0, 0);
+    // Rounded days, so a daylight-saving week still lands on whole indices.
+    var index = Math.round((day.getTime() - monday.getTime()) / DAY_MS);
+    if (index < 0 || index > 6) return;
+    mask |= 1 << index;
+  });
+  return { mask: mask, count: popcount(mask) };
+}
+
 /** Full device name, trimmed; empty when the point names no device. */
 function pointDevice(point) {
   var device = point && point.dataSource && point.dataSource.device;
@@ -718,6 +812,7 @@ async function loadSummary(token, now, settings) {
     windowSizeDays: 1,
     pageSize: 1,
   };
+  var hourly = hourlyStepsQuery(now);
   var results = await Promise.allSettled([
     apiRequest(token, 'POST', '/v4/users/me/dataTypes/steps/dataPoints:dailyRollUp', rollup),
     apiRequest(token, 'POST', '/v4/users/me/dataTypes/active-zone-minutes/dataPoints:dailyRollUp', rollup),
@@ -735,6 +830,8 @@ async function loadSummary(token, now, settings) {
     apiRequest(token, 'GET', latestPath('weight')),
     apiRequest(token, 'GET', latestPath('vo2-max')),
     apiRequest(token, 'GET', heartSeriesQuery(now)),
+    apiRequest(token, 'POST', hourly.path, hourly.body),
+    apiRequest(token, 'GET', exerciseDaysQuery(now)),
   ]);
 
   // The first five requests are the summary. SpO2 and skin temperature are extras: one of
@@ -774,6 +871,7 @@ async function loadSummary(token, now, settings) {
   var zones = parseActiveZoneParts(bodies[1]);
   var sleep = parseSleep(bodies[2]);
   var temperature = parseSleepTemperature(bodies[6]);
+  var exercise = parseExerciseDays(bodies[17], now);
   var spo2Device = pointDevice((bodies[5] || {}).dataPoints && bodies[5].dataPoints[0]);
   var temperatureDevice = pointDevice(
     (bodies[6] || {}).dataPoints && bodies[6].dataPoints[0]);
@@ -811,6 +909,9 @@ async function loadSummary(token, now, settings) {
       weightG: parseWeightGrams(bodies[13]),
       vo2Max: parseVo2Max(bodies[14]),
       heartSeries: parseHeartSeries(bodies[15], now, device),
+      // Extras: a missing reading is null and never fails the summary.
+      activeHours: parseHourlySteps(bodies[16], now),
+      exerciseDays: exercise ? exercise.mask : null,
     },
   };
 }
@@ -837,6 +938,8 @@ function detectMetrics(values) {
     hrv: values.hrv !== null && values.hrv !== undefined,
     weight: values.weightG !== null && values.weightG !== undefined,
     vo2_max: values.vo2Max !== null && values.vo2Max !== undefined,
+    active_hours: values.activeHours !== null && values.activeHours !== undefined,
+    exercise_days: values.exerciseDays !== null && values.exerciseDays !== undefined,
   };
 }
 
@@ -879,7 +982,8 @@ function known(value) {
 }
 
 /** The user's configured goal, never a Google value. */
-function buildProperties(values, goal, status, updatedAtMs) {
+function buildProperties(values, goal, status, updatedAtMs, hoursGoal) {
+  var hoursToReach = hoursGoal || DEFAULT_ACTIVE_HOURS_GOAL;
   var properties = {};
   if (values.steps !== null) {
     properties.steps = numericProperty(values.steps, 'steps', thousands(values.steps));
@@ -957,6 +1061,21 @@ function buildProperties(values, goal, status, updatedAtMs) {
     properties.weight = {
       numericValue: { value: values.weightG / 1000, unit: 'kilograms' },
       shortText: { text: (values.weightG / 1000).toFixed(1) + ' kg' },
+    };
+  }
+  if (known(values.activeHours)) {
+    properties.active_hours = {
+      numericValue: { value: values.activeHours, unit: 'hours', min: 0, max: MAX_ACTIVE_HOURS },
+      shortText: { text: values.activeHours + '/' + hoursToReach },
+    };
+    properties.active_hours_goal = {
+      numericValue: { value: hoursToReach, unit: 'hours', max: MAX_ACTIVE_HOURS },
+    };
+  }
+  if (known(values.exerciseDays)) {
+    properties.exercise_days = {
+      numericValue: { value: values.exerciseDays, unit: 'days', min: 0, max: 127 },
+      shortText: { text: popcount(values.exerciseDays) + '/7' },
     };
   }
   if (known(values.vo2Max)) {
@@ -1043,7 +1162,8 @@ if (typeof Pebble !== 'undefined') {
       // The goal is rebuilt from its current setting; the readings are as cached.
       var age = now - cached.updatedAtMs;
       var cachedStatus = age > STALE_MS ? 'stale' : 'ok';
-      respond.data(envelope(buildProperties(cached.values, stepGoal(), cachedStatus, cached.updatedAtMs)));
+      respond.data(envelope(buildProperties(cached.values, stepGoal(), cachedStatus,
+        cached.updatedAtMs, settings.activeHoursGoal)));
       return;
     }
 
@@ -1055,7 +1175,8 @@ if (typeof Pebble !== 'undefined') {
         ensureMetrics(settings, summary.values);
         saveDetected(detectMetrics(summary.values));
       }
-      var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok', now);
+      var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok',
+        now, settings.activeHoursGoal);
       if (!summary.stale) cacheWrite(key, { values: summary.values, updatedAtMs: now }, now);
       respond.data(envelope(properties));
     } catch (error) {
@@ -1240,6 +1361,10 @@ if (typeof module !== 'undefined' && module.exports) {
     parseHrv: parseHrv,
     parseWeightGrams: parseWeightGrams,
     parseVo2Max: parseVo2Max,
+    parseHourlySteps: parseHourlySteps,
+    parseExerciseDays: parseExerciseDays,
+    hourlyStepsQuery: hourlyStepsQuery,
+    exerciseDaysQuery: exerciseDaysQuery,
     detectMetrics: detectMetrics,
     parseLatestHeartRate: parseLatestHeartRate,
     parseRestingHeartRate: parseRestingHeartRate,

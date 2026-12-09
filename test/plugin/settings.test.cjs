@@ -27,6 +27,7 @@ const DEFAULTS = {
   swipe: 'horizontal',
   tap: 'bottom',
   units: 'auto',
+  activeHoursGoal: 9,
   metrics: undefined,
 };
 
@@ -212,12 +213,25 @@ test('settings: an existing metrics object is honoured and missing keys become f
     hrv: false,
     weight: false,
     vo2_max: false,
+    active_hours: false,
+    exercise_days: false,
   });
   assert.strictEqual('unknown_key' in metrics, false);
 
   const empty = health.normalizeSettings({ metrics: {} }).metrics;
   assert.deepStrictEqual(Object.keys(empty).length, health.METRIC_KEYS.length);
   for (const key of health.METRIC_KEYS) assert.strictEqual(empty[key], false);
+});
+
+test('settings: the hourly activity goal defaults to 9 and rejects out-of-range values', () => {
+  assert.strictEqual(health.normalizeSettings(undefined).activeHoursGoal, 9);
+  assert.strictEqual(health.normalizeSettings({ activeHoursGoal: 0 }).activeHoursGoal, 9);
+  assert.strictEqual(health.normalizeSettings({ activeHoursGoal: 99 }).activeHoursGoal, 9);
+  assert.strictEqual(health.normalizeSettings({ activeHoursGoal: 1 }).activeHoursGoal, 1);
+  assert.strictEqual(health.normalizeSettings({ activeHoursGoal: 24 }).activeHoursGoal, 24);
+  assert.strictEqual(health.normalizeSettings({ activeHoursGoal: 5 }).activeHoursGoal, 5);
+  assert.strictEqual(health.normalizeSettings({ activeHoursGoal: '7' }).activeHoursGoal, 7);
+  assert.strictEqual(health.normalizeSettings({ activeHoursGoal: 8.5 }).activeHoursGoal, 9);
 });
 
 test('settings: the EnabledMask bit order follows METRIC_KEYS', () => {
@@ -230,6 +244,8 @@ test('settings: the EnabledMask bit order follows METRIC_KEYS', () => {
   assert.strictEqual(health.metricsMask({ spo2: true }), 1 << 8);
   assert.strictEqual(health.metricsMask({ hrv: true }), 1 << 11);
   assert.strictEqual(health.metricsMask({ vo2_max: true }), 1 << 13);
+  assert.strictEqual(health.metricsMask({ active_hours: true }), 1 << 14);
+  assert.strictEqual(health.metricsMask({ exercise_days: true }), 1 << 15);
 
   const mask = health.metricsMask({
     distance: true, spo2: true, vo2_max: true, floors: false,
