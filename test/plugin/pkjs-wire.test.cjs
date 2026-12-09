@@ -696,6 +696,51 @@ test('pkjs: a connect clear drops only the phone copy and tells the watch nothin
   assert.strictEqual(
     h.config({ type: 'clearCache', mode: 'connect', seq: 2, before: 40000 }).ok, true);
 });
+function blobHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+test('pkjs: the watch blob from the plugin cache rides along on data', () => {
+  const h = harness();
+  const blob = [1, 1, 2, 0, 30, 0, 45, 50, 44, 150, ...new Array(28).fill(0)];
+  h.store.set('gh.watchBlob', blobHex(blob));
+  h.start().data(FULL);
+  assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), blob);
+});
+
+test('pkjs: an error reply replays the cached watch blob', () => {
+  const h = harness();
+  const blob = [1, 0, ...new Array(28).fill(0)];
+  h.store.set('gh.watchBlob', blobHex(blob));
+  h.start().data(FULL);
+  h.error({ code: 'NETWORK' });
+  assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), blob);
+});
+
+test('pkjs: disconnect replaces the watch blob with an empty one', () => {
+  const h = harness();
+  const real = [1, 1, 2, 0, 30, 0, 45, 50, 44, 150, ...new Array(28).fill(0)];
+  const empty = [1, 0, ...new Array(28).fill(0)];
+  h.store.set('gh.watchBlob', blobHex(real));
+  h.start().data(FULL);
+  assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), real);
+
+  h.sent.length = 0;
+  assert.strictEqual(h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 }).ok, true);
+  assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), empty);
+  assert.deepStrictEqual(JSON.parse(h.store.get(CACHE_KEY)).WatchBlob, empty);
+
+  h.advance(2100);
+  h.request();
+  assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), empty);
+});
+
+test('pkjs: a malformed cached watch blob is dropped, not sent', () => {
+  const h = harness();
+  h.store.set('gh.watchBlob', 'not-hex');
+  h.start().data(FULL);
+  assert.strictEqual(h.lastSent().WatchBlob, undefined);
+});
 
 test('pkjs: a connect clear drops readings even when they arrived after the sign-in', () => {
   const h = harness();

@@ -8,7 +8,7 @@
     "pebble-app"
   ],
   "scripts": {
-    "test": "node --test test/plugin/*.test.cjs"
+    "test": "node --test test/plugin/*.test.cjs && node test/c/run-storage-tests.cjs"
   },
   "pebble": {
     "displayName": "Pebble Health Connect",

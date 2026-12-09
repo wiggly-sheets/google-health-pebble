@@ -1052,9 +1052,50 @@ test('watch types: common kinds map to the watch table, the rest to Workout', ()
   assert.strictEqual(health.watchTypeId('CYCLING'), 3);
   assert.strictEqual(health.watchTypeId('BIKING'), 3);
   assert.strictEqual(health.watchTypeId('SWIMMING'), 4);
+  assert.strictEqual(health.watchTypeId('HIKING'), 5);
   assert.strictEqual(health.watchTypeId('WEIGHTLIFTING'), 6);
+  assert.strictEqual(health.watchTypeId('YOGA'), 7);
   assert.strictEqual(health.watchTypeId('PILATES'), 8);
   assert.strictEqual(health.watchTypeId(''), 8);
+});
+
+test('forecast: the week rollup fills values.forecast and the watch blob', async () => {
+  global.localStorage = fakeStorage();
+  const date = { year: 2026, month: 12, day: 8 };
+  const points = {
+    steps: { civilStartTime: { date }, steps: { countSum: '1234' } },
+    'active-minutes': { civilStartTime: { date },
+      activeMinutes: { activeMinutesRollupByActivityLevel: [{ activeMinutesSum: '30' }] } },
+    'heart-rate': { civilStartTime: { date }, heartRate: { beatsPerMinuteAvg: 55 } },
+  };
+  global.fetch = async (url, opts) => {
+    let body = {};
+    const payload = opts && opts.body ? JSON.parse(opts.body) : null;
+    if (payload && payload.range && payload.range.start.date.day === 2) {
+      const dataType = String(url).match(/dataTypes\/([^/]+)\//)[1];
+      body = { rollupDataPoints: [points[dataType]] };
+    }
+    return { ok: true, status: 200, json: async () => body };
+  };
+  try {
+    const now = new Date(2026, 11, 8, 12).getTime();
+    const settings = health.normalizeSettings({});
+    const summary = await health.loadSummary('token', now, settings);
+    assert.strictEqual(summary.values.forecast.length, 7);
+    const today = summary.values.forecast[6];
+    assert.strictEqual(today.steps, 1234);
+    assert.strictEqual(today.activeMinutes, 30);
+    assert.strictEqual(today.avgHr, 55);
+
+    const bytes = Buffer.from(global.localStorage.getItem('gh.watchBlob'), 'hex');
+    assert.strictEqual(bytes[0], 1);
+    const at = 2 + bytes[1] * 8 + 24;
+    assert.strictEqual(bytes.readUInt16LE(at), 1234);
+    assert.strictEqual(bytes[at + 2], 30);
+    assert.strictEqual(bytes[at + 3], 55);
+  } finally {
+    clearApi();
+  }
 });
 
 test('workouts: exercise sessions keep type, duration, and summary metrics', () => {

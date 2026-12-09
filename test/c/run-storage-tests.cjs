@@ -1,0 +1,26 @@
+'use strict';
+
+/* Builds the host storage harness twice (plain and Aplite defines) and runs both. */
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const src = path.join(__dirname, 'storage-harness.c');
+const stub = path.join(__dirname, 'stub');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pebble-storage-test-'));
+
+function buildAndRun(name, extra) {
+  const bin = path.join(tmp, name);
+  const args = ['-std=c11', '-Wall', '-Wextra', '-I', stub].concat(extra, [src, '-o', bin]);
+  process.stdout.write(name + ': cc ' + extra.join(' ') + '\n');
+  execFileSync('cc', args, { stdio: 'inherit' });
+  execFileSync(bin, { stdio: 'inherit' });
+}
+
+try {
+  buildAndRun('storage-normal', []);
+  buildAndRun('storage-aplite', ['-DPBL_PLATFORM_APLITE']);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

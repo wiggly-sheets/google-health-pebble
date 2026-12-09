@@ -1415,7 +1415,7 @@ var WATCH_FORECAST_DAYS = 7;
 /** Watch type ids: 1..8, with 8 the fallback the watch names "Workout". */
 var WATCH_TYPES = [
   ['WALK', 1], ['RUN', 2], ['BIK', 3], ['CYCL', 3],
-  ['SWIM', 4], ['HIKE', 5], ['WEIGHT', 6], ['YOGA', 7],
+  ['SWIM', 4], ['HIK', 5], ['WEIGHT', 6], ['YOGA', 7],  // API types are gerunds: HIKING, not HIKE
 ];
 
 /** One byte of workout kind for the watch's small name table. */
