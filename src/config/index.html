@@ -87,6 +87,7 @@
 <body>
 <main>
   <h1>Google Health</h1>
+  <!-- VERSION in the script below is not injected by the build: bump it with package.json. -->
   <p class="ver">Version <span id="version"></span></p>
 
   <p id="bridgeNotice" class="notice" hidden>Open this page from the Pebble app to connect.</p>
@@ -97,6 +98,7 @@
     <p id="stateDetail" class="detail" hidden></p>
     <button id="connect" class="primary" type="button">Connect with Google</button>
     <button id="disconnect" class="secondary" type="button" hidden>Disconnect</button>
+    <p id="clearMsg" class="msg" role="status" aria-live="polite" hidden></p>
     <p class="hint">Sign-in opens Google in your browser. This app never sees your password.</p>
   </section>
 
@@ -197,7 +199,8 @@
     <h2 id="goalTitle">Daily goals</h2>
     <label for="goal">Step goal</label>
     <div class="field">
-      <input id="goal" type="number" inputmode="numeric" min="1000" max="100000" value="10000">
+      <input id="goal" class="settings-input" type="number" inputmode="numeric" min="1000"
+        max="100000" value="10000">
       <span id="goalTag" class="tag" hidden>(default)</span>
     </div>
     <button id="saveGoal" class="secondary" type="button">Save</button>
@@ -226,16 +229,19 @@
     <h2 id="privacyTitle">Privacy</h2>
     <p class="detail">Google Health is asked for read-only access to daily activity, sleep, and heart-rate data. Your tokens are stored in the Pebble app secure storage. No data is sent anywhere else.</p>
     <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Manage Google access</a>
+    <p id="accessHint" class="hint" hidden></p>
   </section>
 
-  <p id="diag" class="diag">Version 0.3.0. No reply from the plugin yet.</p>
+  <p id="diag" class="diag"></p>
 </main>
 
 <script>
 (function () {
   'use strict';
 
-  var VERSION = '0.3.0';
+  // Not injected by the build: bump this with package.json on every release (test/plugin/
+  // config-static.test.cjs fails when the two disagree).
+  var VERSION = '0.7.0';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
@@ -294,6 +300,8 @@
   var saveBtn = $('saveGoal');
   var diagEl = $('diag');
   var noticeEl = $('bridgeNotice');
+  var accessHint = $('accessHint');
+  var clearMsg = $('clearMsg');
   var pageList = $('pageList');
   var dotsEl = $('dots');
   var clockEl = $('clock');
@@ -324,9 +332,17 @@
   var settingsReady = false;
   var settingsTimer = 0;
   var saveSeq = 0;
+  // The newest clear owns the message line. The wire number only ever counts up, so a clock
+  // step cannot skip a clear; a reply that says PKJS is ahead bumps it past that mark.
+  var clearGen = 0;
+  var clearSeq = 0;
+  // True from the moment an edit is queued until its save settles, so a status reply cannot
+  // put the older stored object back on screen while that edit is on its way.
+  var settingsDirty = false;
   var settingsFade = 0;
 
   $('version').textContent = VERSION;
+  updateDiag();
 
   function cloneSettings(value) {
     return {
@@ -417,15 +433,34 @@
       ('connected' in data || 'expiresAt' in data || 'stepGoal' in data);
   }
 
+  /** A disconnect drops the phone copy unless the plugin reported a failure. */
+  function disconnectNeedsClear(reply) {
+    return !reply || !reply.error;
+  }
+
+  /** True only for a reply that says this sign-in connected the account. */
+  function connectSucceeded(reply) {
+    return !!reply && !reply.error && looksLikeStatus(reply) && reply.connected === true;
+  }
+
   // ------------------------------------------------------------ settings UI
 
   function renderPageList() {
+    // Every arrow button is rebuilt here, so remember which one had focus and put it back.
+    var focus = null;
+    var active = document.activeElement;
+    var activeItem = active && active.closest ? active.closest('.page-item') : null;
+    if (activeItem && active.dataset && active.dataset.move) {
+      focus = { page: activeItem.dataset.page, move: active.dataset.move };
+    }
+
     pageList.textContent = '';
     settings.pages.forEach(function (id, index) {
       var item = document.createElement('li');
       item.className = 'page-item';
-      item.draggable = true;
+      item.draggable = settingsReady;
       item.dataset.index = String(index);
+      item.dataset.page = id;
 
       var grip = document.createElement('span');
       grip.className = 'grip';
@@ -456,6 +491,12 @@
       item.appendChild(down);
       pageList.appendChild(item);
     });
+
+    if (focus) {
+      var restored = pageList.querySelector('.page-item[data-page="' + focus.page +
+        '"] button[data-move="' + focus.move + '"]');
+      if (restored) restored.focus();
+    }
   }
 
   function renderDevices() {
@@ -487,7 +528,9 @@
     textSizeEl.value = settings.textSize;
     fontEl.value = settings.font;
     unitsEl.value = settings.units;
-    hoursGoalEl.value = String(settings.activeHoursGoal);
+    if (document.activeElement !== hoursGoalEl) {
+      hoursGoalEl.value = String(settings.activeHoursGoal);
+    }
     renderStats();
     swipeEl.value = settings.swipe;
     tapEl.value = settings.tap;
@@ -500,6 +543,9 @@
     Array.prototype.forEach.call(pageList.querySelectorAll('button'), function (button) {
       button.disabled = !settingsReady;
     });
+    // A goal saved from the HTML default would overwrite a stored one, so the button waits,
+    // and it stays off while a settings edit is queued or its save is in flight.
+    saveBtn.disabled = settingsSaveDisabled(settingsReady, settingsDirty, settingsTimer);
   }
 
   function showSettingsMsg(text) {
@@ -520,7 +566,16 @@
     queueSettingsSave();
   }
 
+  /** Save stays off while the form is not ready, an edit is queued, or its save is in flight. */
+  function settingsSaveDisabled(ready, dirty, timer) {
+    return !ready || dirty || !!timer;
+  }
+
   function queueSettingsSave() {
+    // The generation moves on every edit, so a reply that was already in flight when this edit
+    // was queued cannot overwrite the newer settings object.
+    saveSeq += 1;
+    settingsDirty = true;
     showSettingsMsg('Saving...');
     if (settingsTimer) { clearTimeout(settingsTimer); settingsTimer = 0; }
     settingsTimer = setTimeout(pushSettings, 250);
@@ -528,12 +583,15 @@
 
   function pushSettings() {
     settingsTimer = 0;
-    if (!settingsReady) return;
-    // A reply is stale as soon as another edit has queued a newer save.
-    saveSeq += 1;
+    if (!settingsReady) {
+      // Nothing was sent, so nothing is pending: a later status must be able to fill the form.
+      settingsDirty = false;
+      return;
+    }
     var seq = saveSeq;
     send({ type: 'setSettings', settings: settings }).then(function (reply) {
       if (seq !== saveSeq) return;
+      settingsDirty = false;
       if (reply && reply.ok === true) {
         settings = normalise(reply.settings);
         renderSettings();
@@ -544,6 +602,7 @@
       }
     }, function (error) {
       if (seq !== saveSeq) return;
+      settingsDirty = false;
       showSettingsMsg('Could not save. ' + reason(error));
     });
   }
@@ -558,7 +617,10 @@
   var dragIndex = -1;
   pageList.addEventListener('dragstart', function (event) {
     var item = event.target && event.target.closest ? event.target.closest('.page-item') : null;
-    if (!item) return;
+    if (!item || !settingsReady) {
+      dragIndex = -1;
+      return;
+    }
     dragIndex = parseInt(item.dataset.index, 10);
     item.classList.add('dragging');
     if (event.dataTransfer) {
@@ -569,6 +631,8 @@
   pageList.addEventListener('dragend', function (event) {
     var item = event.target && event.target.closest ? event.target.closest('.page-item') : null;
     if (item) item.classList.remove('dragging');
+    // A drop outside the list must not leave an index for a later drag to reorder with.
+    dragIndex = -1;
   });
   pageList.addEventListener('dragover', function (event) {
     if (dragIndex < 0) return;
@@ -618,7 +682,8 @@
   }
 
   function updateDetectedButton() {
-    useDetectedBtn.disabled = !hasPebble || !hasDetected();
+    // Before the form is ready the button could queue a settings save that never starts.
+    useDetectedBtn.disabled = !hasPebble || !settingsReady || !hasDetected();
   }
 
   function renderStats() {
@@ -637,6 +702,7 @@
         input.className = 'settings-input';
         input.dataset.metric = key;
         input.checked = !!settings.metrics && settings.metrics[key] === true;
+        input.disabled = !settingsReady;
         row.appendChild(label);
         row.appendChild(input);
         host.appendChild(row);
@@ -681,12 +747,29 @@
     queueSettingsSave();
   });
   hoursGoalEl.addEventListener('change', function () {
-    settings.activeHoursGoal = wholeInRange(hoursGoalEl.value, 1, 24, 9);
-    hoursGoalEl.value = String(settings.activeHoursGoal);
+    var value = wholeInRange(hoursGoalEl.value, 1, 24, NaN);
+    if (isNaN(value)) {
+      // Put the stored goal back instead of saving 9 over it.
+      hoursGoalEl.value = String(settings.activeHoursGoal);
+      showGoalMsg('Enter an hourly goal between 1 and 24.');
+      return;
+    }
+    settings.activeHoursGoal = value;
+    hoursGoalEl.value = String(value);
     queueSettingsSave();
   });
 
   // ------------------------------------------------------------ status
+
+  /** A status may fill the form only when it carries settings and no edit is pending. */
+  function mayApplySettings(data, dirty, timer) {
+    return !!data && !!data.settings && typeof data.settings === 'object' && !dirty && !timer;
+  }
+
+  /** Only a reply with settings can fill the form; a device list alone changes nothing. */
+  function replyIsReady(data) {
+    return !!data && !!data.settings && typeof data.settings === 'object';
+  }
 
   function render(data) {
     if (!looksLikeStatus(data)) return;
@@ -728,10 +811,13 @@
       goalNote.textContent = 'No goal set yet, so the default of ' + DEFAULT_GOAL + ' is used.';
     }
 
-    if (data.settings && typeof data.settings === 'object') {
-      if (!settingsTimer) settings = normalise(data.settings);
-      settingsReady = true;
+    // A queued edit or an in-flight save owns the form. Replacing the object from a status
+    // message would throw the newer values away and the debounce would then persist whatever
+    // the older reply said.
+    if (mayApplySettings(data, settingsDirty, settingsTimer)) {
+      settings = normalise(data.settings);
     }
+    if (replyIsReady(data)) settingsReady = true;
     if (data.detected && typeof data.detected === 'object') {
       detected = data.detected;
       updateDetectedButton();
@@ -740,7 +826,6 @@
       devices = data.devices.filter(function (name) {
         return typeof name === 'string' && name;
       });
-      settingsReady = true;
     }
     if (settingsReady) renderSettings();
 
@@ -755,8 +840,14 @@
     }
   }
 
-  function send(message, timeoutMs) {
-    var pending = Pebble.sendMessage('plugin', message);
+  function sendTo(target, message, timeoutMs) {
+    var pending;
+    try {
+      pending = Pebble.sendMessage(target, message);
+    } catch (error) {
+      // A throw is settled like any other failure, so the caller clears its save state.
+      return Promise.reject(error);
+    }
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(function () {
         reject(new Error('No reply from the plugin.'));
@@ -768,6 +859,124 @@
         clearTimeout(timer);
         reject(error);
       });
+    });
+  }
+
+  function send(message, timeoutMs) {
+    return sendTo('plugin', message, timeoutMs);
+  }
+
+  /** One clear attempt: only the bridge's documented {ok:true, applied} proves it ran. */
+  function confirmClear(sendOnce) {
+    // Wrapped first so a bridge that throws synchronously rejects like any other failure.
+    return Promise.resolve().then(sendOnce).then(function (reply) {
+      // The clear branch answers {ok, applied, seq}. Requiring both fields keeps an unrelated
+      // {ok:true, settings} reply from counting as a confirmed clear.
+      if (!reply || reply.ok !== true || reply.applied !== true) {
+        throw new Error('clear not confirmed');
+      }
+      return reply;
+    });
+  }
+
+  /** Two attempts; true only when PKJS confirmed that it dropped the cached summary. */
+  function clearPkjsCache(sendOnce) {
+    return confirmClear(sendOnce).catch(function () {
+      // A freshly opened page can reach PKJS before it is ready, so one retry is worth it.
+      return confirmClear(sendOnce);
+    }).then(function () {
+      return true;
+    }, function () {
+      return false;
+    });
+  }
+
+  /**
+   * Runs the clear until PKJS confirms it. Two sends are the normal budget; an attempt spent
+   * discovering that PKJS keeps a higher number buys exactly one more at the adopted number,
+   * and only while this clear still owns the message line. Three sends at most.
+   */
+  function runClear(sendOnce, state, ownsLine) {
+    return clearPkjsCache(sendOnce).then(function (ok) {
+      if (ok || !state.adopted || !ownsLine()) return ok;
+      // The retry was spent on adoption, so the adopted number has not been sent yet.
+      state.adopted = false;
+      return confirmClear(sendOnce).then(function () {
+        return true;
+      }, function () {
+        return false;
+      });
+    });
+  }
+
+  function showClearMsg(text) {
+    clearMsg.textContent = text;
+    clearMsg.hidden = !text;
+  }
+
+  /** The message for one clear. A connect clear names the sign-in start it must not outrun. */
+  function clearMessage(mode, seq, before) {
+    var message = { type: 'clearCache', mode: mode, seq: seq };
+    if (mode === 'connect') message.before = before;
+    return message;
+  }
+
+  /** The line to show for a clear, or null when a newer clear owns the message. */
+  function clearResultText(gen, current, ok) {
+    if (gen !== current) return null;
+    return ok ? '' : 'Could not clear cached readings. Try again.';
+  }
+
+  /**
+   * PKJS keeps its own high-water number and refuses anything below it, which is what a fresh
+   * page sees after a clock step back. Adopting its number lets the retry outbid it.
+   */
+  function adoptClearSeq(seq, reply) {
+    if (!reply || reply.applied !== false) return seq;
+    var ahead = reply.seq;
+    // A fractional, unsafe, coerced or non-positive number is not a mark this page can trust:
+    // leave the number alone and let the attempt fail instead of escalating on it.
+    if (typeof ahead !== 'number' || !Number.isSafeInteger(ahead) || ahead < 1) return seq;
+    return ahead > seq ? ahead : seq;
+  }
+
+  /**
+   * Ask the bridge to drop gh.lastAppMessage. A silent failure would revive the old readings, so
+   * the result is confirmed, retried once, and reported unless a newer clear replaced it.
+   */
+  function requestCacheClear(mode, before) {
+    clearGen += 1;
+    var gen = clearGen;
+    // Set when PKJS told this attempt it keeps a higher number.
+    var state = { adopted: false };
+
+    function sendOnce() {
+      // A newer clear owns the wire and the message line: this attempt is abandoned before it
+      // can send, adopt a number, or escalate past one.
+      if (gen !== clearGen) throw new Error('clear superseded');
+      clearSeq += 1;
+      return sendTo('pkjs', clearMessage(mode, clearSeq, before), 5000).then(function (reply) {
+        // A reply that lands after a newer clear started belongs to the older one. Adopting its
+        // number would escalate this abandoned clear into the newer generation.
+        if (gen !== clearGen) throw new Error('clear superseded');
+        var ahead = adoptClearSeq(clearSeq, reply);
+        if (ahead > clearSeq) {
+          // PKJS is ahead: take its number so the retry is above it, and fail this attempt.
+          clearSeq = ahead;
+          state.adopted = true;
+          throw new Error('clear superseded');
+        }
+        return reply;
+      });
+    }
+
+    return runClear(sendOnce, state, function () {
+      return gen === clearGen;
+    }).then(function (ok) {
+      var text = clearResultText(gen, clearGen, ok);
+      if (text === null) return ok;
+      showClearMsg(text);
+      return ok;
     });
   }
 
@@ -793,6 +1002,9 @@
   connectBtn.addEventListener('click', function () {
     if (!hasPebble || connecting) return;
 
+    // Diagnostic only: the phone copy is dropped whatever it holds, because fetch time cannot
+    // tell an old account's late answer from the new account's first one.
+    var connectStart = Date.now();
     connecting = true;
     connectBtn.disabled = true;
     connectBtn.textContent = 'Waiting for Google sign-in...';
@@ -807,6 +1019,9 @@
       } else if (looksLikeStatus(reply)) {
         render(reply);
         if (reply.connected !== true) setState('Error', 'Sign-in did not complete.');
+        // Only a reply that says the account is connected drops the phone copy; the watch keeps
+        // drawing what it has until fresh data arrives.
+        if (connectSucceeded(reply)) requestCacheClear('connect', connectStart);
       } else {
         replied = true;
         lastDetail = 'sign-in did not complete';
@@ -831,6 +1046,8 @@
     disconnectBtn.disabled = true;
     send({ type: 'disconnect' }).then(function (reply) {
       if (looksLikeStatus(reply)) render(reply);
+      // The cached summary belongs to the account that just left, and the watch is told so.
+      if (disconnectNeedsClear(reply)) requestCacheClear('disconnect');
       disconnectBtn.disabled = false;
     }, function (error) {
       setState('Error', 'Disconnect failed. ' + reason(error));
@@ -855,11 +1072,68 @@
         render(reply);
         showGoalMsg('Saved');
       }
-      saveBtn.disabled = false;
+      saveBtn.disabled = settingsSaveDisabled(settingsReady, settingsDirty, settingsTimer);
     }, function (error) {
       showGoalMsg('Could not save. ' + reason(error));
-      saveBtn.disabled = false;
+      saveBtn.disabled = settingsSaveDisabled(settingsReady, settingsDirty, settingsTimer);
     });
+  });
+
+  // Registered before the no-bridge return below: a restricted WebView still gets the hint
+  // instead of navigating the page away.
+  function showAccessHint(href) {
+    accessHint.textContent = 'Open ' + href + ' in a browser to manage access.';
+    accessHint.hidden = false;
+  }
+
+  /** Hand a link to the phone app; a throw or a rejection falls back to the hint. */
+  function openThroughPhone(href, open, showHint) {
+    try {
+      var opened = open(href);
+      if (opened && typeof opened.catch === 'function') {
+        opened.catch(function () { showHint(href); });
+      }
+    } catch (error) {
+      showHint(href);
+    }
+  }
+
+  // Pebble.openUrl sends the user outside the app, so only the account pages this page links to
+  // may pass. Everything else stays in the page with its address spelled out.
+  function openableUrl(href) {
+    var url = null;
+    try {
+      url = new URL(String(href || ''));
+    } catch (error) {
+      return false;
+    }
+    if (url.protocol !== 'https:') return false;
+    return url.hostname === 'myaccount.google.com' || url.hostname === 'accounts.google.com';
+  }
+
+  /** True when the phone app exposes the URL opener; safe without a Pebble object at all. */
+  function openUrlAvailable() {
+    return typeof Pebble !== 'undefined' && !!Pebble && typeof Pebble.openUrl === 'function';
+  }
+
+  /** 'open' hands the link to the phone; 'hint' keeps it in the page. */
+  function linkAction(href, hasBridge) {
+    return hasBridge && openUrlAvailable() && openableUrl(href) ? 'open' : 'hint';
+  }
+
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    var link = target && target.closest ? target.closest('a[target="_blank"]') : null;
+    if (!link) return;
+    // The page can only load declared domains, so a bare navigation would go nowhere.
+    event.preventDefault();
+    if (linkAction(link.href, hasPebble) === 'hint') {
+      showAccessHint(link.href);
+      return;
+    }
+    openThroughPhone(link.href, function (href) {
+      return Pebble.openUrl(href);
+    }, showAccessHint);
   });
 
   renderSettings();
@@ -892,30 +1166,51 @@
     updateDiag();
   }, 15000);
 
+  var pluginReady = false;
+  var graceTimer = 0;
+
   Pebble.addEventListener('ready', function (event) {
-    if (event && event.target && event.target !== 'plugin') return;
+    var target = event && event.target;
+    // PKJS comes up even when the plugin does not, so the page can still fill its form.
+    if (target === 'pkjs') {
+      clearTimeout(readyTimer);
+      requestPkjsStatus();
+      return;
+    }
+    // No target at all is an older phone app that only knows about the plugin.
+    pluginReady = true;
+    if (graceTimer) { clearTimeout(graceTimer); graceTimer = 0; }
     clearTimeout(readyTimer);
     connectBtn.disabled = false;
-    saveBtn.disabled = false;
     requestStatus();
   });
+
+  function requestPkjsStatus() {
+    if (graceTimer) clearTimeout(graceTimer);
+    graceTimer = setTimeout(showPluginUnavailable, 3000);
+    sendTo('pkjs', { type: 'status' }, 5000).then(function (reply) {
+      // The bridge shares gh.settings with the plugin, so its copy is the stored settings.
+      if (!reply || !reply.settings || typeof reply.settings !== 'object') return;
+      if (settingsReady || settingsDirty || settingsTimer) return;
+      settings = normalise(reply.settings);
+      settingsReady = true;
+      renderSettings();
+    }, function () {});
+  }
+
+  function showPluginUnavailable() {
+    graceTimer = 0;
+    if (pluginReady || replied) return;
+    lastDetail = 'plugin unavailable';
+    setState('Update the Pebble app', 'This page needs the Google Health plugin, which ships ' +
+      'in the watchapp. Update the Pebble app to get it.');
+    updateDiag();
+  }
 
   Pebble.addEventListener('message', function (event) {
     if (event && looksLikeStatus(event.data)) render(event.data);
   });
 
-  document.addEventListener('click', function (event) {
-    var target = event.target;
-    var link = target && target.closest ? target.closest('a[target="_blank"]') : null;
-    if (!link || typeof Pebble.openUrl !== 'function') return;
-    event.preventDefault();
-    try {
-      var opened = Pebble.openUrl(link.href);
-      if (opened && typeof opened.catch === 'function') opened.catch(function () {});
-    } catch (error) {
-      /* link stays dead; nothing else to do */
-    }
-  });
 })();
 </script>
 </body>

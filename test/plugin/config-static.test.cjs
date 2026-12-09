@@ -1,0 +1,625 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const pkg = require('../../package.json');
+const PKJS = fs.readFileSync(path.join(__dirname, '../../src/pkjs/index.js'), 'utf8');
+const PAGE = fs.readFileSync(path.join(__dirname, '../../src/config/index.html'), 'utf8');
+const SCRIPT = PAGE.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+function arrayIn(source, name) {
+  const match = source.match(new RegExp('var ' + name + ' = \\[([^\\]]*)\\]'));
+  assert.ok(match, name + ' list is missing');
+  return match[1]
+    .split(',')
+    .map((part) => part.trim().replace(/^'|'$/g, ''))
+    .filter(Boolean);
+}
+
+function helperSource(name) {
+  const match = SCRIPT.match(new RegExp('function ' + name + '\\([\\s\\S]*?\\n  \\}'));
+  assert.ok(match, name + ' is missing from the config script');
+  return match[0];
+}
+
+/** Load page helpers into Node's realm so their behaviour can be exercised without a DOM. */
+function loadHelpers(...names) {
+  const source = names.map(helperSource).join('\n');
+  return new Function(source + '; return { ' + names.join(', ') + ' };')();
+}
+
+/**
+ * The clear path with a stubbed wire, so overlapping clears can be played out under Node. The
+ * helpers come from the page script; only the page state and the socket are supplied here.
+ */
+function makeClearHarness(wire) {
+  assert.match(SCRIPT, /var clearGen = 0;/, 'the harness starts from the page default');
+  assert.match(SCRIPT, /var clearSeq = 0;/);
+  const source = [
+    'var clearGen = 0;',
+    'var clearSeq = 0;',
+    'function showClearMsg(text) { wire.shown.push(text); }',
+    'function sendTo(target, message, timeoutMs) { return wire.send(message); }',
+    helperSource('confirmClear'),
+    helperSource('clearPkjsCache'),
+    helperSource('runClear'),
+    helperSource('clearMessage'),
+    helperSource('clearResultText'),
+    helperSource('adoptClearSeq'),
+    helperSource('requestCacheClear'),
+    'return { requestCacheClear: requestCacheClear,',
+    '  state: function () { return { clearGen: clearGen, clearSeq: clearSeq }; } };',
+  ].join('\n');
+  return new Function('wire', source)(wire);
+}
+
+/** A wire that holds every message until the test resolves or rejects it. */
+function heldWire() {
+  const wire = { messages: [], shown: [], pending: [] };
+  wire.send = (message) => {
+    wire.messages.push(message);
+    return new Promise((resolve, reject) => { wire.pending.push({ resolve, reject }); });
+  };
+  return wire;
+}
+
+function optionValues(id) {
+  const match = PAGE.match(new RegExp('<select id="' + id + '"[^>]*>([\\s\\S]*?)</select>'));
+  assert.ok(match, 'select #' + id + ' is missing');
+  return Array.from(match[1].matchAll(/<option value="([^"]*)"/g), (m) => m[1]);
+}
+
+test('config: the page version matches package.json', () => {
+  const version = SCRIPT.match(/var VERSION = '([^']+)'/)[1];
+  assert.strictEqual(version, pkg.version);
+  assert.strictEqual(version, pkg.pebble.version);
+});
+
+test('config: the page says its version is bumped by hand', () => {
+  assert.match(PAGE, /VERSION in the script below is not injected by the build/);
+});
+
+test('config: the page ids and labels agree with PKJS', () => {
+  assert.deepStrictEqual(arrayIn(SCRIPT, 'PAGE_IDS'), arrayIn(PKJS, 'PAGE_IDS'));
+  // The config page keeps labels where PKJS keeps the watch letters, so the labels are the
+  // only extra check here.
+  const labels = SCRIPT.match(/var PAGE_LABELS = \{([\s\S]*?)\};/);
+  assert.ok(labels, 'PAGE_LABELS is missing from the config script');
+  for (const id of arrayIn(SCRIPT, 'PAGE_IDS')) {
+    assert.ok(labels[1].includes(id + ':'), 'PAGE_LABELS covers ' + id);
+  }
+});
+
+test('config: every metric bit has a label and exactly one group', () => {
+  const keys = arrayIn(SCRIPT, 'METRIC_KEYS');
+  assert.deepStrictEqual(keys, arrayIn(PKJS, 'METRIC_KEYS'));
+
+  const labels = SCRIPT.match(/var METRIC_LABELS = \{([\s\S]*?)\n  \};/);
+  assert.ok(labels, 'METRIC_LABELS is missing from the config script');
+  const groups = SCRIPT.match(/var METRIC_GROUPS = \[([\s\S]*?)\n  \];/);
+  assert.ok(groups, 'METRIC_GROUPS is missing from the config script');
+
+  for (const key of keys) {
+    assert.match(labels[1], new RegExp('\\b' + key + ':'), 'METRIC_LABELS has ' + key);
+    const inGroups = groups[1].split("'" + key + "'").length - 1;
+    assert.strictEqual(inGroups, 1, key + ' belongs to exactly one stats group');
+  }
+});
+
+test('config: the metric bits match the plugin as well as PKJS', () => {
+  const PLUGIN = fs.readFileSync(path.join(__dirname, '../../src/plugin/index.js'), 'utf8');
+  assert.deepStrictEqual(arrayIn(SCRIPT, 'METRIC_KEYS'), arrayIn(PLUGIN, 'METRIC_KEYS'));
+});
+
+test('config: every select offers exactly the values the script knows', () => {
+  const pairs = [
+    ['theme', 'THEMES'],
+    ['accent', 'ACCENTS'],
+    ['textSize', 'TEXTS'],
+    ['font', 'FONTS'],
+    ['units', 'UNITS'],
+    ['swipe', 'SWIPES'],
+    ['tap', 'TAPS'],
+  ];
+  for (const [id, name] of pairs) {
+    assert.deepStrictEqual(optionValues(id), arrayIn(SCRIPT, name), name);
+  }
+});
+
+test('config: the script parses', () => {
+  assert.doesNotThrow(() => new Function(SCRIPT));
+});
+
+test('config: a queued edit invalidates any save reply still in flight', () => {
+  const queue = SCRIPT.match(/function queueSettingsSave\(\)\s*\{[\s\S]*?\n  \}/)[0];
+  assert.match(queue, /saveSeq \+= 1/);
+
+  const push = SCRIPT.match(/function pushSettings\(\)\s*\{[\s\S]*?\n  \}/)[0];
+  assert.doesNotMatch(push, /saveSeq \+= 1/, 'only an edit moves the generation');
+  assert.match(push, /var seq = saveSeq;/);
+  assert.strictEqual(push.split('if (seq !== saveSeq) return;').length - 1, 2,
+    'both the reply and the rejection are guarded');
+});
+
+test('config: a status reply cannot overwrite an unsaved edit', () => {
+  const queue = SCRIPT.match(/function queueSettingsSave\(\)\s*\{[\s\S]*?\n  \}/)[0];
+  assert.match(queue, /settingsDirty = true/);
+
+  const push = SCRIPT.match(/function pushSettings\(\)\s*\{[\s\S]*?\n  \}/)[0];
+  assert.strictEqual(push.split('settingsDirty = false').length - 1, 3,
+    'the early return and both settle paths clear it');
+
+  assert.match(SCRIPT,
+    /if \(mayApplySettings\(data, settingsDirty, settingsTimer\)\) \{\n      settings = normalise\(data\.settings\);/,
+    'a status reply only applies through the pending-edit guard');
+  assert.match(SCRIPT, /if \(settingsReady \|\| settingsDirty \|\| settingsTimer\) return;/,
+    'the PKJS status fallback respects the same guard');
+});
+
+test('config: a status fills the form only when it carries settings and nothing is pending', () => {
+  const { mayApplySettings, replyIsReady } = loadHelpers('mayApplySettings', 'replyIsReady');
+
+  assert.strictEqual(replyIsReady({ settings: {} }), true, 'settings-only reply');
+  assert.strictEqual(replyIsReady({ devices: ['Watch'] }), false, 'devices-only reply');
+  assert.strictEqual(replyIsReady({ detected: { spo2: true } }), false, 'detected only');
+  assert.strictEqual(replyIsReady({ connected: false }), false, 'no form data at all');
+  assert.strictEqual(replyIsReady(null), false);
+
+  const reply = { settings: {} };
+  assert.strictEqual(mayApplySettings(reply, false, 0), true);
+  assert.strictEqual(mayApplySettings(reply, true, 0), false, 'an edit is pending');
+  assert.strictEqual(mayApplySettings(reply, false, 1), false, 'a save is still queued');
+  assert.strictEqual(mayApplySettings({ devices: [] }, false, 0), false, 'nothing to apply');
+  assert.strictEqual(mayApplySettings(null, false, 0), false);
+});
+
+test('config: the dirty flag only clears after the generation guard', () => {
+  const push = SCRIPT.match(/function pushSettings\(\)\s*\{[\s\S]*?\n  \}/)[0];
+  const replyBody = push.match(/\.then\(function \(reply\) \{[\s\S]*?\n    \}/)[0];
+  const guard = replyBody.indexOf('if (seq !== saveSeq) return;');
+  const clear = replyBody.indexOf('settingsDirty = false');
+  assert.ok(guard >= 0, 'the generation guard is missing');
+  assert.ok(clear > guard, 'a stale reply must not clear settingsDirty');
+});
+
+test('config: a stale rejection cannot clear the dirty flag', () => {
+  const push = SCRIPT.match(/function pushSettings\(\)\s*\{[\s\S]*?\n  \}/)[0];
+  const rejectBody = push.match(/\}, function \(error\) \{[\s\S]*?\n    \}\);/)[0];
+  const guard = rejectBody.indexOf('if (seq !== saveSeq) return;');
+  const clear = rejectBody.indexOf('settingsDirty = false');
+  assert.ok(guard >= 0, 'the rejection path is generation-guarded');
+  assert.ok(clear > guard, 'a stale rejection must not clear settingsDirty');
+});
+
+test('config: a save that never starts releases the pending flag', () => {
+  const push = SCRIPT.match(/function pushSettings\(\)\s*\{[\s\S]*?\n  \}/)[0];
+  const early = push.match(/if \(!settingsReady\) \{([\s\S]*?)\n    \}/);
+  assert.ok(early, 'the early return is missing');
+  assert.match(early[1], /settingsDirty = false/);
+});
+
+test('config: a devices-only reply does not make the form editable', () => {
+  const { replyIsReady, mayApplySettings } = loadHelpers('mayApplySettings', 'replyIsReady');
+  assert.strictEqual(replyIsReady({ devices: ['Watch'] }), false);
+  assert.strictEqual(mayApplySettings({ devices: ['Watch'] }, false, 0), false);
+  assert.match(SCRIPT, /if \(replyIsReady\(data\)\) settingsReady = true;/);
+  assert.match(SCRIPT,
+    /saveBtn\.disabled = settingsSaveDisabled\(settingsReady, settingsDirty, settingsTimer\);/,
+    'Save uses the shared gate');
+});
+
+test('config: the detected-values button waits for the form to be ready', () => {
+  assert.match(SCRIPT, /useDetectedBtn\.disabled = !hasPebble \|\| !settingsReady \|\| !hasDetected\(\);/);
+  assert.match(SCRIPT, /input\.disabled = !settingsReady;/, 'recreated metric inputs stay gated');
+});
+
+test('config: a clear is only done when the bridge confirms it', async () => {
+  const { clearPkjsCache } = loadHelpers('confirmClear', 'clearPkjsCache');
+
+  let calls = 0;
+  const confirmed = () => { calls += 1; return Promise.resolve({ ok: true, applied: true }); };
+  assert.strictEqual(await clearPkjsCache(confirmed), true);
+  assert.strictEqual(calls, 1, 'one attempt is enough when it works');
+
+  calls = 0;
+  const statusShaped = () => { calls += 1; return Promise.resolve({ ok: true, settings: {} }); };
+  assert.strictEqual(await clearPkjsCache(statusShaped), false,
+    'an unrelated {ok:true, settings} is not a clear');
+  assert.strictEqual(calls, 2, 'and it is retried');
+
+  calls = 0;
+  const superseded = () => { calls += 1; return Promise.resolve({ ok: true, applied: false, seq: 9 }); };
+  assert.strictEqual(await clearPkjsCache(superseded), false);
+  assert.strictEqual(calls, 2, 'a clear PKJS did not apply is retried');
+
+  calls = 0;
+  const applied = () => { calls += 1; return Promise.resolve({ ok: true, applied: true, seq: 4 }); };
+  assert.strictEqual(await clearPkjsCache(applied), true);
+
+  calls = 0;
+  const notOk = () => { calls += 1; return Promise.resolve({ ok: false }); };
+  assert.strictEqual(await clearPkjsCache(notOk), false);
+  assert.strictEqual(calls, 2, 'ok:false is a failure and is retried');
+
+  calls = 0;
+  const empty = () => { calls += 1; return Promise.resolve({}); };
+  assert.strictEqual(await clearPkjsCache(empty), false);
+  assert.strictEqual(calls, 2, 'an empty reply is not a confirmation');
+
+  calls = 0;
+  const missingTarget = () => { calls += 1; return Promise.resolve({ error: 'no target' }); };
+  assert.strictEqual(await clearPkjsCache(missingTarget), false);
+  assert.strictEqual(calls, 2, 'a resolved {error} is retried once');
+
+  calls = 0;
+  const recovers = () => {
+    calls += 1;
+    return Promise.resolve(calls === 1 ? { error: 'not ready' } : { ok: true, applied: true });
+  };
+  assert.strictEqual(await clearPkjsCache(recovers), true);
+  assert.strictEqual(calls, 2, 'the retry can succeed');
+
+  calls = 0;
+  const unreachable = () => { calls += 1; return Promise.reject(new Error('no reply')); };
+  assert.strictEqual(await clearPkjsCache(unreachable), false);
+  assert.strictEqual(calls, 2);
+
+  calls = 0;
+  const throwingBridge = () => { calls += 1; throw new Error('no bridge'); };
+  assert.strictEqual(await clearPkjsCache(throwingBridge), false);
+  assert.strictEqual(calls, 2, 'a synchronous throw is retried too');
+});
+
+test('config: the clear message names the mode, and only a connect clear carries a start', () => {
+  const { clearMessage, clearResultText } = loadHelpers('clearMessage', 'clearResultText');
+
+  assert.deepStrictEqual(clearMessage('connect', 3, 1000),
+    { type: 'clearCache', mode: 'connect', seq: 3, before: 1000 });
+  assert.deepStrictEqual(clearMessage('disconnect', 4),
+    { type: 'clearCache', mode: 'disconnect', seq: 4 });
+
+  // A result from an older clear must not overwrite the message of a newer one.
+  assert.strictEqual(clearResultText(3, 4, false), null);
+  assert.strictEqual(clearResultText(4, 4, false), 'Could not clear cached readings. Try again.');
+  assert.strictEqual(clearResultText(4, 4, true), '');
+});
+
+test('config: a page behind PKJS adopts its number and retries above it', () => {
+  const { adoptClearSeq } = loadHelpers('adoptClearSeq');
+
+  assert.strictEqual(adoptClearSeq(1, { ok: true, applied: false, seq: 5 }), 5,
+    'a page reloaded after a clock step back takes PKJS up on its number');
+  assert.strictEqual(adoptClearSeq(6, { ok: true, applied: false, seq: 5 }), 6,
+    'a number already above PKJS is kept');
+  assert.strictEqual(adoptClearSeq(3, { ok: true, applied: true, seq: 3 }), 3,
+    'a success does not move the number');
+  assert.strictEqual(adoptClearSeq(3, { ok: true }), 3);
+  assert.strictEqual(adoptClearSeq(3, null), 3);
+
+  // A mark the page cannot trust is not adopted, so the attempt fails instead of escalating.
+  assert.strictEqual(adoptClearSeq(3, { ok: true, applied: false, seq: 2 ** 53 }), 3,
+    'an unsafe integer is not a sequence');
+  assert.strictEqual(adoptClearSeq(3, { ok: true, applied: false, seq: 6.5 }), 3);
+  assert.strictEqual(adoptClearSeq(3, { ok: true, applied: false, seq: 0 }), 3);
+  assert.strictEqual(adoptClearSeq(3, { ok: true, applied: false, seq: '9' }), 3);
+  assert.strictEqual(adoptClearSeq(3, { ok: true, applied: false, seq: true }), 3);
+  assert.strictEqual(adoptClearSeq(3, { ok: true, applied: false }), 3);
+
+  assert.match(SCRIPT, /clearSeq \+= 1;/, 'the wire number only counts up');
+  assert.doesNotMatch(SCRIPT, /clearSeq = Math\.max\(clearSeq \+ 1, Date\.now\(\)\);/,
+    'it does not depend on the wall clock');
+});
+
+test('config: connectStart is captured before the sign-in is sent', () => {
+  const handler = SCRIPT.match(/connectBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
+  const start = handler.indexOf('var connectStart = Date.now();');
+  const sent = handler.indexOf("send({ type: 'connect' }, 300000)");
+  assert.ok(start >= 0, 'the sign-in start is captured');
+  assert.ok(sent > start, 'and captured before the request goes out');
+
+  const clear = handler.indexOf("requestCacheClear('connect', connectStart)");
+  assert.ok(clear > sent, 'the clear runs on the reply, not before');
+
+  const timeout = handler.indexOf('Sign-in failed.');
+  assert.ok(timeout > clear, 'the success path owns the clear');
+  assert.strictEqual(handler.slice(timeout).includes('requestCacheClear'), false,
+    'a timed-out or failed sign-in clears nothing and claims nothing');
+});
+
+test('config: both a connect and a disconnect ask the bridge to clear', () => {
+  assert.match(SCRIPT, /requestCacheClear\('connect', connectStart\)/);
+  assert.match(SCRIPT, /requestCacheClear\('disconnect'\)/);
+  assert.match(SCRIPT, /var connectStart = Date\.now\(\);/, 'the sign-in start is captured');
+  assert.match(SCRIPT, /sendTo\('pkjs', clearMessage\(mode, clearSeq, before\), 5000\)/,
+    'the clear gives up after five seconds');
+  assert.match(SCRIPT, /var text = clearResultText\(gen, clearGen, ok\);/,
+    'the message is reported through the generation guard');
+});
+
+test('config: a clear abandoned by a newer one never retries', async () => {
+  const wire = heldWire();
+  const clears = makeClearHarness(wire);
+
+  const older = clears.requestCacheClear('connect', 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(wire.messages.map((message) => message.seq), [1]);
+
+  const newer = clears.requestCacheClear('disconnect');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(wire.messages.map((message) => message.seq), [1, 2]);
+
+  // The older clear times out. Its retry must send nothing: a newer clear owns the wire.
+  wire.pending[0].reject(new Error('No reply from the plugin.'));
+  assert.strictEqual(await older, false);
+  assert.strictEqual(wire.messages.length, 2, 'the stale retry was abandoned');
+  assert.deepStrictEqual(wire.shown, [], 'the older clear reports nothing');
+  assert.deepStrictEqual(clears.state(), { clearGen: 2, clearSeq: 2 });
+
+  wire.pending[1].resolve({ ok: true, applied: true, seq: 2 });
+  assert.strictEqual(await newer, true);
+});
+
+test('config: a stale clear reply cannot adopt a number into the newer clear', async () => {
+  const wire = heldWire();
+  const clears = makeClearHarness(wire);
+
+  const older = clears.requestCacheClear('disconnect');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(wire.messages.map((message) => message.seq), [1]);
+
+  const newer = clears.requestCacheClear('connect', 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(wire.messages.map((message) => message.seq), [1, 2]);
+
+  // PKJS answers the older one late and claims to be ahead. Nothing may escalate.
+  wire.pending[0].resolve({ ok: true, applied: false, seq: 9 });
+  assert.strictEqual(await older, false);
+  assert.deepStrictEqual(clears.state(), { clearGen: 2, clearSeq: 2 },
+    'the older reply moved no number');
+  assert.strictEqual(wire.messages.length, 2, 'no escalated resend');
+
+  wire.pending[1].resolve({ ok: true, applied: true, seq: 2 });
+  assert.strictEqual(await newer, true);
+  assert.deepStrictEqual(wire.shown, [''], 'only the newer success touches the message line');
+});
+
+test('config: an adoption on the retry still gets its own send', async () => {
+  const wire = heldWire();
+  const clears = makeClearHarness(wire);
+
+  const pending = clears.requestCacheClear('disconnect');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(wire.messages.map((message) => message.seq), [1]);
+
+  // Attempt 1 is lost, so the retry is the send that discovers PKJS's higher number.
+  wire.pending[0].reject(new Error('No reply from the plugin.'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(wire.messages.map((message) => message.seq), [1, 2]);
+
+  wire.pending[1].resolve({ ok: true, applied: false, seq: 9 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(wire.messages.map((message) => message.seq), [1, 2, 10],
+    'the adopted number still gets sent');
+
+  wire.pending[2].resolve({ ok: true, applied: true, seq: 10 });
+  assert.strictEqual(await pending, true);
+  assert.deepStrictEqual(wire.shown, [''], 'the clear is reported as done');
+});
+
+test('config: adoption never runs past three sends', async () => {
+  const wire = heldWire();
+  const clears = makeClearHarness(wire);
+
+  const pending = clears.requestCacheClear('disconnect');
+  await new Promise((resolve) => setImmediate(resolve));
+  wire.pending[0].reject(new Error('No reply from the plugin.'));
+  await new Promise((resolve) => setImmediate(resolve));
+  wire.pending[1].resolve({ ok: true, applied: false, seq: 9 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(wire.messages.length, 3);
+
+  // The third send is refused too: the clear stops and reports instead of looping.
+  wire.pending[2].resolve({ ok: true, applied: false, seq: 30 });
+  assert.strictEqual(await pending, false);
+  assert.strictEqual(wire.messages.length, 3, 'no fourth send');
+  assert.deepStrictEqual(wire.shown, ['Could not clear cached readings. Try again.']);
+});
+
+test('config: an adopted send waits while a newer clear owns the line', async () => {
+  const wire = heldWire();
+  const clears = makeClearHarness(wire);
+
+  const older = clears.requestCacheClear('disconnect');
+  await new Promise((resolve) => setImmediate(resolve));
+  const newer = clears.requestCacheClear('connect', 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(wire.messages.length, 2);
+
+  // The older clear was lost and its retry adopted PKJS's number, but a newer clear owns the
+  // line now, so the extra send must not happen.
+  wire.pending[0].reject(new Error('No reply from the plugin.'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(await older, false);
+  assert.strictEqual(wire.messages.length, 2, 'no extra send for an abandoned clear');
+
+  wire.pending[1].resolve({ ok: true, applied: true, seq: 2 });
+  assert.strictEqual(await newer, true);
+});
+
+test('config: a disconnect clears whatever the reply shape', () => {
+  const { disconnectNeedsClear } = loadHelpers('disconnectNeedsClear');
+
+  assert.strictEqual(disconnectNeedsClear({}), true, 'a bare reply still clears');
+  assert.strictEqual(disconnectNeedsClear(null), true, 'a null reply still clears');
+  assert.strictEqual(disconnectNeedsClear(undefined), true);
+  assert.strictEqual(disconnectNeedsClear({ connected: true }), true);
+  assert.strictEqual(disconnectNeedsClear({ connected: false }), true);
+  assert.strictEqual(disconnectNeedsClear({ stepGoal: 9000 }), true);
+  assert.strictEqual(disconnectNeedsClear({ error: 'nope' }), false, 'only an error holds it back');
+
+  const handler = SCRIPT.match(
+    /disconnectBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
+  assert.match(handler, /if \(disconnectNeedsClear\(reply\)\) requestCacheClear\('disconnect'\);/,
+    'the handler asks that predicate, not the connected flag');
+});
+
+test('config: a sign-in reply decides whether the phone copy is dropped', () => {
+  const { connectSucceeded } = loadHelpers('looksLikeStatus', 'connectSucceeded');
+
+  assert.strictEqual(connectSucceeded({ connected: true }), true);
+  assert.strictEqual(connectSucceeded({ connected: false }), false, 'not connected, no clear');
+  assert.strictEqual(connectSucceeded({ connected: true, error: 'nope' }), false, 'an error wins');
+  assert.strictEqual(connectSucceeded({ error: 'nope' }), false);
+  assert.strictEqual(connectSucceeded({ connected: false, stepGoal: 9000 }), false);
+  assert.strictEqual(connectSucceeded({}), false);
+  assert.strictEqual(connectSucceeded(null), false);
+});
+
+test('config: only a confirmed sign-in clears the cache', () => {
+  const handler = SCRIPT.match(/connectBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
+  assert.match(handler,
+    /if \(connectSucceeded\(reply\)\) requestCacheClear\('connect', connectStart\);/,
+    'the clear is gated on the bridge reporting a connected account');
+  assert.match(handler,
+    /if \(reply\.connected !== true\) setState\('Error', 'Sign-in did not complete\.'\);/);
+
+  const rejected = handler.slice(handler.indexOf("}, function (error) {"));
+  assert.strictEqual(rejected.includes('requestCacheClear'), false,
+    'a failed sign-in keeps whatever cache is already there');
+});
+
+test('config: the clear result has a visible line', () => {
+  assert.match(PAGE, /<p id="clearMsg" class="msg" role="status" aria-live="polite" hidden><\/p>/);
+  assert.match(SCRIPT, /var clearMsg = \$\('clearMsg'\);/);
+  assert.match(SCRIPT, /clearMsg\.textContent = text;/);
+  assert.match(SCRIPT, /clearMsg\.hidden = !text;/);
+});
+
+test('config: Save is off whenever the form is not settled', () => {
+  const { settingsSaveDisabled } = loadHelpers('settingsSaveDisabled');
+  assert.strictEqual(settingsSaveDisabled(true, false, 0), false);
+  assert.strictEqual(settingsSaveDisabled(false, false, 0), true, 'form not ready');
+  assert.strictEqual(settingsSaveDisabled(true, true, 0), true, 'edit queued');
+  assert.strictEqual(settingsSaveDisabled(true, false, 5), true, 'save in flight');
+  // The goal handler uses the same gate, so a reply cannot re-enable Save mid-save.
+  const goalBody = SCRIPT.match(/saveBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
+  assert.strictEqual(goalBody.split('settingsSaveDisabled(').length - 1, 2,
+    'both the reply and the rejection re-apply the gate');
+});
+
+test('config: a reply after the timeout leaves the failure in place', async () => {
+  const { sendTo } = loadHelpers('sendTo');
+  let release;
+  try {
+    globalThis.Pebble = {
+      sendMessage() {
+        return new Promise((resolve) => { release = resolve; });
+      },
+    };
+    const pending = sendTo('pkjs', {}, 20);
+    assert.strictEqual(await pending.then(() => 'ok', () => 'failed'), 'failed');
+    release({ ok: true });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.strictEqual(await pending.then(() => 'ok', () => 'failed'), 'failed',
+      'a late reply cannot turn the failure into success');
+  } finally {
+    delete globalThis.Pebble;
+  }
+});
+
+test('config: sendTo rejects when the bridge never answers', async () => {
+  const { sendTo } = loadHelpers('sendTo');
+  try {
+    globalThis.Pebble = { sendMessage() { return new Promise(() => {}); } };
+    await assert.rejects(sendTo('pkjs', {}, 20), /No reply from the plugin/);
+  } finally {
+    delete globalThis.Pebble;
+  }
+});
+
+test('config: an openUrl rejection falls back to the hint', async () => {
+  const { openThroughPhone } = loadHelpers('openThroughPhone');
+  const hints = [];
+  const hint = (href) => hints.push(href);
+  const url = 'https://myaccount.google.com/permissions';
+
+  openThroughPhone(url, () => Promise.resolve(true), hint);
+  await Promise.resolve();
+  assert.deepStrictEqual(hints, [], 'a resolved open shows no hint');
+
+  openThroughPhone(url, () => Promise.reject(new Error('blocked')), hint);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(hints, [url], 'a rejected open shows the hint');
+
+  openThroughPhone(url, () => { throw new Error('no opener'); }, hint);
+  assert.deepStrictEqual(hints, [url, url], 'a throwing opener shows the hint');
+});
+
+test('config: the link handler is installed before the no-bridge return', () => {
+  const handler = SCRIPT.indexOf("document.addEventListener('click'");
+  const bail = SCRIPT.indexOf('if (!hasPebble) {');
+  assert.ok(handler >= 0 && bail >= 0, 'both are present');
+  assert.ok(handler < bail, 'a page without the bridge still gets the URL hint');
+});
+
+test('config: a sync throw from sendMessage becomes a rejection', () => {
+  assert.match(SCRIPT, /pending = Pebble\.sendMessage\(target, message\);[\s\S]*?\} catch \(error\) \{[\s\S]*?return Promise\.reject\(error\);/);
+});
+
+test('config: an hourly-goal edit survives a re-render', () => {
+  assert.match(SCRIPT, /if \(document\.activeElement !== hoursGoalEl\) \{/);
+});
+
+test('config: nothing can be edited, saved or dragged before the first status reply', () => {
+  assert.match(PAGE, /<input id="goal" class="settings-input"/);
+  assert.match(SCRIPT,
+    /saveBtn\.disabled = settingsSaveDisabled\(settingsReady, settingsDirty, settingsTimer\);/);
+  assert.match(SCRIPT, /item\.draggable = settingsReady;/);
+  assert.match(SCRIPT, /if \(!item \|\| !settingsReady\) \{\n      dragIndex = -1;/);
+});
+
+test('config: an invalid hourly goal is put back, not saved as 9', () => {
+  const handler = SCRIPT.match(
+    /hoursGoalEl\.addEventListener\('change', function \(\) \{[\s\S]*?\n  \}\);/)[0];
+  assert.match(handler, /wholeInRange\(hoursGoalEl\.value, 1, 24, NaN\)/);
+  assert.match(handler, /hoursGoalEl\.value = String\(settings\.activeHoursGoal\)/);
+  assert.match(handler, /showGoalMsg\('Enter an hourly goal between 1 and 24\.'\)/);
+  assert.doesNotMatch(handler, /wholeInRange\(hoursGoalEl\.value, 1, 24, 9\)/);
+});
+
+/**
+ * The page cannot run under Node, so openableUrl is lifted out of the script and exercised on
+ * its own. Everything else about the click handler stays untested here.
+ */
+test('config: only the two Google account pages are openable URLs', () => {
+  const { openableUrl } = loadHelpers('openableUrl');
+
+  assert.strictEqual(openableUrl('https://myaccount.google.com/permissions'), true);
+  assert.strictEqual(openableUrl('https://accounts.google.com/signin/v2'), true);
+  assert.strictEqual(openableUrl('http://myaccount.google.com/permissions'), false);
+  assert.strictEqual(openableUrl('https://myaccount.google.com.evil.test/'), false);
+  assert.strictEqual(openableUrl('https://accounts.google.com@evil.test/'), false);
+  assert.strictEqual(openableUrl('https://evil.test/?next=myaccount.google.com'), false);
+  assert.strictEqual(openableUrl('javascript:open("https://myaccount.google.com")'), false);
+  assert.strictEqual(openableUrl(''), false);
+  assert.strictEqual(openableUrl(undefined), false);
+});
+
+test('config: a link click opens through the phone app only when it can', () => {
+  const { linkAction } = loadHelpers('openableUrl', 'openUrlAvailable', 'linkAction');
+  const allowed = 'https://myaccount.google.com/permissions';
+
+  try {
+    globalThis.Pebble = { openUrl() {} };
+    assert.strictEqual(linkAction(allowed, true), 'open', 'allowed URL with a bridge');
+    assert.strictEqual(linkAction('https://evil.test/', true), 'hint', 'blocked URL');
+    assert.strictEqual(linkAction('https://accounts.google.com@evil.test/', true), 'hint',
+      'blocked URL that starts with an allowed host');
+  } finally {
+    delete globalThis.Pebble;
+  }
+
+  assert.strictEqual(linkAction(allowed, true), 'hint', 'a phone app without openUrl');
+  assert.strictEqual(linkAction(allowed, false), 'hint', 'no Pebble bridge in the page');
+});
