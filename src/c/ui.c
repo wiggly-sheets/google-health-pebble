@@ -1584,6 +1584,7 @@ static void click_config(void *context) {
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
 }
 
+#if defined(PBL_TOUCH)
 void touch_event(const TouchEvent *event, void *context) {
   static int16_t start_x, start_y;
   static bool tracking;
@@ -1624,7 +1625,7 @@ void touch_event(const TouchEvent *event, void *context) {
   }
 }
 
-// Some platforms compile touch_service_subscribe down to (0).
+#endif
 
 // ---------------------------------------------------------------- app
 
@@ -1653,7 +1654,9 @@ void ui_init(void) {
   window_set_click_config_provider(s_window, click_config);
   battery_state_service_subscribe(battery_handler);
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
+#if defined(PBL_TOUCH)
   (void)touch_service_subscribe(touch_event, NULL);
+#endif
   window_stack_push(s_window, true);
 }
 
@@ -1661,7 +1664,9 @@ void ui_deinit(void) {
   beat_stop();
   tick_timer_service_unsubscribe();
   battery_state_service_unsubscribe();
+#if defined(PBL_TOUCH)
   (void)touch_service_unsubscribe();
+#endif
   window_destroy(s_window);
   s_window = NULL;
 }
