@@ -73,11 +73,19 @@ static void offset_label(int offset, bool short_form, char *out, size_t size) {
     snprintf(out, size, "Yesterday");
     return;
   }
-  time_t at = time(NULL) - (time_t)offset * 86400;
-  struct tm *local = localtime(&at);
+  time_t now = time(NULL);
+  struct tm *local = localtime(&now);
   if (local) {
-    strftime(out, size, short_form ? "%a" : "%a %d", local);
-  } else if (short_form) {
+    struct tm day = *local;
+    day.tm_mday -= offset;
+    time_t shifted = mktime(&day);
+    struct tm *then = shifted != (time_t)-1 ? localtime(&shifted) : NULL;
+    if (then) {
+      strftime(out, size, short_form ? "%a" : "%a %d", then);
+      return;
+    }
+  }
+  if (short_form) {
     snprintf(out, size, "-%d", offset);
   } else {
     snprintf(out, size, "%d days ago", offset);

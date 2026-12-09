@@ -2135,6 +2135,10 @@ static void window_load(Window *window) {
 }
 
 static void window_unload(Window *window) {
+#if PAGE_ANIMATION
+  transition_stop();
+#endif
+  beat_stop();
   layer_destroy(s_canvas);
   s_canvas = NULL;
 #if PAGE_ANIMATION

@@ -725,6 +725,9 @@ function clearPayload() {
   var payload = emptyPayload();
   payload.Status = 'auth';
   payload.StatusDetail = detailFor('DISCONNECTED');
+  // Disconnect clears the watch's workout copy too: an empty (count 0) blob.
+  payload.WatchBlob = [1, 0];
+  for (var i = 0; i < 28; i += 1) payload.WatchBlob.push(0);
   return payload;
 }
 

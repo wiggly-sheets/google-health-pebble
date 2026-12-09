@@ -145,6 +145,13 @@ function civilDate(ms, offsetDays) {
   return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
 }
 
+/** Civil YYYY-MM-DD offset by whole local days; absolute-millisecond offsets land on the wrong civil date across DST. */
+function civilDateString(ms, offsetDays) {
+  var date = new Date(ms);
+  date.setDate(date.getDate() + (offsetDays || 0));
+  return localDate(date.getTime());
+}
+
 /** A whole number inside [min, max], or the fallback. */
 function wholeInRange(value, min, max, fallback) {
   var number = Number(value);
@@ -891,8 +898,8 @@ function customTokenBundle(message) {
 }
 
 function sleepQuery(now) {
-  var filter = 'sleep.interval.civil_end_time >= "' + localDate(now - 6 * DAY_MS) +
-    '" AND sleep.interval.civil_end_time < "' + localDate(now + DAY_MS) + '"';
+  var filter = 'sleep.interval.civil_end_time >= "' + civilDateString(now, -6) +
+    '" AND sleep.interval.civil_end_time < "' + civilDateString(now, 1) + '"';
   return '/v4/users/me/dataTypes/sleep/dataPoints:reconcile?filter=' +
     encodeURIComponent(filter) + '&pageSize=25';
 }
@@ -916,20 +923,20 @@ function heartSeriesQuery(now) {
 }
 
 function restingHeartRateQuery(now) {
-  var filter = 'daily_resting_heart_rate.date >= "' + localDate(now - 6 * DAY_MS) + '"';
+  var filter = 'daily_resting_heart_rate.date >= "' + civilDateString(now, -6) + '"';
   return '/v4/users/me/dataTypes/daily-resting-heart-rate/dataPoints?filter=' +
     encodeURIComponent(filter) + '&pageSize=7';
 }
 
 function spo2Query(now) {
-  var filter = 'daily_oxygen_saturation.date >= "' + localDate(now - 6 * DAY_MS) + '"';
+  var filter = 'daily_oxygen_saturation.date >= "' + civilDateString(now, -6) + '"';
   return '/v4/users/me/dataTypes/daily-oxygen-saturation/dataPoints?filter=' +
     encodeURIComponent(filter) + '&pageSize=1';
 }
 
 function sleepTemperatureQuery(now) {
   var filter = 'daily_sleep_temperature_derivations.date >= "' +
-    localDate(now - 6 * DAY_MS) + '"';
+    civilDateString(now, -6) + '"';
   return '/v4/users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints?filter=' +
     encodeURIComponent(filter) + '&pageSize=1';
 }
@@ -1728,7 +1735,7 @@ async function loadSummary(token, now, settings, epoch) {
   var workouts = parseWorkouts(bodies[EXERCISE_INDEX]);
   var forecast = parseForecast(
       [bodies[FORECAST_INDEX], bodies[FORECAST_INDEX + 1], bodies[FORECAST_INDEX + 2]], now);
-  saveWatchBlob(workouts, forecast, now);
+  if (!accountChanged(epoch)) saveWatchBlob(workouts, forecast, now);
   // Fallback provenance follows the reading that is actually shown, never a device on a
   // point that carried no value. It is a display string, so it takes the 20-character cap.
   var vitalsSource = '';
