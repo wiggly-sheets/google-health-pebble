@@ -168,18 +168,14 @@ void workouts_draw(GContext *ctx, Layout layout) {
     y += layout.line_small;
   }
 
-#if CAP_WORKOUT_OVERLAY && !PBL_PLATFORM_APLITE
   int hint_top = inner.origin.y + inner.size.h - layout.line_small;
   if (y < hint_top) {
     text_box(ctx, "Hold Select for the week", small,
              GRect(x, hint_top, w, layout.line_small), ui_muted());
   }
-#endif
 }
 
 /** One list row: inverted while selected. */
-#if CAP_WORKOUT_OVERLAY
-
 static void draw_row(GContext *ctx, GRect row, const char *text, GFont font, bool selected) {
   if (selected) {
     graphics_context_set_fill_color(ctx, ui_ink());
@@ -222,7 +218,6 @@ static void draw_list(GContext *ctx, Layout layout) {
   }
 }
 
-#if !PBL_PLATFORM_APLITE
 /** One "Label value" detail line; returns the next y. */
 static int kv_line(GContext *ctx, Layout layout, int x, int y, int w, GFont font,
                    const char *label, const char *value) {
@@ -278,53 +273,8 @@ static void draw_detail(GContext *ctx, Layout layout) {
   }
 }
 
-#else
-/* Lean detail for Aplite: same lines as the full view, drawn as plain rows. */
-static void draw_detail(GContext *ctx, Layout layout) {
-  const uint8_t *record = visible_session(s_sel);
-  GRect inner = layout.inner;
-  int x = inner.origin.x;
-  int w = inner.size.w;
-  int y = inner.origin.y;
-  GFont small = small_font(layout.big);
-  if (!record) {
-    text_box(ctx, "No workouts", body_font(layout.big, layout.tight), inner, ui_muted());
-    return;
-  }
-  text_box(ctx, session_name(record), body_font(layout.big, layout.tight),
-           GRect(x, y, w, layout.line_body + 6), ui_ink());
-  y += layout.line_body + 8;
-  char clock[8];
-  char line[40];
-  offset_label(session_day(record), false, line, sizeof(line));
-  session_clock(session_start(record), clock, sizeof(clock));
-  snprintf(line + strlen(line), sizeof(line) - strlen(line), " \xC2\xB7 %s", clock);
-  draw_row(ctx, GRect(x, y, w, layout.line_small), line, small, false);
-  y += layout.line_small;
-  char length[12];
-  session_length(session_minutes(record), length, sizeof(length));
-  for (int kind = 0; kind < 4; kind++) {
-    if (kind == 0) {
-      snprintf(line, sizeof(line), "Time %s", length);
-    } else if (kind == 1) {
-      if (session_metres(record) <= 0) continue;
-      char distance[16];
-      format_distance(distance, sizeof(distance), session_metres(record), true);
-      snprintf(line, sizeof(line), "Distance %s", distance);
-    } else if (kind == 2) {
-      if (session_calories(record) <= 0) continue;
-      snprintf(line, sizeof(line), "Calories %d", session_calories(record));
-    } else {
-      if (session_hr(record) <= 0) continue;
-      snprintf(line, sizeof(line), "Avg HR %d bpm", session_hr(record));
-    }
-    draw_row(ctx, GRect(x, y, w, layout.line_small), line, small, false);
-    y += layout.line_small;
-  }
-}
-#endif  // detail view: full above, lean on Aplite
 
-#if !PBL_PLATFORM_APLITE
+
 static void draw_forecast(GContext *ctx, Layout layout) {
   if (!workout_forecast()) return;
   GRect inner = layout.inner;
@@ -352,7 +302,6 @@ static void draw_forecast(GContext *ctx, Layout layout) {
     draw_row(ctx, box, text, small, day == s_sel);
   }
 }
-#endif
 
 void overlay_draw(GContext *ctx, Layout layout) {
   switch (s_overlay) {
@@ -362,11 +311,9 @@ void overlay_draw(GContext *ctx, Layout layout) {
     case OVERLAY_DETAIL:
       draw_detail(ctx, layout);
       break;
-#if !PBL_PLATFORM_APLITE
     case OVERLAY_FORECAST:
       draw_forecast(ctx, layout);
       break;
-#endif
     default:
       break;
   }
@@ -403,11 +350,7 @@ bool overlay_is_open(void) {
 
 /** Up/Down inside the browser moves the selection; the page never changes there. */
 void overlay_move(int delta) {
-#if !PBL_PLATFORM_APLITE
   int count = s_overlay == OVERLAY_FORECAST ? WORKOUT_DAYS : visible_count();
-#else
-  int count = visible_count();
-#endif
   if (count <= 0) return;
   s_sel += delta;
   if (s_sel < 0) s_sel = 0;
@@ -439,12 +382,10 @@ bool overlay_handle_key(ButtonId button, bool on_workouts_page) {
         overlay_back_to_list();
         return true;
       }
-#if !PBL_PLATFORM_APLITE
       if (s_overlay == OVERLAY_FORECAST) {
         overlay_open_list(WORKOUT_DAYS - 1 - s_sel);
         return true;
       }
-#endif
       if (on_workouts_page && workout_count() > 0) {
         overlay_open_list(-1);
         return true;
@@ -465,7 +406,6 @@ bool overlay_handle_key(ButtonId button, bool on_workouts_page) {
   }
 }
 
-#if !PBL_PLATFORM_APLITE
 static bool forecast_has_data(void) {
   const uint8_t *forecast = workout_forecast();
   if (!forecast) return false;
@@ -474,13 +414,8 @@ static bool forecast_has_data(void) {
   }
   return false;
 }
-#endif
 
 bool overlay_handle_long_select(void) {
-#if PBL_PLATFORM_APLITE
-  // No forecast view on Aplite: the seven rows stay in the blob, unshown.
-  return false;
-#else
   if (!workout_forecast()) return false;
   // An empty count-0 blob (after disconnect) carries zero rows; no week to browse.
   if (workout_count() == 0 && !forecast_has_data()) return false;
@@ -488,36 +423,5 @@ bool overlay_handle_long_select(void) {
   s_sel = WORKOUT_DAYS - 1;
   ui_redraw();
   return true;
-#endif
 }
-
-#else
-
-// Aplite's 24 KiB segment cannot hold the browser; the page still shows the week and latest session.
-void overlay_draw(GContext *ctx, Layout layout) {
-  (void)ctx;
-  (void)layout;
-}
-
-bool overlay_is_open(void) {
-  return false;
-}
-
-void overlay_reset(void) {}
-
-void overlay_move(int delta) {
-  (void)delta;
-}
-
-bool overlay_handle_key(ButtonId button, bool on_workouts_page) {
-  (void)button;
-  (void)on_workouts_page;
-  return false;
-}
-
-bool overlay_handle_long_select(void) {
-  return false;
-}
-
-#endif
 

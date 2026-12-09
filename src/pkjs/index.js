@@ -234,6 +234,16 @@ function normalizeMetrics(raw) {
   return metrics;
 }
 
+/** The watch model, so a page the watch cannot draw is never sent to it. */
+function watchPlatform() {
+  try {
+    var watch = Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
+    return watch && watch.platform ? watch.platform : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 /** EnabledMask bit order follows METRIC_KEYS. */
 function metricsMask(metrics) {
   var mask = 0;
@@ -252,6 +262,7 @@ function settingsPayload() {
   for (var i = 0; i < settings.pages.length; i += 1) {
     var id = settings.pages[i];
     if (id === 'overview' || settings.hiddenPages.indexOf(id) >= 0) continue;
+    if (id === 'battery' && watchPlatform() === 'aplite') continue;
     order += PAGE_LETTER[id];
   }
   var payload = {

@@ -162,11 +162,11 @@ test('settings: a four-page order saved before the Battery page upgrades in plac
     'OSHTBW');
 });
 
-test('settings: an Aplite watch gets the same page order as every other watch', () => {
+test('settings: an Aplite watch gets the page order without Battery', () => {
   global.Pebble = { getActiveWatchInfo: () => ({ platform: 'aplite' }) };
   try {
-    assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHBW');
-    assert.strictEqual(health.pageOrderText({ ...DEFAULTS, hiddenPages: ['sleep'] }), 'OTHBW');
+    assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHW');
+    assert.strictEqual(health.pageOrderText({ ...DEFAULTS, hiddenPages: ['sleep'] }), 'OTHW');
   } finally {
     delete global.Pebble;
   }

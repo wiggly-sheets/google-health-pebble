@@ -71,8 +71,8 @@ var FORECAST_INDEX = 19;
 // Request index -> the gh.settings.metrics keys it produces. An empty list always runs: the
 // hourly heart line feeds the Heart page, which always draws. Indices 17 (exercise), 18
 // (battery) and 19-21 (forecast) are also always-run: the watch blob needs all of them.
-// Exception: on Aplite the phone skips 19-21 (the overlay is compiled out there) and
-// sends zeroed forecast rows, which still satisfy the blob layout. Battery runs everywhere.
+// Exception: on Aplite the phone skips 18 (the Battery page is compiled out there);
+// the forecast runs on every model.
 var REQUEST_METRICS = [
   [],
   ['active_zone_minutes'],
@@ -325,6 +325,7 @@ function watchPlatform() {
 function pageOrderText(settings) {
   var hidden = hiddenPageList(settings.hiddenPages);
   var pages = pageList(settings.pages).filter(function (id) {
+    if (id === 'battery' && watchPlatform() === 'aplite') return false;
     return id === 'overview' || hidden.indexOf(id) < 0;
   });
   return pages.map(function (id) { return PAGE_LETTER[id]; }).join('');
@@ -1644,15 +1645,15 @@ async function loadSummary(token, now, settings, epoch) {
   // Once availability is known, a metric the user turned off is not requested at all. An
   // undefined metrics object is the first run, which fetches everything so detection works.
   var metrics = settings && settings.metrics ? settings.metrics : null;
-  // Aplite compiles out the workout overlay, so the forecast requests buy nothing there: the
-  // forecast bodies stay null and packWatchBlob zero-fills the rows, which keeps the blob valid
-  // for the Workouts page it still draws. Battery runs on every model.
+  // Aplite compiles out the Battery page, so its request buys nothing there and the battery
+  // fields keep their stored values. The forecast runs on every model: the blob needs its
+  // seven rows, and the session browser fits on Aplite alongside the forecast view.
   var aplite = watchPlatform() === 'aplite';
   var wanted = [];
   plan.forEach(function (request, index) {
     var gates = REQUEST_METRICS[index];
     var gated = index >= CORE || GATED_CORE.indexOf(index) >= 0;
-    if (aplite && index >= FORECAST_INDEX) return;
+    if (aplite && index === BATTERY_INDEX) return;
     if (gated && gates.length && metrics &&
       !gates.some(function (key) { return metrics[key] === true; })) return;
     wanted.push(index);

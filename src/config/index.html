@@ -140,7 +140,7 @@
   <section class="card" aria-labelledby="pagesTitle">
     <h2 id="pagesTitle">Pages</h2>
     <p class="hint">Overview is always first. Turn the other pages on or off, and drag or use the arrows to order them.</p>
-    <p id="capsNote" class="hint" hidden>This watch model has a reduced set: fixed appearance, and no forecast view. Its memory cannot hold the rest.</p>
+    <p id="capsNote" class="hint" hidden>This watch model has a reduced set: fixed appearance, and no Battery page. Its memory cannot hold the rest.</p>
     <ul id="pageList" class="pages"></ul>
   </section>
 
@@ -616,6 +616,7 @@
 
     pageList.textContent = '';
     settings.pages.forEach(function (id, index) {
+      if (platform === 'aplite' && id === 'battery') return;
       var off = settings.hiddenPages.indexOf(id) >= 0;
       var item = document.createElement('li');
       item.className = off ? 'page-item page-off' : 'page-item';

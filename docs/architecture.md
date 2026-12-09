@@ -123,7 +123,7 @@ Rules:
   `WatchBlob`) is ~910 bytes on the error-replay path (~863 bytes on the data path), inside the 1024 ask. Check
   `app_message_inbox_size_maximum()` and `heap_bytes_free()` on the Aplite emulator before
   shrinking the inbox to 512 bytes.
-- `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Every model draws the Battery page, so `B` goes to all of them. `Flags` packs the display
+- `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Aplite compiles the Battery page out, so `B` is dropped for it. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
@@ -165,9 +165,9 @@ RAM for it in the summary record.
   per day for seven days (steps, active minutes, average heart rate). `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
-  fixed appearance and no forecast view; Overview rows, the heartbeat animation, the
-  Battery page and the session browser fit beside the rest (LTO on Aplite made the room;
-  the browser is lean there, plain detail rows and no forecast). The
+  fixed appearance and no Battery page; Overview rows, the heartbeat animation, the
+  session browser and the weekly forecast fit beside the rest (LTO on Aplite made the room).
+  The
   Workouts page and its data stay. Every other platform has the full set. The settings page
   reads the watch model from the status reply and hides the controls that model cannot use.
 - `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user
