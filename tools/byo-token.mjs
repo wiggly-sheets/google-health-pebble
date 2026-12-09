@@ -11,7 +11,7 @@
 // --port <n> changes the loopback port, --no-open prints the URL without opening a browser.
 
 import { createServer } from 'node:http';
-import { chmodSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, openSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
@@ -77,9 +77,21 @@ function finish(code, error) {
       note: 'Paste these into Pebble Health Connect settings. Treat them like a password.',
     };
     if (out) {
-      try { chmodSync(out, 0o600); } catch (e) {}  // tighten an existing file before writing
-      writeFileSync(out, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
-      chmodSync(out, 0o600);  // mode only applies when the file is created; tighten existing ones too
+      let fd;
+      try {
+        // O_NOFOLLOW refuses a symlink instead of writing the token through it; the
+        // fchmod tightens a pre-existing file before any bytes land.
+        fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+      } catch (e) {
+        console.error('Could not open ' + out + ' for writing: ' + e.message);
+        process.exit(1);
+      }
+      try {
+        fchmodSync(fd, 0o600);
+        writeFileSync(fd, JSON.stringify(result, null, 2) + '\n');
+      } finally {
+        closeSync(fd);
+      }
       console.log('Wrote ' + out + '. Keep it private; delete it after pasting.');
     } else {
       console.log(JSON.stringify(result, null, 2));

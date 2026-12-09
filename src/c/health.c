@@ -164,6 +164,16 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   bool status_ok = false;
   Tuple *tuple;
 
+  // Look/overview values are normalized below and compared with this snapshot, so a message
+  // that only restates them (or that Aplite resets in sanitize) does not rewrite storage.
+  uint8_t look_before[4];  // theme, accent, text size, font
+  char overview_before[sizeof(s_summary.overview_rows)];
+  look_before[0] = s_summary.theme;
+  look_before[1] = s_summary.accent;
+  look_before[2] = s_summary.text_size;
+  look_before[3] = s_summary.font;
+  memcpy(overview_before, s_summary.overview_rows, sizeof(overview_before));
+
   // Look and overview-row settings parse unguarded on every platform; storage_sanitize()
   // below resets them where the platform compiles the feature out, so Aplite behavior matches.
   // Every metric value uses a sentinel for "no reading": -1, or INT16_MIN for the signed
@@ -194,11 +204,9 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if (read_number(iter, MESSAGE_KEY_TextSize, 0, 2, false, &value)) {
     s_summary.text_size = (uint8_t)value;
-    touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_Font, 0, 2, false, &value)) {
     s_summary.font = (uint8_t)value;
-    touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_ActiveHours, 0, LIMIT_ACTIVE_HOURS, true, &value)) {
     s_summary.active_hours = (int8_t)value;
@@ -356,7 +364,6 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
       strlen(tuple->value->cstring) <= 7 && storage_valid_overview_rows(tuple->value->cstring)) {
     snprintf(s_summary.overview_rows, sizeof(s_summary.overview_rows), "%s",
              tuple->value->cstring);
-    touched = true;
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_WatchBlob)) && tuple->type == TUPLE_BYTE_ARRAY) {
     if (workout_apply(tuple->value->data, tuple->length)) blob_touched = true;
@@ -380,11 +387,9 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if (read_number(iter, MESSAGE_KEY_Theme, 0, 2, false, &value)) {
     s_summary.theme = (uint8_t)value;
-    touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_Accent, 0, 5, false, &value)) {
     s_summary.accent = (uint8_t)value;
-    touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_Swipe, 0, 2, false, &value)) {
     s_summary.swipe = (uint8_t)value;
@@ -396,6 +401,16 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if (read_number(iter, MESSAGE_KEY_Units, 0, 2, false, &value)) {
     s_summary.units = (uint8_t)value;
+    touched = true;
+  }
+  // Normalize once at the boundary, before the early return: the look/overview fields are
+  // the only ones compared afterwards, so a set sanitize merely resets (Aplite) or restates
+  // does not count as a change and skips the persist below.
+  storage_sanitize(&s_summary);
+  if (!touched &&
+      (s_summary.theme != look_before[0] || s_summary.accent != look_before[1] ||
+       s_summary.text_size != look_before[2] || s_summary.font != look_before[3] ||
+       memcmp(overview_before, s_summary.overview_rows, sizeof(overview_before)) != 0)) {
     touched = true;
   }
   if (!touched && !blob_touched) return;
@@ -429,9 +444,6 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.series_day = (int32_t)s_series_day;
 
     updating_clear();
-    // Normalize once at the boundary: on Aplite the look/overview values reset here, so the
-    // in-memory record matches the stored one instead of per-field guards in this parser.
-    storage_sanitize(&s_summary);
     storage_save(&s_summary);
   } else {
     updating_clear();

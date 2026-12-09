@@ -221,8 +221,7 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
 - LECO is digits only for the same reason; small figures step down for five digits.
 - Touch cannot be injected in the emulator, so swipes are verified on hardware only; buttons
   run the same handlers and are the tested path. The app reads raw `touch_event` swipes rather
-  than the SDK 4.33 recognizers: with `non_navigational` events ignored, the first swipe after
-  idle is swallowed. Migrating is optional while buttons cover touch watches.
+  than the SDK 4.33 recognizers: with `non_navigational` events ignored, a swipe delivered that way is dropped. Migrating is optional while buttons cover touch watches.
 - `dark_mode_service` exists only on SDK 0.1.19 with firmware 4.48.1, and using it is unsafe
   for one PBW that also serves legacy watches, so theme auto stays dark. SDK 4.44 has no
   appearance API.

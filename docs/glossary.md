@@ -156,7 +156,7 @@ from `UpdatedAt`; the plugin sends `status: stale` when a core metric failed.
 its own must call `window_set_touch_bridge_disabled(window, true)` itself or the system
 consumes touches first; pan is not bridge-mapped. This app does neither: it reads raw
 `touch_event` swipes via `touch_service_subscribe` and ignores non-navigational events, so
-the first swipe after idle is swallowed; buttons run the same handlers, so migration is
+a swipe delivered as a non-navigational event is dropped; buttons run the same handlers, so migration is
 optional.
 
 **VO2 max** — Cardio fitness estimate in tenths of ml/kg/min, for example 442 for 44.2.

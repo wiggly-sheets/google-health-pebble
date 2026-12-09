@@ -402,8 +402,19 @@ bool overlay_handle_key(ButtonId button, bool on_workouts_page) {
   }
 }
 
+static bool forecast_has_data(void) {
+  const uint8_t *forecast = workout_forecast();
+  if (!forecast) return false;
+  for (size_t i = 0; i < WORKOUT_FORECAST_BYTES; i++) {
+    if (forecast[i]) return true;
+  }
+  return false;
+}
+
 bool overlay_handle_long_select(void) {
   if (!workout_forecast()) return false;
+  // An empty count-0 blob (after disconnect) carries zero rows; no week to browse.
+  if (workout_count() == 0 && !forecast_has_data()) return false;
   s_overlay = OVERLAY_FORECAST;
   s_sel = WORKOUT_DAYS - 1;
   ui_redraw();

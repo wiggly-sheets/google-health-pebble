@@ -120,7 +120,7 @@ Rules:
   unchecked and no `inbox_dropped` handler is registered. Guaranteed minimums are 124 bytes
   inbox / 636 bytes outbox; larger asks can fail with `APP_MSG_OUT_OF_MEMORY`. The worst
   payload (52 declared keys; ~50 in the worst inbound message, plus a 240-byte
-  `WatchBlob`) is ~895 bytes, inside the 1024 ask. Check
+  `WatchBlob`) is ~910 bytes on the error-replay path (~863 bytes on the data path), inside the 1024 ask. Check
   `app_message_inbox_size_maximum()` and `heap_bytes_free()` on the Aplite emulator before
   shrinking the inbox to 512 bytes.
 - `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. A watch that cannot draw the Battery page (Aplite) is never sent `B`; its order is at most `OTSHW`. `Flags` packs the display

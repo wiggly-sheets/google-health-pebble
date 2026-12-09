@@ -151,6 +151,11 @@ static void check_fields_cover_summary(void) {
   uint8_t covered[sizeof(Summary)];
   memset(covered, 0, sizeof(covered));
   for (size_t i = 0; i < listed; i++) {
+    if (FIELDS[i].offset + FIELDS[i].size > sizeof(Summary)) {
+      printf("FAIL: FIELDS[%zu] span runs past sizeof(Summary)\n", i);
+      failures++;
+      continue;
+    }
     for (size_t b = 0; b < FIELDS[i].size; b++) covered[FIELDS[i].offset + b]++;
   }
   for (size_t b = 0; b < sizeof(Summary); b++) {
