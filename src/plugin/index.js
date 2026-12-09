@@ -246,6 +246,16 @@ function saveDevices(names) {
   } catch (e) {}
 }
 
+/** Remember a device name seen in a reading, so settings can offer it. */
+function addDevice(name) {
+  if (!name) return;
+  var names = readDevices();
+  if (names.indexOf(name) >= 0) return;
+  names.push(name);
+  names.sort();
+  saveDevices(names);
+}
+
 // ---------------------------------------------------------------- cache
 
 /** Keyed by date and heart device so a payload filtered for another device is never served. */
@@ -1173,6 +1183,9 @@ if (typeof Pebble !== 'undefined') {
     var key = cacheKey(now, settings.heartDevice);
     var cached = getCached(key, now, false);
     if (cached) {
+      // Cached readings skip the API, so remember the devices they came from here.
+      addDevice(cached.values.heartSource);
+      addDevice(cached.values.restingSource);
       // The goal is rebuilt from its current setting; the readings are as cached.
       var age = now - cached.updatedAtMs;
       var cachedStatus = age > STALE_MS ? 'stale' : 'ok';
@@ -1239,6 +1252,18 @@ if (typeof Pebble !== 'undefined') {
       connected = (await secureItem(TOKEN_KEY)).length > 0;
     } catch (e) {}
     var expiresAt = Number(localStorage.getItem(EXPIRES_KEY));
+    // Settings can be opened before the first refresh, leaving the device list empty.
+    // One heart sample list fills it; the result is remembered for next time.
+    if (connected && !readDevices().length) {
+      try {
+        var token = await ensureAccessToken();
+        if (token) {
+          var result = await apiRequest(token, 'GET', heartRateQuery(Date.now()));
+          var names = result.ok ? collectDevices(result.json) : [];
+          if (names.length) saveDevices(names);
+        }
+      } catch (e) {}
+    }
     return {
       connected: connected,
       expiresAt: isFinite(expiresAt) && expiresAt > 0 ? expiresAt : null,
