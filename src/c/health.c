@@ -157,6 +157,8 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   bool status_ok = false;
   Tuple *tuple;
 
+  // Look and overview-row settings parse unguarded on every platform; storage_sanitize()
+  // below resets them where the platform compiles the feature out, so Aplite behavior matches.
   // Every metric value uses a sentinel for "no reading": -1, or INT16_MIN for the signed
   // temperature delta. A value outside its range is dropped and the stored one survives.
   if (read_number(iter, MESSAGE_KEY_Steps, 0, LIMIT_STEPS, true, &value)) {
@@ -181,6 +183,14 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if (read_number(iter, MESSAGE_KEY_ZonePeak, 0, LIMIT_MINUTES, true, &value)) {
     s_summary.zone_peak = (int16_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_TextSize, 0, 2, false, &value)) {
+    s_summary.text_size = (uint8_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Font, 0, 2, false, &value)) {
+    s_summary.font = (uint8_t)value;
     touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_ActiveHours, 0, LIMIT_ACTIVE_HOURS, true, &value)) {
@@ -335,6 +345,12 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     touched = true;
   }
 #endif
+  if ((tuple = dict_find(iter, MESSAGE_KEY_OverviewRows)) && tuple->type == TUPLE_CSTRING &&
+      strlen(tuple->value->cstring) <= 7 && storage_valid_overview_rows(tuple->value->cstring)) {
+    snprintf(s_summary.overview_rows, sizeof(s_summary.overview_rows), "%s",
+             tuple->value->cstring);
+    touched = true;
+  }
   if ((tuple = dict_find(iter, MESSAGE_KEY_WatchBlob)) && tuple->type == TUPLE_BYTE_ARRAY) {
     if (workout_apply(tuple->value->data, tuple->length)) touched = true;
   }
@@ -353,6 +369,14 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if (read_number(iter, MESSAGE_KEY_Flags, 0, 0x0F, false, &value)) {
     s_summary.flags = (uint8_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Theme, 0, 2, false, &value)) {
+    s_summary.theme = (uint8_t)value;
+    touched = true;
+  }
+  if (read_number(iter, MESSAGE_KEY_Accent, 0, 5, false, &value)) {
+    s_summary.accent = (uint8_t)value;
     touched = true;
   }
   if (read_number(iter, MESSAGE_KEY_Swipe, 0, 2, false, &value)) {
