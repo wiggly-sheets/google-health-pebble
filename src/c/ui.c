@@ -2011,8 +2011,7 @@ static void beat_sync(void) {
   }
   if (bpm > 200) bpm = 200;
 #if CAP_HEARTBEAT
-  // The beat redraws the whole page twice per heartbeat; on Aplite that frame cost is the
-  // battery-expensive part, so the heart icon stays at one size there.
+  // The beat redraws the whole page twice per heartbeat, including on Aplite.
   if (s_beat_bpm != bpm) {
     if (s_beat_timer) {
       app_timer_cancel(s_beat_timer);

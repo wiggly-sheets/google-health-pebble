@@ -811,6 +811,7 @@ test('config: an Aplite watch hides the appearance settings and the Battery page
   assert.match(SCRIPT, /platform === 'aplite'/);
   assert.match(SCRIPT, /if \(platform === 'aplite' && id === 'battery'\) return;/);
   assert.match(SCRIPT, /lookFields.hidden = limited;/);
+  assert.doesNotMatch(SCRIPT, /overviewCard.hidden/);
 });
 
 test('config: workouts are requested and grouped by day', () => {
