@@ -111,7 +111,7 @@ Rules:
   three from its own error mapping.
 - Settings keys ride with every payload, so a watch restart restores the layout before any
   reading arrives. PKJS sends them alone when it has no cached data.
-- `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. `Flags` packs the display
+- `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. A watch that cannot draw the Battery page (Aplite) is never sent `B`; its order is at most `OTSHW`. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing

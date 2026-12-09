@@ -33,8 +33,8 @@ var LAST_MESSAGE_KEY = 'gh.lastAppMessage';
 // The packed workout bytes PKJS forwards; written by each fetch, cleared with the account.
 var WATCH_BLOB_KEY = 'gh.watchBlob';
 
-var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery'];
-var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B' };
+var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
+var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' };
 // A stored order saved before the Battery page existed, or one naming an unknown page.
 var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
 // Overview rows, in default order: Steps, Sleep, Heart, Active minutes, Active hours, Floors.
@@ -198,15 +198,19 @@ function saneDate(year, month, day) {
 
 // ---------------------------------------------------------------- settings
 
-/** An order saved before the Battery page existed gets it appended, not reset. */
+/** An order saved before Battery or Workouts existed gets the new pages appended. */
 function upgradePages(pages) {
-  if (!Array.isArray(pages) || pages.length !== LEGACY_PAGE_IDS.length) return pages;
+  if (!Array.isArray(pages)) return pages;
+  var known = null;
+  if (pages.length === LEGACY_PAGE_IDS.length) known = LEGACY_PAGE_IDS;
+  else if (pages.length === PAGE_IDS.length - 1) known = PAGE_IDS.slice(0, -1);
+  if (!known) return pages;
   var seen = {};
   for (var i = 0; i < pages.length; i += 1) {
-    if (LEGACY_PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
+    if (known.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
     seen[pages[i]] = true;
   }
-  return pages.concat(['battery']);
+  return pages.concat(PAGE_IDS.slice(pages.length));
 }
 
 /** The stored page order upgraded and forced to start at Overview, or the default. */
@@ -293,10 +297,22 @@ function writeSettings(settings) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(settings)));
 }
 
+/** The watch model, so a page the watch cannot draw is never sent to it. */
+function watchPlatform() {
+  try {
+    var watch = Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
+    return watch && watch.platform ? watch.platform : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 /** "O" plus the enabled pages in order. Overview is always first, and never hidden. */
 function pageOrderText(settings) {
+  var limited = watchPlatform() === 'aplite';
   var hidden = hiddenPageList(settings.hiddenPages);
   var pages = pageList(settings.pages).filter(function (id) {
+    if (limited && id === 'battery') return false;
     return id === 'overview' || hidden.indexOf(id) < 0;
   });
   return pages.map(function (id) { return PAGE_LETTER[id]; }).join('');

@@ -55,7 +55,7 @@ function tokenValues(items) {
 }
 
 const DEFAULTS = {
-  pages: ['overview', 'today', 'sleep', 'heart', 'battery'],
+  pages: ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'],
   hiddenPages: [],
   dots: true,
   time: true,
@@ -113,7 +113,7 @@ test('settings: each invalid field falls back without resetting the others', () 
     accent: 'blue',
     heartDevice: '  Fitbit Air  ',
   });
-  assert.deepStrictEqual(settings.pages, ['overview', 'heart', 'sleep', 'today', 'battery']);
+  assert.deepStrictEqual(settings.pages, ['overview', 'heart', 'sleep', 'today', 'battery', 'workouts']);
   assert.strictEqual(settings.dots, false);
   assert.strictEqual(settings.time, true);
   assert.strictEqual(settings.battery, true);
@@ -127,17 +127,17 @@ test('settings: each invalid field falls back without resetting the others', () 
 test('settings: pages must be exactly the five ids, each once', () => {
   assert.deepStrictEqual(health.normalizeSettings({}).pages, DEFAULTS.pages);
   assert.deepStrictEqual(
-    health.normalizeSettings({ pages: ['battery', 'heart', 'today', 'overview', 'sleep'] }).pages,
-    ['overview', 'battery', 'heart', 'today', 'sleep']);
+    health.normalizeSettings({ pages: ['battery', 'heart', 'today', 'overview', 'sleep', 'workouts'] }).pages,
+    ['overview', 'battery', 'heart', 'today', 'sleep', 'workouts']);
 
   for (const pages of [
     ['overview', 'today', 'sleep'],
     ['overview', 'today', 'sleep', 'heart', 'overview'],
     ['overview', 'today', 'sleep', 'heart', 'sleep'],
     ['overview', 'today', 'sleep', 'steps'],
-    ['overview', 'today', 'sleep', 'heart', 'battery', 'battery'],
-    ['overview', 'today', 'sleep', 'steps', 'battery'],
-    'OTSHB',
+    ['overview', 'today', 'sleep', 'heart', 'battery', 'battery', 'workouts'],
+    ['overview', 'today', 'sleep', 'steps', 'battery', 'workouts'],
+    'OTSHBW',
   ]) {
     assert.deepStrictEqual(health.normalizeSettings({ pages }).pages, DEFAULTS.pages);
   }
@@ -147,31 +147,42 @@ test('settings: a four-page order saved before the Battery page upgrades in plac
   // Appended, never reset: the user's own arrangement survives.
   assert.deepStrictEqual(
     health.normalizeSettings({ pages: ['sleep', 'heart', 'overview', 'today'] }).pages,
-    ['overview', 'sleep', 'heart', 'today', 'battery']);
+    ['overview', 'sleep', 'heart', 'today', 'battery', 'workouts']);
   assert.deepStrictEqual(health.normalizeSettings({ pages: ['today', 'overview', 'sleep', 'heart'] }).pages,
-    ['overview', 'today', 'sleep', 'heart', 'battery']);
+    ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']);
   // Four ids that are not the legacy set are not an old order, so the fallback wins.
   for (const pages of [
-    ['overview', 'today', 'sleep', 'battery'],
+    ['overview', 'today', 'sleep', 'battery', 'workouts'],
     ['overview', 'today', 'sleep', 'sleep'],
     ['overview', 'today', 'sleep', 'steps'],
   ]) {
     assert.deepStrictEqual(health.normalizeSettings({ pages }).pages, DEFAULTS.pages, pages.join());
   }
   assert.deepStrictEqual(health.pageOrderText({ pages: ['sleep', 'heart', 'overview', 'today'] }),
-    'OSHTB');
+    'OSHTBW');
+});
+
+test('settings: an Aplite watch is never sent the page it cannot draw', () => {
+  global.Pebble = { getActiveWatchInfo: () => ({ platform: 'aplite' }) };
+  try {
+    assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHW');
+    assert.strictEqual(health.pageOrderText({ ...DEFAULTS, hiddenPages: ['sleep'] }), 'OTHW');
+  } finally {
+    delete global.Pebble;
+  }
+  assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHBW');
 });
 
 test('settings: hidden pages shorten the order but never hide Overview', () => {
   const settings = health.normalizeSettings({
-    hiddenPages: ['sleep', 'overview', 'battery', 'sleep', 'bogus'],
+    hiddenPages: ['sleep', 'overview', 'battery', 'sleep', 'bogus', 'workouts'],
   });
-  assert.deepStrictEqual(settings.hiddenPages, ['sleep', 'battery']);
+  assert.deepStrictEqual(settings.hiddenPages, ['sleep', 'battery', 'workouts']);
   assert.strictEqual(health.pageOrderText(settings), 'OTH');
 
   assert.strictEqual(health.pageOrderText(health.normalizeSettings({
-    pages: ['heart', 'battery', 'overview', 'sleep', 'today'],
-    hiddenPages: ['today', 'sleep', 'heart', 'battery'],
+    pages: ['heart', 'battery', 'overview', 'sleep', 'today', 'workouts'],
+    hiddenPages: ['today', 'sleep', 'heart', 'battery', 'workouts'],
   })), 'O');
 
   for (const hiddenPages of ['sleep', 1, null, {}, true]) {
@@ -187,7 +198,7 @@ test('settings: read and write share the gh.settings key', () => {
       /"overview","sleep","heart","today","battery"/);
     assert.deepStrictEqual(health.readSettings(), {
       ...DEFAULTS,
-      pages: ['overview', 'sleep', 'heart', 'today', 'battery'],
+      pages: ['overview', 'sleep', 'heart', 'today', 'battery', 'workouts'],
       dots: false,
     });
     global.localStorage.setItem('gh.settings', '{not json');
@@ -199,7 +210,7 @@ test('settings: read and write share the gh.settings key', () => {
 
 test('settings: page order, flags, theme and accent encode for AppMessage', () => {
   const settings = {
-    pages: ['heart', 'overview', 'today', 'sleep', 'battery'],
+    pages: ['heart', 'overview', 'today', 'sleep', 'battery', 'workouts'],
     dots: true,
     time: false,
     battery: true,
@@ -207,12 +218,12 @@ test('settings: page order, flags, theme and accent encode for AppMessage', () =
     theme: 'light',
     accent: 'pink',
   };
-  assert.strictEqual(health.pageOrderText(settings), 'OHTSB');
+  assert.strictEqual(health.pageOrderText(settings), 'OHTSBW');
   assert.strictEqual(health.flagsValue(settings), 13);
   assert.strictEqual(health.themeValue(settings), 2);
   assert.strictEqual(health.accentValue(settings), 5);
 
-  assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHB');
+  assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHBW');
   assert.strictEqual(health.flagsValue(DEFAULTS), 15);
   assert.strictEqual(health.flagsValue({ dots: false, time: false, battery: false }), 0);
   assert.strictEqual(health.themeValue(DEFAULTS), 0);
@@ -269,7 +280,7 @@ test('settings: stored settings without swipe or tap keep the defaults', () => {
     }));
     assert.deepStrictEqual(health.readSettings(), {
       ...DEFAULTS,
-      pages: ['overview', 'sleep', 'today', 'heart', 'battery'],
+      pages: ['overview', 'sleep', 'today', 'heart', 'battery', 'workouts'],
       dots: false,
       theme: 'light',
       accent: 'green',
@@ -2468,10 +2479,10 @@ test('config: the status reply carries the five pages, heartbeat and overview ro
     await handlers.config({ type: 'status' }, (value) => { reply = value; });
 
     assert.deepStrictEqual(reply.settings.pages,
-      ['overview', 'sleep', 'heart', 'today', 'battery']);
+      ['overview', 'sleep', 'heart', 'today', 'battery', 'workouts']);
     assert.strictEqual(reply.settings.heartbeat, false);
     assert.strictEqual(reply.settings.overviewRows, 'HS');
-    assert.strictEqual(health.pageOrderText(reply.settings), 'OSHTB');
+    assert.strictEqual(health.pageOrderText(reply.settings), 'OSHTBW');
   } finally {
     global.fetch = realFetch;
     delete global.Pebble;

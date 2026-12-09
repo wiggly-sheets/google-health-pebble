@@ -12,8 +12,8 @@ var DEDUPE_MS = 2000;
 var ACTION_TIMEOUT_MS = 20000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
-var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery'];
-var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B' };
+var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
+var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' };
 var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
 var OVERVIEW_ROWS = 'SLHAUF';
 var THEMES = ['auto', 'dark', 'light'];
@@ -140,15 +140,19 @@ function isNumber(value) {
   return typeof value === 'number' && isFinite(value);
 }
 
-/** An order saved before the Battery page existed gets it appended, not reset. */
+/** An order saved before Battery or Workouts existed gets the new pages appended. */
 function upgradePages(pages) {
-  if (!Array.isArray(pages) || pages.length !== LEGACY_PAGE_IDS.length) return pages;
+  if (!Array.isArray(pages)) return pages;
+  var known = null;
+  if (pages.length === LEGACY_PAGE_IDS.length) known = LEGACY_PAGE_IDS;
+  else if (pages.length === PAGE_IDS.length - 1) known = PAGE_IDS.slice(0, -1);
+  if (!known) return pages;
   var seen = {};
   for (var i = 0; i < pages.length; i += 1) {
-    if (LEGACY_PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
+    if (known.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
     seen[pages[i]] = true;
   }
-  return pages.concat(['battery']);
+  return pages.concat(PAGE_IDS.slice(pages.length));
 }
 
 /** The stored page order upgraded and forced to start at Overview, or the default. */
@@ -242,12 +246,23 @@ function metricsMask(metrics) {
 
 /** PageOrder, Flags, Theme, Accent, Swipe and Tap go with every message, so a restart
  *  restores them. */
+function watchPlatform() {
+  try {
+    var watch = Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
+    return watch && watch.platform ? watch.platform : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 function settingsPayload() {
   var settings = readSettings();
+  var limited = watchPlatform() === 'aplite';
   var order = 'O';
   for (var i = 0; i < settings.pages.length; i += 1) {
     var id = settings.pages[i];
     if (id === 'overview' || settings.hiddenPages.indexOf(id) >= 0) continue;
+    if (limited && id === 'battery') continue;
     order += PAGE_LETTER[id];
   }
   var payload = {

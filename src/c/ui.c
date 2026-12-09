@@ -154,9 +154,9 @@ static PageType page_type_at(int index) {
 #if CAP_BATTERY
     case 'B':
       return PAGE_BATTERY;
+#endif
     case 'W':
       return PAGE_WORKOUTS;
-#endif
     default:
       return PAGE_OVERVIEW;
   }

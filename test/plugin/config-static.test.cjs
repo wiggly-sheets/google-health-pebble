@@ -651,7 +651,7 @@ function letterMap(source) {
 
 test('config: five pages with Battery last, and a stored four-page order gains it', () => {
   const ids = arrayIn(SCRIPT, 'PAGE_IDS');
-  assert.deepStrictEqual(ids, ['overview', 'today', 'sleep', 'heart', 'battery']);
+  assert.deepStrictEqual(ids, ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']);
   assert.match(SCRIPT, /pages: PAGE_IDS\.slice\(\), hiddenPages: \[\], dots: true, time: true, battery: true,/,
     'the default order is the full page list');
   assert.match(PAGE, /Overview is always first\. Turn the other pages on or off/);
@@ -660,16 +660,16 @@ test('config: five pages with Battery last, and a stored four-page order gains i
     'var PAGE_IDS = ' + JSON.stringify(ids) + ';\n', 'validPages', 'normalisePages');
 
   assert.deepStrictEqual(normalisePages(['heart', 'sleep', 'today', 'overview']),
-    ['overview', 'heart', 'sleep', 'today', 'battery'],
+    ['overview', 'heart', 'sleep', 'today', 'battery', 'workouts'],
     'a legacy four-page order gains Battery and Overview leads');
-  assert.deepStrictEqual(normalisePages(['overview', 'today', 'sleep', 'heart', 'battery']),
-    ['overview', 'today', 'sleep', 'heart', 'battery'], 'a five-page order is kept');
-  assert.deepStrictEqual(normalisePages(['battery', 'overview', 'today', 'sleep', 'heart']),
-    ['overview', 'battery', 'today', 'sleep', 'heart'], 'any valid five-page order is re-anchored');
+  assert.deepStrictEqual(normalisePages(['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']),
+    ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'], 'a five-page order gains Workouts last');
+  assert.deepStrictEqual(normalisePages(['battery', 'overview', 'today', 'sleep', 'heart', 'workouts']),
+    ['overview', 'battery', 'today', 'sleep', 'heart', 'workouts'], 'any valid five-page order is re-anchored');
 
-  assert.deepStrictEqual(normalisePages(['heart', 'heart', 'today', 'overview', 'battery']), ids,
+  assert.deepStrictEqual(normalisePages(['heart', 'heart', 'today', 'overview', 'battery', 'workouts']), ids,
     'a duplicate falls back to the default');
-  assert.deepStrictEqual(normalisePages(['heart', 'sleep', 'today', 'overview', 'battery', 'x']),
+  assert.deepStrictEqual(normalisePages(['heart', 'sleep', 'today', 'overview', 'battery', 'x', 'workouts']),
     ids, 'an over-long list falls back to the default');
   assert.deepStrictEqual(normalisePages(['bogus']), ids);
   assert.deepStrictEqual(normalisePages(undefined), ids);
@@ -686,16 +686,16 @@ test('config: each page has a toggle and Overview is locked first', () => {
   const { normaliseHiddenPages } = loadWith(
     'var PAGE_IDS = ' + JSON.stringify(arrayIn(SCRIPT, 'PAGE_IDS')) + ';\n',
     'normaliseHiddenPages');
-  assert.deepStrictEqual(normaliseHiddenPages(['sleep', 'overview', 'battery', 'sleep', 'x']),
-    ['sleep', 'battery']);
+  assert.deepStrictEqual(normaliseHiddenPages(['sleep', 'overview', 'battery', 'sleep', 'x', 'workouts']),
+    ['sleep', 'battery', 'workouts']);
   assert.deepStrictEqual(normaliseHiddenPages(undefined), []);
 });
 
-test('config: the default page order is OTSHB', () => {
+test('config: the default page order is OTSHBW', () => {
   const letters = arrayIn(SCRIPT, 'PAGE_IDS').map((id) => letterMap(SCRIPT)[id]);
-  assert.deepStrictEqual(letters, ['O', 'T', 'S', 'H', 'B']);
-  assert.strictEqual(letters.join(''), 'OTSHB', 'the default PageOrder is five letters');
-  assert.strictEqual(arrayIn(SCRIPT, 'PAGE_IDS').length, 5);
+  assert.deepStrictEqual(letters, ['O', 'T', 'S', 'H', 'B', 'W']);
+  assert.strictEqual(letters.join(''), 'OTSHBW', 'the default PageOrder is six letters');
+  assert.strictEqual(arrayIn(SCRIPT, 'PAGE_IDS').length, 6);
 });
 
 test('config: the page letters and labels agree with PKJS', () => {

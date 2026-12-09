@@ -171,7 +171,7 @@ function harness(options = {}) {
 
 function settings(values) {
   return {
-    pages: ['overview', 'today', 'sleep', 'heart', 'battery'],
+    pages: ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'],
     hiddenPages: [],
     dots: true, time: true, battery: true, heartbeat: true,
     overviewRows: 'SLHAUF',
@@ -324,7 +324,7 @@ test('pkjs: settings ride with every payload', () => {
   })));
   h.start().data({ updated_at: { timestamp: { value: 10 } }, status: { shortText: { text: 'ok' } } });
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'OHSTB');
+  assert.strictEqual(payload.PageOrder, 'OHSTBW');
   assert.strictEqual(payload.Flags, 10);
   assert.strictEqual(payload.OverviewRows, 'SLHAUF');
   assert.strictEqual(payload.Theme, 2);
@@ -690,7 +690,7 @@ test('pkjs: a connect clear drops only the phone copy and tells the watch nothin
   const payload = h.lastSent();
   assert.strictEqual(payload.Steps, undefined);
   assert.strictEqual(payload.Status, undefined);
-  assert.strictEqual(payload.PageOrder, 'OTSHB');
+  assert.strictEqual(payload.PageOrder, 'OTSHBW');
 
   // With no cache at all the clear is still a success, so the page shows no warning.
   assert.strictEqual(
@@ -965,7 +965,7 @@ test('pkjs: the gap payload keeps the layout and the stored mask', () => {
 
   h.request();
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'OHSTB');
+  assert.strictEqual(payload.PageOrder, 'OHSTBW');
   assert.strictEqual(payload.Flags, 10);
   assert.strictEqual(payload.EnabledMask, 1 << 8, 'the optional rows are not zeroed');
   assert.strictEqual(payload.Steps, undefined);
@@ -977,7 +977,7 @@ test('pkjs: the gap payload keeps the layout and the stored mask', () => {
   bare.sent.length = 0;
   bare.request();
   assert.strictEqual('EnabledMask' in bare.lastSent(), false);
-  assert.strictEqual(bare.lastSent().PageOrder, 'OTSHB');
+  assert.strictEqual(bare.lastSent().PageOrder, 'OTSHBW');
 });
 
 test('pkjs: a Request never replays a cache the plugin removed', () => {
@@ -993,7 +993,7 @@ test('pkjs: a Request never replays a cache the plugin removed', () => {
   const payload = h.lastSent();
   assert.strictEqual(payload.Steps, undefined, 'the removed readings stay removed');
   assert.strictEqual(payload.Status, undefined);
-  assert.strictEqual(payload.PageOrder, 'OTSHB');
+  assert.strictEqual(payload.PageOrder, 'OTSHBW');
 });
 
 test('pkjs: an error after the plugin removed the key does not revive old readings', () => {
@@ -1100,27 +1100,27 @@ test('pkjs: five page letters reach the watch, and a four-letter order upgrades'
     heartbeat: false,
   })));
   legacy.start().data({ status: { shortText: { text: 'ok' } } });
-  assert.strictEqual(legacy.lastSent().PageOrder, 'OSHTB', 'battery is appended and Overview leads');
+  assert.strictEqual(legacy.lastSent().PageOrder, 'OSHTBW', 'battery is appended and Overview leads');
   assert.strictEqual(legacy.lastSent().Flags, 7, 'dots, time and battery stay on, heartbeat off');
 
   const full = harness();
   full.start().data({ status: { shortText: { text: 'ok' } } });
-  assert.strictEqual(full.lastSent().PageOrder, 'OTSHB');
+  assert.strictEqual(full.lastSent().PageOrder, 'OTSHBW');
   assert.strictEqual(full.lastSent().Flags, 15, 'dots 1, time 2, battery 4, heartbeat 8');
 });
 
 test('pkjs: hidden pages shorten PageOrder and Overview stays first', () => {
   const h = harness();
   h.store.set(SETTINGS_KEY, JSON.stringify(settings({
-    pages: ['battery', 'overview', 'sleep', 'today', 'heart'],
+    pages: ['battery', 'overview', 'sleep', 'today', 'heart', 'workouts'],
     hiddenPages: ['sleep', 'heart'],
   })));
   h.start().data({ status: { shortText: { text: 'ok' } } });
-  assert.strictEqual(h.lastSent().PageOrder, 'OBT');
+  assert.strictEqual(h.lastSent().PageOrder, 'OBTW');
 
   const only = harness();
   only.store.set(SETTINGS_KEY, JSON.stringify(settings({
-    hiddenPages: ['today', 'sleep', 'heart', 'battery'],
+    hiddenPages: ['today', 'sleep', 'heart', 'battery', 'workouts'],
   })));
   only.start().data({ status: { shortText: { text: 'ok' } } });
   assert.strictEqual(only.lastSent().PageOrder, 'O');
@@ -1162,14 +1162,14 @@ test('pkjs: OverviewRows is validated, deduped and defaults when unusable', () =
 test('pkjs: a settings-only payload carries OverviewRows and the page order', () => {
   const h = harness();
   h.store.set(SETTINGS_KEY, JSON.stringify(settings({
-    pages: ['today', 'overview', 'sleep', 'heart', 'battery'],
+    pages: ['today', 'overview', 'sleep', 'heart', 'battery', 'workouts'],
     overviewRows: 'HUS',
     heartbeat: false,
   })));
   // No cached summary at all, so the settings travel alone.
   h.start().request();
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'OTSHB');
+  assert.strictEqual(payload.PageOrder, 'OTSHBW');
   assert.strictEqual(payload.OverviewRows, 'HUS');
   assert.strictEqual(payload.Flags, 7);
   assert.strictEqual(payload.Steps, undefined);

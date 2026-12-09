@@ -299,10 +299,11 @@
   var MAX_GOAL = 100000;
   var CONNECT_LABEL = 'Connect with Google';
 
-  var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery'];
-  var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B' };
+  var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
+  var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' };
   var PAGE_LABELS = {
-    overview: 'Overview', today: 'Today', sleep: 'Sleep', heart: 'Heart', battery: 'Battery'
+    overview: 'Overview', today: 'Today', sleep: 'Sleep', heart: 'Heart', battery: 'Battery',
+    workouts: 'Workouts'
   };
   var OVERVIEW_LETTERS = ['S', 'L', 'H', 'A', 'U', 'F'];
   var OVERVIEW_LABELS = {
@@ -466,10 +467,11 @@
     return true;
   }
 
-  /** A stored four-page order predates Battery, so Battery joins at the end. */
+  /** A stored shorter order predates Battery and Workouts, so they join at the end. */
   function normalisePages(pages) {
     var list = Array.isArray(pages) ? pages.slice() : [];
-    if (list.length === PAGE_IDS.length - 1) list.push('battery');
+    if (list.length === PAGE_IDS.length - 2) list.push('battery', 'workouts');
+    else if (list.length === PAGE_IDS.length - 1) list.push('workouts');
     if (!validPages(list)) return PAGE_IDS.slice();
     var overview = list.indexOf('overview');
     if (overview > 0) {
