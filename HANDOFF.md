@@ -759,7 +759,7 @@ Do not call the live Google API in unit tests. Use recorded, sanitized fixtures.
 
 ### Android emulator test (no physical Android device)
 
-Use BlueStacks or an Android Studio AVD. Install the Pebble app from the Play Store, install the watchapp into the SDK emulator (`pebble install --emulator flint`), and pair the phone app with the watch emulator using the Pebble app's developer pairing. The watchapp and plugin code contain no iOS/Android branches; every phone-side call uses cross-platform PebbleKit APIs, so this test exercises the Pebble Android app's WebView, browser handoff, and plugin runtime rather than app code paths.
+Pairing a phone to an emulator watch is not the `pebble install --emulator flint` flow: that emulator is attached to the host `pebble` tool and cannot be used from a phone app. Per the official testing-with-the-mobile-app guide, the phone route needs PebbleOS built from source (`qemu_flint`, `qemu_gabbro`, or `qemu_emery`, TCP 12344 on the host). From the phone emulator, forward the port (`adb reverse`) and send the `ADD_QEMU_WATCH` broadcast to the app's debug QEMU setup receiver; that receiver exists in debug builds, so a stock Play Store build may need a debug variant — confirm before starting. Use BlueStacks or an Android Studio AVD sized for this. The watchapp and plugin code contain no iOS/Android branches; every phone-side call uses cross-platform PebbleKit APIs, so this test exercises the Pebble Android app's WebView, browser handoff, and plugin runtime rather than app code paths.
 
 Run in order:
 
@@ -768,9 +768,9 @@ Run in order:
 - [ ] Google sign-in and consent complete; the return path lands back in the Pebble app with a connected status.
 - [ ] A manual refresh fetches live Google Health data and the watch emulator shows values on Overview.
 - [ ] Changing a setting in the config page (step goal, page order, a page toggle) round-trips: save, watch update, reopen config shows the saved values.
-- [ ] On Aplite target: Battery page control absent from the page list, appearance controls hidden, overview-row controls present.
+- [ ] Aplite config behavior cannot be reached this way: the QEMU boards are flint/gabbro/emery only, so the config page always sees a non-Aplite platform. Aplite control hiding (no Battery page row, appearance hidden, overview rows present) is covered by unit tests and needs an Aplite watch to see live.
 - [ ] Disconnect clears the connected status and the watch shows the disconnected state; reconnect works.
-- [ ] Token refresh after expiry: force an expired access token (disconnect networking during a refresh, or use a short wait) and confirm the next refresh recovers without re-sign-in.
+- [ ] Token refresh after expiry: advance the emulator clock past the stored token's expiry (`expiresAt`), then refresh and confirm recovery without re-sign-in. Cutting networking mid-refresh tests failure handling, not expiry.
 
 Not covered by an emulator, needs a real Android phone: BLE pairing reliability and the Android 12+ nearby-devices permission prompt, background execution limits and battery-optimization behavior (OEM battery savers killing plugin fetches), and real-watch rendering. A used Pixel-class phone is the fallback if emulator pairing fails.
 
