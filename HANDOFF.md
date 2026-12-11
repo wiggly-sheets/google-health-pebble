@@ -759,10 +759,13 @@ Do not call the live Google API in unit tests. Use recorded, sanitized fixtures.
 
 ### Android emulator test (no physical Android device)
 
-Pairing a phone to an emulator watch is not the `pebble install --emulator flint` flow: that emulator is attached to the host `pebble` tool and cannot be used from a phone app. Per the official testing-with-the-mobile-app guide, the phone route needs PebbleOS built from source (`qemu_flint`, `qemu_gabbro`, or `qemu_emery`, TCP 12344 on the host). From the phone emulator, forward the port (`adb reverse`) and send the `ADD_QEMU_WATCH` broadcast to the app's debug QEMU setup receiver; that receiver exists in debug builds, so a stock Play Store build may need a debug variant — confirm before starting. Use BlueStacks or an Android Studio AVD sized for this. The watchapp and plugin code contain no iOS/Android branches; every phone-side call uses cross-platform PebbleKit APIs, so this test exercises the Pebble Android app's WebView, browser handoff, and plugin runtime rather than app code paths.
+Pairing a phone to an emulator watch is not the `pebble install --emulator flint` flow: that emulator is attached to the host `pebble` tool and cannot be used from a phone app. Per the official testing-with-the-mobile-app guide, the phone route needs PebbleOS built from source (`qemu_flint`, `qemu_gabbro`, or `qemu_emery`, TCP 12344 on the host), with the port forwarded from the phone emulator (`adb reverse`) and an `ADD_QEMU_WATCH` broadcast sent to the app's debug QEMU setup receiver.
+
+That receiver exists in debug builds, so a stock Play Store build may need a debug variant — confirm before starting. Use BlueStacks or an Android Studio AVD sized for this. The watchapp and plugin code contain no iOS/Android branches; every phone-side call uses cross-platform PebbleKit APIs, so this test exercises the Pebble Android app's WebView, browser handoff, and plugin runtime rather than app code paths.
 
 Run in order:
 
+- [ ] Preflight: confirm the app build under test actually exposes the debug QEMU setup receiver (a stock Play Store build may lack it) before starting.
 - [ ] Config page opens in the Android WebView and renders without layout breakage (header, Connect button, page list, appearance and overview-row controls).
 - [ ] Connect opens the broker sign-in in the system browser, not a WebView.
 - [ ] Google sign-in and consent complete; the return path lands back in the Pebble app with a connected status.
@@ -770,7 +773,7 @@ Run in order:
 - [ ] Changing a setting in the config page (step goal, page order, a page toggle) round-trips: save, watch update, reopen config shows the saved values.
 - [ ] Aplite config behavior cannot be reached this way: the QEMU boards are flint/gabbro/emery only, so the config page always sees a non-Aplite platform. Aplite control hiding (no Battery page row, appearance hidden, overview rows present) is covered by unit tests and needs an Aplite watch to see live.
 - [ ] Disconnect clears the connected status and the watch shows the disconnected state; reconnect works.
-- [ ] Token refresh after expiry: advance the phone (Android) emulator clock past the stored token's expiry (`expiresAt`), then refresh and confirm recovery without re-sign-in. Cutting networking mid-refresh tests failure handling, not expiry.
+- [ ] Token refresh after expiry: advance the Android emulator clock past the stored token's expiry (`expiresAt`), then refresh and confirm recovery without re-sign-in. Cutting networking mid-refresh tests failure handling, not expiry.
 
 Not covered by an emulator, needs a real Android phone: BLE pairing reliability and the Android 12+ nearby-devices permission prompt, background execution limits and battery-optimization behavior (OEM battery savers killing plugin fetches), and real-watch rendering. A used Pixel-class phone is the fallback if emulator pairing fails.
 
