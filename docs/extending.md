@@ -186,8 +186,9 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    Aplite variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
 3. `pebble doctor` — manifest and resource checks. Seven unignored flexible-binary advisories
-   are expected (4× `PBL_COLOR`, 3× `PBL_TOUCH` in `src/c/ui.c`); the two `PBL_PLATFORM_APLITE`
-   sites (`src/c/caps.h`, `src/c/ui.c`) carry `pebble-doctor: ignore` comments and stay silent.
+   are expected (4× `PBL_COLOR`, 3× `PBL_TOUCH` in `src/c/ui.c`). The seven
+   `PBL_PLATFORM_APLITE` sites (one in `src/c/caps.h`, six in `src/c/icons.c`) carry
+   `pebble-doctor: ignore` comments and stay silent.
    Do not chase the seven: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
    `manifestVersion`) while the build already emits manifestVersion 2 in `build/appinfo.json`;
    before committing a manifest change, run `pebble convert-manifest` in a scratch copy and

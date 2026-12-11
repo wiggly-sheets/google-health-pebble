@@ -1,8 +1,10 @@
 #include "icons.h"
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 static GPoint at(GPoint origin, int size, int x, int y) {
   return GPoint(origin.x + size * x / 100, origin.y + size * y / 100);
 }
+#endif
 
 // Masks are 14 px wide, one bit per pixel, so a glyph costs 2 bytes a row instead of 15. The
 // leftmost column is the top bit; the comment on each row is the art it encodes.
@@ -103,7 +105,7 @@ void icons_draw_warning(GContext *ctx, GPoint origin, int size, GColor colour, G
   int rows = sizeof(WARNING_ROWS) / sizeof(WARNING_ROWS[0]);
   int scale = size >= rows * 2 ? 2 : 1;
   draw_mask(ctx, origin, size, WARNING_ROWS, rows, scale);
-#if !defined(PBL_PLATFORM_APLITE)
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   int oy = origin.y + (size - rows * scale) / 2;
   graphics_context_set_fill_color(ctx, background);
   graphics_fill_rect(ctx, GRect(origin.x + 6 * scale, oy + 2 * scale, 2 * scale, 4 * scale), 0,
@@ -133,7 +135,7 @@ void icons_draw_active(GContext *ctx, GPoint origin, int size, GColor colour, GC
   draw_mask(ctx, origin, size, BARBELL_ROWS, rows, size >= rows * 2 + 8 ? 2 : 1);
 }
 
-#if defined(PBL_PLATFORM_APLITE)
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 // Aplite draws the moon and stars as one mask; the shared mask renderer is already linked for
 // the footprint, so this costs the segment a few dozen bytes instead of four circle calls.
 static const uint16_t MOON_ROWS[] = {
@@ -151,7 +153,7 @@ static const uint16_t MOON_ROWS[] = {
 #endif
 
 void icons_draw_sleep(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
-#if defined(PBL_PLATFORM_APLITE)
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   (void)background;
   graphics_context_set_fill_color(ctx, colour);
   int rows = sizeof(MOON_ROWS) / sizeof(MOON_ROWS[0]);
@@ -167,7 +169,7 @@ void icons_draw_sleep(GContext *ctx, GPoint origin, int size, GColor colour, GCo
 #endif
 }
 
-#if defined(PBL_PLATFORM_APLITE)
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 // The same trade as the moon: one mask through the shared renderer instead of circle and
 // scanline code the segment cannot spare.
 static const uint16_t HEART_ROWS[] = {
@@ -184,7 +186,7 @@ static const uint16_t HEART_ROWS[] = {
 #endif
 
 void icons_draw_heart(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
-#if defined(PBL_PLATFORM_APLITE)
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   graphics_context_set_fill_color(ctx, colour);
   int rows = sizeof(HEART_ROWS) / sizeof(HEART_ROWS[0]);
   draw_mask(ctx, origin, size, HEART_ROWS, rows, size >= 23 ? 2 : 1);
