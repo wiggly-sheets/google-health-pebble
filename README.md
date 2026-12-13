@@ -144,7 +144,7 @@ npm test
 
 ## Status
 
-1.0.1 is the current release candidate: version 1.0.0 is published unlisted, and 1.0.1 adds workout history in settings and the Workouts page, session browser, and seven-day forecast on the watch. The build is green and all 332 tests pass. 1.0.1 is not published yet.
+1.1.0 is the current release candidate: version 1.0.0 is published unlisted, and 1.1.0 adds workout history in settings and the Workouts page, session browser, and seven-day forecast on the watch. The build is green and all 332 tests pass. 1.1.0 is not published yet.
 
 Known limits:
 
