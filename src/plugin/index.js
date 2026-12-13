@@ -861,6 +861,27 @@ async function withBundleLock(epoch, task) {
   }
 }
 
+/**
+ * Hand a rotation off to the live epoch when the captured epoch went stale mid-refresh:
+ * [nextBundle] lands at the live epoch only when its stored bundle is this same account's
+ * [baseBundle] pre-rotation copy, so a cancelled connect's restore (already finished, or
+ * finished while this refresh was out) cannot resurrect the superseded bundle. A different
+ * account's live bundle or an empty post-disconnect epoch never receives the write. The
+ * caller holds the captured-epoch lock, so this nested locks ascend in epoch order.
+ */
+async function adoptRotationAtLiveEpoch(capturedEpoch, baseBundle, nextBundle) {
+  var liveEpoch = accountEpoch();
+  if (liveEpoch <= capturedEpoch) return;
+  await withBundleLock(liveEpoch, async function (liveOwner) {
+    var liveStored = await readStoredBundle(liveEpoch);
+    var hasCreds = !!(liveStored.accessToken || liveStored.brokerRefresh ||
+      liveStored.customRefreshToken);
+    if (!hasCreds || bundleMoved(liveStored, baseBundle) || !liveOwner ||
+      !(await lockStillHeld(liveEpoch, liveOwner))) return;
+    try { await writeTokenBundle(liveEpoch, nextBundle); } catch (e) {}
+  });
+}
+
 // A broker refresh that never resolves must not hold the lock: disconnect would wait for it
 // for ever. The abandoned call is ignored; nothing writes its result.
 var REFRESH_TIMEOUT_MS = 30000;
@@ -915,8 +936,9 @@ async function ensureAccessToken() {
         });
         return accountChanged(epoch) ? '' : revokedCustom;
       }
-      if (accountChanged(epoch)) return '';
-      if (!custom.bundle) return token;
+      // Success path enters the lock (and live adoption) even after a switch; the {}
+      // network-failure outcome keeps the account gate.
+      if (!custom.bundle) return accountChanged(epoch) ? '' : token;
       var refreshedCustom = await withBundleLock(epoch, async function (owner) {
         var currentCustomWrite = await readStoredBundle(epoch);
         if (bundleMoved(currentCustomWrite, bundle)) return currentCustomWrite.accessToken;
@@ -925,6 +947,9 @@ async function ensureAccessToken() {
         // returns '' on a switch. Fenced out (no lock/lost lock): never write.
         if (!owner || !(await lockStillHeld(epoch, owner))) {
           return (await readStoredBundle(epoch)).accessToken;
+        }
+        if (accountChanged(epoch)) {
+          await adoptRotationAtLiveEpoch(epoch, bundle, custom.bundle);
         }
         try {
           await writeTokenBundle(epoch, custom.bundle);
@@ -976,6 +1001,9 @@ async function ensureAccessToken() {
       // returns '' on a switch. Fenced out (no lock/lost lock): never write.
       if (!owner || !(await lockStillHeld(epoch, owner))) {
         return (await readStoredBundle(epoch)).accessToken;
+      }
+      if (accountChanged(epoch)) {
+        await adoptRotationAtLiveEpoch(epoch, bundle, next);
       }
       try {
         await writeTokenBundle(epoch, next);
@@ -2478,7 +2506,7 @@ if (typeof Pebble !== 'undefined') {
           // only while this connect still owns it. Another switch keeps the epoch it took.
           var restoreEpoch = accountEpoch();
           if (restoreEpoch === claimedEpoch || restoreEpoch === switchEpoch) {
-            await withBundleLock(restoreEpoch, async function (owner) {
+            var restoreTask = async function (owner) {
               // At the claim epoch the stored bundle is this account's own credentials: a
               // concurrent refresh may have rotated it while the authorize was out, and
               // bundleMoved against [priorBundle] then means newer credentials sit there.
@@ -2511,7 +2539,17 @@ if (typeof Pebble !== 'undefined') {
                   await removeTokenBundle(claimedEpoch);
                 }
               }
-            });
+            };
+            // Ascending lock order: prior-epoch lock first, then restore-epoch lock, so
+            // the re-reads, adoption decision, write, and prior delete above serialize
+            // against source handoffs, which take the captured lock before any live lock.
+            if (priorEpoch < restoreEpoch) {
+              await withBundleLock(priorEpoch, async function () {
+                await withBundleLock(restoreEpoch, restoreTask);
+              });
+            } else {
+              await withBundleLock(restoreEpoch, restoreTask);
+            }
           }
           var stillConnected = false;
           try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}

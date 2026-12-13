@@ -1922,6 +1922,14 @@ test('tokens: a refresh landing after a disconnect sweep only litters the dead e
       'the handoff sits on the dead epoch only');
     assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
       'no bundle is readable under the live epoch');
+
+    // A second disconnect sweeps every dead epoch again, litter included.
+    await handlers.config({ type: 'disconnect' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.strictEqual(storedTokens(items, epoch), null,
+      'the second sweep cleans the dead-epoch litter');
+    assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
+      'still nothing readable under the live epoch');
   } finally {
     releaseRefresh();
     global.fetch = realFetch;
@@ -1957,6 +1965,169 @@ test('tokens: a bundle write failure leaves the previous bundle readable', async
     assert.deepStrictEqual(storedTokens(items, epoch),
       { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1111 });
   } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a refresh landing after a cancelled restore adopts at the live epoch', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const claimedEpoch = epoch + 1;
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  let refreshStartedResolve;
+  const refreshStarted = new Promise((resolve) => { refreshStartedResolve = resolve; });
+  let releaseAuthorize;
+  const authorizeGate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  let authorizeStartedResolve;
+  const authorizeStarted = new Promise((resolve) => { authorizeStartedResolve = resolve; });
+  global.Pebble = tokenPebble(items, {
+    refresh: async () => {
+      refreshStartedResolve();
+      await refreshGate;
+      return { access_token: 'rotated-token', broker_refresh: 'rotated-broker',
+        expires_in: 3600 };
+    },
+  });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        authorizeStartedResolve();
+        await authorizeGate;
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker',
+      expiresAt: 1 }, epoch);
+    const pendingSource = health.ensureAccessToken();
+    await refreshStarted;
+
+    loadPlugin(handlers);
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' },
+      (value) => { reply = value; });
+    await authorizeStarted;
+    assert.strictEqual(health.accountEpoch(), claimedEpoch);
+
+    // Cancel first: the restore runs to completion (live B0 restored, prior deleted)
+    // while the source refresh is still in flight, on another instance.
+    releaseAuthorize();
+    await connecting;
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(storedTokens(items, claimedEpoch).accessToken, 'old-token',
+      'the restore landed the pre-rotation bundle live');
+    assert.strictEqual(storedTokens(items, epoch), null, 'the prior epoch is deleted');
+
+    // The source lands after the restore finished: the rotation is adopted at the live
+    // epoch because the live bundle is still this account's pre-rotation copy.
+    releaseRefresh();
+    assert.strictEqual(await pendingSource, '', 'a switched caller gets no token back');
+    const live = storedTokens(items, claimedEpoch);
+    assert.strictEqual(live.accessToken, 'rotated-token',
+      'the rotation lands at the live epoch after the restore');
+    assert.strictEqual(live.brokerRefresh, 'rotated-broker');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'rotated-token',
+      'the captured-epoch handoff remains as dead-epoch litter');
+  } finally {
+    releaseRefresh();
+    releaseAuthorize();
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a refresh landing mid-restore still lands live via adoption', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const claimedEpoch = epoch + 1;
+  const lockKeyClaimed = health.tokenKey(claimedEpoch) + '.lock';
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  let refreshStartedResolve;
+  const refreshStarted = new Promise((resolve) => { refreshStartedResolve = resolve; });
+  let releaseFence;
+  const fenceGate = new Promise((resolve) => { releaseFence = resolve; });
+  let fenceStartedResolve;
+  const fenceStarted = new Promise((resolve) => { fenceStartedResolve = resolve; });
+  let claimedLockReads = 0;
+  let gated = false;
+  const storage = {
+    getItem: async (key) => {
+      if (key === lockKeyClaimed) {
+        claimedLockReads += 1;
+        // Restore under both locks: claimed-lock read 1 is the acquire probe, 2 the
+        // confirm, 3 the fencing recheck (after the prior-epoch re-read and decision).
+        if (claimedLockReads === 3 && !gated) {
+          gated = true;
+          fenceStartedResolve();
+          await fenceGate;
+        }
+      }
+      return items.has(key) ? items.get(key) : null;
+    },
+    setItem: async (key, value) => { items.set(key, String(value)); },
+    removeItem: async (key) => { items.delete(key); },
+  };
+  global.Pebble = {
+    secureStorage: storage,
+    oauth: { refresh: async () => {
+      refreshStartedResolve();
+      await refreshGate;
+      return { access_token: 'rotated-token', broker_refresh: 'rotated-broker',
+        expires_in: 3600 };
+    } },
+  };
+  const handlers = {
+    items,
+    refreshes: 0,
+    storage,
+    oauth: {
+      authorize: async () => { throw new Error('user cancelled'); },
+    },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker',
+      expiresAt: 1 }, epoch);
+    const pendingSource = health.ensureAccessToken();
+    await refreshStarted;
+
+    loadPlugin(handlers);
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' },
+      (value) => { reply = value; });
+    await fenceStarted;
+
+    // The source refresh completes mid-restore: its handoff queues behind the restore's
+    // prior-epoch lock instead of landing where the restore cannot see it.
+    releaseRefresh();
+    await new Promise((resolve) => { setTimeout(resolve, 75); });
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'old-token',
+      'the handoff cannot land at the prior epoch while restore holds its lock');
+    assert.strictEqual(storedTokens(items, claimedEpoch).accessToken, 'old-token',
+      'the claim bundle is untouched while restore is paused');
+
+    releaseFence();
+    await connecting;
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(await pendingSource, '', 'a switched caller gets no token back');
+    const live = storedTokens(items, claimedEpoch);
+    assert.strictEqual(live.accessToken, 'rotated-token',
+      'the rotation is adopted live after the restore releases its locks');
+    assert.strictEqual(live.brokerRefresh, 'rotated-broker');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'rotated-token',
+      'the captured-epoch handoff remains as dead-epoch litter');
+  } finally {
+    releaseFence();
+    releaseRefresh();
     delete global.Pebble;
     delete global.localStorage;
   }
@@ -1998,8 +2169,8 @@ test('tokens: a connect during a refresh wins and the old bundle is discarded', 
     assert.strictEqual(reply.connected, true);
     assert.strictEqual(storedTokens(items).accessToken, 'new-token', 'the connect wins');
     assert.strictEqual(storedTokens(items).brokerRefresh, '');
-    assert.strictEqual(tokenValues(items).includes('old-account-rotated'), false,
-      'the old account token never lands');
+    assert.notStrictEqual(storedTokens(items).accessToken, 'old-account-rotated',
+      'the live epoch never holds the old rotation (dead-epoch litter is allowed)');
   } finally {
     global.fetch = realFetch;
     delete global.Pebble;
