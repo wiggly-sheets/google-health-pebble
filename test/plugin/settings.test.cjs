@@ -864,6 +864,98 @@ test('tokens: a failed migration keeps the legacy keys', async () => {
   }
 });
 
+test('tokens: a fenced-out legacy migration cannot overwrite a rotated bundle', async () => {
+  const items = new Map([
+    ['gh.accessToken', 'legacy-token'],
+    ['gh.brokerRefresh', 'legacy-broker'],
+  ]);
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  global.localStorage.setItem('gh.expiresAt', '1234');
+  const bundleKey = health.tokenKey(epoch);
+  const lockKey = bundleKey + '.lock';
+  let releaseFence;
+  const fenceGate = new Promise((resolve) => { releaseFence = resolve; });
+  let fenceStartedResolve;
+  const fenceStarted = new Promise((resolve) => { fenceStartedResolve = resolve; });
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  let refreshStartedResolve;
+  const refreshStarted = new Promise((resolve) => { refreshStartedResolve = resolve; });
+  let lockReads = 0;
+  let gated = false;
+  const storage = {
+    getItem: async (key) => {
+      if (key === lockKey) {
+        lockReads += 1;
+        // A: read 1 is the acquire probe, 2 the confirm, 3 the migration fencing recheck.
+        if (lockReads === 3 && !gated) {
+          gated = true;
+          fenceStartedResolve();
+          await fenceGate;
+        }
+      }
+      return items.has(key) ? items.get(key) : null;
+    },
+    setItem: async (key, value) => { items.set(key, String(value)); },
+    removeItem: async (key) => { items.delete(key); },
+  };
+  global.Pebble = {
+    secureStorage: storage,
+    oauth: { refresh: async () => {
+      refreshStartedResolve();
+      await refreshGate;
+      return { access_token: 'a-stale-token' };
+    } },
+    registerSourceHandler: () => {},
+    registerActionHandler: () => {},
+    registerConfigHandler: () => {},
+    refreshSources: () => {},
+    sendConfigMessage: () => {},
+  };
+  // A second instance over the same storage: a fresh module, exports kept like the seam test.
+  const file = require.resolve('../../src/plugin/index.js');
+  delete require.cache[file];
+  const other = require('../../src/plugin/index.js');
+  delete require.cache[file];
+  try {
+    const pendingA = health.ensureAccessToken();
+    await fenceStarted;
+
+    // A's migration lock expires while A sits at the fencing recheck: the migration
+    // write must abort with the legacy keys untouched, and A proceeds in-memory only.
+    const held = JSON.parse(items.get(lockKey));
+    items.set(lockKey, JSON.stringify({ owner: held.owner,
+      expiresAt: Date.now() - 1000 }));
+    releaseFence();
+    await refreshStarted;
+    assert.strictEqual(storedTokens(items, epoch), null,
+      'A was fenced out of the migration write');
+    assert.strictEqual(items.get('gh.accessToken'), 'legacy-token',
+      'the legacy keys stay intact for the next attempt');
+
+    // B migrates the same legacy keys for real and rotates the bundle.
+    global.Pebble.oauth = { refresh: async () => ({ access_token: 'rotated-b',
+      broker_refresh: 'rotated-broker', expires_in: 3600 }) };
+    assert.strictEqual(await other.ensureAccessToken(), 'rotated-b');
+
+    // A's stale refresh lands after B: its CAS sees the rotation and hands it back.
+    releaseRefresh();
+    assert.strictEqual(await pendingA, 'rotated-b');
+    const stored = storedTokens(items, epoch);
+    assert.strictEqual(stored.accessToken, 'rotated-b', 'the rotated bundle survives');
+    assert.strictEqual(stored.brokerRefresh, 'rotated-broker',
+      'the superseded legacy broker never lands back');
+    assert.strictEqual(items.has('gh.accessToken'), false);
+    assert.strictEqual(items.has('gh.brokerRefresh'), false);
+  } finally {
+    releaseFence();
+    releaseRefresh();
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('tokens: a stale epoch never adopts the legacy keys', async () => {
   const items = new Map([['gh.accessToken', 'legacy-token']]);
   global.localStorage = fakeStorage();
@@ -1320,6 +1412,70 @@ test('tokens: a stolen bundle lock fences the stale writer out of its write', as
     assert.strictEqual(storedTokens(items, epoch).brokerRefresh, 'stealer-broker');
     assert.strictEqual(JSON.parse(items.get(lockKey)).owner, 'stealer',
       'release does not delete a successor lock');
+  } finally {
+    releaseFence();
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: an expired own bundle lock fences the writer out of its write', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const bundleKey = health.tokenKey(epoch);
+  const lockKey = bundleKey + '.lock';
+  let releaseFence;
+  const gate = new Promise((resolve) => { releaseFence = resolve; });
+  let fenceStarted;
+  const started = new Promise((resolve) => { fenceStarted = resolve; });
+  let lockReads = 0;
+  let gated = false;
+  let bundleWrites = 0;
+  const removed = [];
+  global.Pebble = {
+    secureStorage: {
+      getItem: async (key) => {
+        if (key === lockKey) {
+          lockReads += 1;
+          // Read 1 is the acquire probe, 2 the confirm, 3 the fencing recheck after CAS.
+          if (lockReads === 3 && !gated) {
+            gated = true;
+            fenceStarted();
+            await gate;
+          }
+        }
+        return items.has(key) ? items.get(key) : null;
+      },
+      setItem: async (key, value) => {
+        if (key === bundleKey) bundleWrites += 1;
+        items.set(key, String(value));
+      },
+      removeItem: async (key) => { removed.push(key); items.delete(key); },
+    },
+    oauth: { refresh: async () => ({ access_token: 'a-token', broker_refresh: 'a-broker',
+      expires_in: 3600 }) },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    const pending = health.ensureAccessToken();
+    await started;
+
+    // Same owner, but its expiry is in the past while A sits at the fencing read.
+    const held = JSON.parse(items.get(lockKey));
+    items.set(lockKey, JSON.stringify({ owner: held.owner,
+      expiresAt: Date.now() - 1000 }));
+    releaseFence();
+
+    assert.strictEqual(await pending, 'old-token',
+      'the expired writer hands back the stored token instead of its own');
+    assert.strictEqual(bundleWrites, 0, 'no bundle write landed under an expired lock');
+    assert.strictEqual(removed.includes(bundleKey), false, 'no bundle delete landed');
+    assert.deepStrictEqual(storedTokens(items, epoch),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 0 },
+      'the stored bundle is unchanged');
+    assert.strictEqual(items.has(lockKey), false, 'release removes the own expired lock');
   } finally {
     releaseFence();
     delete global.Pebble;

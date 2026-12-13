@@ -674,11 +674,24 @@ async function readTokenBundle(epoch) {
   try { legacyExpires = Number(localStorage.getItem(LEGACY_EXPIRES_KEY) || 0); } catch (e) {}
   if (isFinite(legacyExpires) && legacyExpires > 0) legacy.expiresAt = legacyExpires;
   if (!legacy.accessToken && !legacy.brokerRefresh) return stored;
-  try {
-    await writeTokenBundle(epoch, legacy);
-    await removeLegacyTokens();
-  } catch (e) {}
-  return legacy;
+  // One-time migration, fenced like every other bundle write: another instance may
+  // migrate the same legacy keys and rotate the bundle while this read stalls, and
+  // landing the superseded legacy broker over that rotation would revoke the sign-in.
+  // The re-read uses readStoredBundle, which never migrates, so no lock recursion.
+  var migrated = await withBundleLock(epoch, async function (owner) {
+    var current = await readStoredBundle(epoch);
+    if (current.accessToken || current.brokerRefresh) return current;
+    // Fenced out: legacy keys stay intact for the next attempt, bundle still returned.
+    if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
+      return legacy;
+    }
+    try {
+      await writeTokenBundle(epoch, legacy);
+      await removeLegacyTokens();
+    } catch (e) {}
+    return legacy;
+  });
+  return migrated;
 }
 
 /** Put [bundle] at [epoch], or clear that key when it holds no credential. */
@@ -761,11 +774,13 @@ function withTokenLock(task) {
 
 // Cross-instance complement to [tokenLock]: one epoch's bundle check-and-write runs under a
 // lock key in shared secureStorage. The lock serializes instances normally; ownership is
-// re-checked immediately before each write/delete (fencing), so a stolen or lost lock aborts
-// the write instead of overwriting a newer bundle. The network refresh stays outside the
-// lock; only the CAS read and its write/delete are inside. The residual window is the single
-// storage op between the fencing read and the write landing. When no lock is acquired, the
-// write/delete is skipped entirely and the stored token is handed back as-is.
+// re-checked immediately before each fenced write/delete, so a stolen or lost lock aborts
+// the write instead of overwriting a newer bundle. Exceptions: the disconnect sweep
+// deletes dead epochs anyway, restore cleanup removes dead copies, and connect writes a
+// brand-new epoch key. The network refresh stays outside the lock; only the CAS read and
+// its write/delete are inside. The residual window is the single storage op between the
+// fencing read and the write landing. When no lock is acquired, the fenced write/delete
+// is skipped entirely and the stored token is handed back as-is.
 var BUNDLE_LOCK_TTL_MS = 10000;
 var BUNDLE_LOCK_WAIT_MS = 12000;
 var bundleLockCounter = 0;
@@ -826,12 +841,12 @@ async function releaseBundleLock(epoch, owner) {
   } catch (e) {}
 }
 
-/** True only while the lock at [epoch] still names [owner]. Any failure reads as lost. */
+/** True only while the lock at [epoch] still names [owner] unexpired. Failure reads lost. */
 async function lockStillHeld(epoch, owner) {
   if (!owner) return false;
   try {
     var held = await readBundleLock(epoch);
-    return !!(held && held.owner === owner);
+    return !!(held && held.owner === owner && held.expiresAt > Date.now());
   } catch (e) {
     return false;
   }
