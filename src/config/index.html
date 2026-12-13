@@ -414,6 +414,9 @@
 
   var replied = false;
   var lastDetail = '';
+  // A failed connect's reason outranks the bare status that follows it: the plugin pushes
+  // a fresh status right after the error reply, and that push must not erase the explanation.
+  var connectError = '';
   var connecting = false;
   var savedTimer = 0;
   var settings = cloneSettings(DEFAULT_SETTINGS);
@@ -1203,11 +1206,13 @@
     var label;
 
     if (connected) {
+      connectError = '';
       label = expired ? 'Sign-in expired' : 'Connected';
       setState(label, expired ? 'Reconnect to keep your data up to date.' : detail);
-    } else if (error) {
+    } else if (error || connectError) {
+      if (error) connectError = error;
       label = 'Error';
-      setState(label, error);
+      setState(label, error || connectError);
     } else {
       label = 'Not connected';
       setState(label, detail || 'Connect to show health data on your watch.');
@@ -1218,7 +1223,7 @@
     if (connected || data.connection === 'custom') {
       renderConnectionMode(data.connection === 'custom' ? 'custom' : 'managed');
     }
-    lastDetail = short(detail || error || label);
+    lastDetail = short(detail || error || connectError || label);
 
     var goal = typeof data.stepGoal === 'number' && isFinite(data.stepGoal) ?
       Math.round(data.stepGoal) : 0;
@@ -1446,6 +1451,7 @@
     // tell an old account's late answer from the new account's first one.
     var connectStart = Date.now();
     connecting = true;
+    connectError = '';
     connectBtn.disabled = true;
     connectBtn.textContent = 'Waiting for Google sign-in...';
     setState('Waiting for Google sign-in...', 'Finish signing in with Google in your browser.');
@@ -1453,6 +1459,7 @@
     send({ type: 'connect' }, 300000).then(function (reply) {
       if (reply && reply.error) {
         replied = true;
+        connectError = short(reply.error);
         lastDetail = short(reply.error);
         setState('Error', reply.error);
         updateDiag();
@@ -1493,6 +1500,7 @@
       return;
     }
     connecting = true;
+    connectError = '';
     connectCustomBtn.disabled = true;
     connectCustomBtn.textContent = 'Checking credentials...';
     setState('Connecting...', 'Checking your custom OAuth client with Google.');
@@ -1503,6 +1511,7 @@
       refreshTokenEl.value = '';
       if (reply && reply.error) {
         replied = true;
+        connectError = short(reply.error);
         lastDetail = short(reply.error);
         setState('Error', reply.error);
         updateDiag();
@@ -1535,6 +1544,7 @@
 
   disconnectBtn.addEventListener('click', function () {
     if (!hasPebble) return;
+    connectError = '';
     disconnectBtn.disabled = true;
     send({ type: 'disconnect' }).then(function (reply) {
       if (looksLikeStatus(reply)) render(reply);

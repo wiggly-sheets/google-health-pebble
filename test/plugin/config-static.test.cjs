@@ -489,6 +489,16 @@ test('config: only a confirmed sign-in clears the cache', () => {
     'a failed sign-in keeps whatever cache is already there');
 });
 
+test('config: a failed connect error survives the status push that follows it', () => {
+  // The plugin pushes a bare status right after the error reply; render must keep showing
+  // the reason (for example, no Google Health account linked yet) instead of Not connected.
+  assert.match(SCRIPT, /var connectError = '';/);
+  assert.match(SCRIPT, /connectError = short\(reply\.error\);/);
+  assert.match(SCRIPT, /else if \(error \|\| connectError\)/);
+  assert.match(SCRIPT, /if \(error\) connectError = error;/);
+  assert.match(SCRIPT, /setState\(label, error \|\| connectError\);/);
+});
+
 test('config: the clear result has a visible line', () => {
   assert.match(PAGE, /<p id="clearMsg" class="msg" role="status" aria-live="polite" hidden><\/p>/);
   assert.match(SCRIPT, /var clearMsg = \$\('clearMsg'\);/);

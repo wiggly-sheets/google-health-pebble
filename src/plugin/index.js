@@ -2577,8 +2577,10 @@ if (typeof Pebble !== 'undefined') {
           respond({
             connected: stillConnected,
             error: error && error.code === 'NOT_LINKED'
-              ? 'Open the Google Health app and sign in, then connect again.'
-              : 'Could not connect Google Health.',
+              ? 'No Google Health account for this sign-in. Create one in the Google Health app (formerly Fitbit), then connect again.'
+              : error && error.code === 'AUTH_REQUIRED'
+                ? 'Google rejected this sign-in. Disconnect, then connect again.'
+                : 'Could not connect Google Health.',
           });
           pushStatus();
           return;
@@ -2632,7 +2634,7 @@ if (typeof Pebble !== 'undefined') {
           respond({
             connected: stillConnected,
             error: error && error.code === 'NOT_LINKED'
-              ? 'Open the Google Health app and sign in, then connect again.'
+              ? 'No Google Health account for this sign-in. Create one in the Google Health app (formerly Fitbit), then connect again.'
               : error && error.code === 'ACCOUNT_CHANGED'
                 ? 'The account changed while connecting. Try again.'
                 : 'Google rejected these credentials.',

@@ -1677,7 +1677,7 @@ test('settings: a connect with no linked Health profile keeps the prior account'
     await handlers.config({ type: 'connect' }, (value) => { reply = value; });
 
     assert.strictEqual(reply.connected, true, 'the prior account is still usable');
-    assert.match(reply.error, /Open the Google Health app/);
+    assert.match(reply.error, /No Google Health account for this sign-in/);
     assert.strictEqual(storedTokens(items).accessToken, 'old');
     assert.strictEqual(storedTokens(items).brokerRefresh, 'old-broker');
     assert.strictEqual(handlers.refreshes, 0, 'a rejected switch does not refresh sources');
@@ -1708,7 +1708,7 @@ test('settings: a rejected identity token does not replace the prior account', a
     await handlers.config({ type: 'connect' }, (value) => { reply = value; });
 
     assert.strictEqual(reply.connected, true);
-    assert.match(reply.error, /Could not connect/);
+    assert.match(reply.error, /Google rejected this sign-in\. Disconnect, then connect again\./);
     assert.strictEqual(storedTokens(items).accessToken, 'old');
     assert.strictEqual(handlers.refreshes, 0);
   } finally {
@@ -2194,7 +2194,7 @@ test('tokens: a rotation captured at the claim epoch survives a failed switch', 
     releaseAuthorize();
     await connecting;
     assert.strictEqual(reply.connected, true, 'the prior account stays connected');
-    assert.match(reply.error, /Open the Google Health app/);
+    assert.match(reply.error, /No Google Health account for this sign-in/);
     assert.strictEqual(health.accountEpoch(), switchEpoch);
     const live = storedTokens(items, switchEpoch);
     assert.strictEqual(live.accessToken, 'rotated-token',
