@@ -2133,6 +2133,178 @@ test('tokens: a refresh landing mid-restore still lands live via adoption', asyn
   }
 });
 
+test('tokens: a rotation captured at the claim epoch survives a failed switch', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const claimedEpoch = epoch + 1;
+  const switchEpoch = epoch + 2;
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  let refreshStartedResolve;
+  const refreshStarted = new Promise((resolve) => { refreshStartedResolve = resolve; });
+  let releaseAuthorize;
+  const authorizeGate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  let authorizeStartedResolve;
+  const authorizeStarted = new Promise((resolve) => { authorizeStartedResolve = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        authorizeStartedResolve();
+        await authorizeGate;
+        return { access_token: 'new-token' };
+      },
+      refresh: async () => {
+        refreshStartedResolve();
+        await refreshGate;
+        return { access_token: 'rotated-token', broker_refresh: 'rotated-broker',
+          expires_in: 3600 };
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async (url) => String(url).indexOf('/v4/users/me/identity') >= 0
+    ? { ok: false, status: 400, json: async () => null }
+    : { ok: false, status: 0, json: async () => null };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker',
+      expiresAt: 1 }, epoch);
+    loadPlugin(handlers);
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' },
+      (value) => { reply = value; });
+    await authorizeStarted;
+    assert.strictEqual(health.accountEpoch(), claimedEpoch);
+
+    // A source instance captures at the claim epoch and completes its rotation there
+    // while the authorize is still out: a normal write at the then-live epoch.
+    const pendingSource = health.ensureAccessToken();
+    await refreshStarted;
+    releaseRefresh();
+    assert.strictEqual(await pendingSource, 'rotated-token');
+    assert.strictEqual(storedTokens(items, claimedEpoch).brokerRefresh, 'rotated-broker',
+      'the rotation landed at the claim epoch');
+
+    // The authorize succeeds for a new account, the switch writes its bundle, then the
+    // identity check rejects it: the restore must resurrect the claimed rotation, not
+    // the superseded prior bundle.
+    releaseAuthorize();
+    await connecting;
+    assert.strictEqual(reply.connected, true, 'the prior account stays connected');
+    assert.match(reply.error, /Open the Google Health app/);
+    assert.strictEqual(health.accountEpoch(), switchEpoch);
+    const live = storedTokens(items, switchEpoch);
+    assert.strictEqual(live.accessToken, 'rotated-token',
+      'the live bundle is the claimed-epoch rotation, not the stale prior bundle');
+    assert.strictEqual(live.brokerRefresh, 'rotated-broker');
+    assert.strictEqual(tokenValues(items).includes('new-token'), false,
+      'the failed new-account token survives nowhere');
+    assert.strictEqual(storedTokens(items, epoch), null, 'the prior epoch is deleted');
+    assert.strictEqual(storedTokens(items, claimedEpoch).accessToken, 'rotated-token',
+      'the claimed copy stays as dead-epoch litter per existing keep semantics');
+  } finally {
+    releaseRefresh();
+    releaseAuthorize();
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a rotation landing after the switch bump is adopted by the failed-switch restore', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const claimedEpoch = epoch + 1;
+  const switchEpoch = epoch + 2;
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  let refreshStartedResolve;
+  const refreshStarted = new Promise((resolve) => { refreshStartedResolve = resolve; });
+  let releaseAuthorize;
+  const authorizeGate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  let authorizeStartedResolve;
+  const authorizeStarted = new Promise((resolve) => { authorizeStartedResolve = resolve; });
+  let releaseIdentity;
+  const identityGate = new Promise((resolve) => { releaseIdentity = resolve; });
+  let identityStartedResolve;
+  const identityStarted = new Promise((resolve) => { identityStartedResolve = resolve; });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        authorizeStartedResolve();
+        await authorizeGate;
+        return { access_token: 'new-token' };
+      },
+      refresh: async () => {
+        refreshStartedResolve();
+        await refreshGate;
+        return { access_token: 'rotated-token', broker_refresh: 'rotated-broker',
+          expires_in: 3600 };
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    if (String(url).indexOf('/v4/users/me/identity') >= 0) {
+      identityStartedResolve();
+      await identityGate;
+      return { ok: false, status: 400, json: async () => null };
+    }
+    return { ok: false, status: 0, json: async () => null };
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker',
+      expiresAt: 1 }, epoch);
+    loadPlugin(handlers);
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' },
+      (value) => { reply = value; });
+    await authorizeStarted;
+
+    const pendingSource = health.ensureAccessToken();
+    await refreshStarted;
+
+    // The authorize lands first: switch epoch bumped, new bundle written, identity
+    // check still out. The source rotation lands now: live adoption sees a different
+    // account's bundle and skips, but the captured write lands at the claimed epoch.
+    releaseAuthorize();
+    await identityStarted;
+    assert.strictEqual(health.accountEpoch(), switchEpoch);
+    releaseRefresh();
+    assert.strictEqual(await pendingSource, '', 'a switched caller gets no token back');
+    assert.strictEqual(storedTokens(items, claimedEpoch).accessToken, 'rotated-token',
+      'the rotation landed at the claimed epoch after the bump');
+    assert.strictEqual(storedTokens(items, switchEpoch).accessToken, 'new-token',
+      'adoption did not touch the new-account bundle');
+
+    // The identity check rejects the switch: the restore reads the claimed rotation
+    // and resurrects it at the live epoch instead of the superseded prior bundle.
+    releaseIdentity();
+    await connecting;
+    assert.strictEqual(reply.connected, true, 'the prior account stays connected');
+    const live = storedTokens(items, switchEpoch);
+    assert.strictEqual(live.accessToken, 'rotated-token',
+      'the live bundle is the claimed-epoch rotation');
+    assert.strictEqual(live.brokerRefresh, 'rotated-broker');
+    assert.strictEqual(tokenValues(items).includes('new-token'), false);
+    assert.strictEqual(storedTokens(items, epoch), null, 'the prior epoch is deleted');
+  } finally {
+    releaseRefresh();
+    releaseAuthorize();
+    releaseIdentity();
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('tokens: a connect during a refresh wins and the old bundle is discarded', async () => {
   global.localStorage = fakeStorage();
   const items = new Map([['gh.accessToken', 'old-token'], ['gh.brokerRefresh', 'old-broker']]);

@@ -951,6 +951,10 @@ async function ensureAccessToken() {
         if (accountChanged(epoch)) {
           await adoptRotationAtLiveEpoch(epoch, bundle, custom.bundle);
         }
+        // Adoption may have waited out this lock's TTL: re-fence before the captured write.
+        if (!(await lockStillHeld(epoch, owner))) {
+          return (await readStoredBundle(epoch)).accessToken;
+        }
         try {
           await writeTokenBundle(epoch, custom.bundle);
         } catch (e) {
@@ -1004,6 +1008,10 @@ async function ensureAccessToken() {
       }
       if (accountChanged(epoch)) {
         await adoptRotationAtLiveEpoch(epoch, bundle, next);
+      }
+      // Adoption may have waited out this lock's TTL: re-fence before the captured write.
+      if (!(await lockStillHeld(epoch, owner))) {
+        return (await readStoredBundle(epoch)).accessToken;
       }
       try {
         await writeTokenBundle(epoch, next);
@@ -2520,6 +2528,17 @@ if (typeof Pebble !== 'undefined') {
               var priorCurrent = await readStoredBundle(priorEpoch);
               var restoreBundle = bundleMoved(priorCurrent, priorBundle) ?
                 priorCurrent : priorBundle;
+              // Switch-path adoption: a source may have captured at the claim epoch and
+              // rotated there while authorize was out; that write never reaches the prior
+              // epoch. No claimed lock is taken: a source landing after this read waits
+              // on a lock held here (prior, or restore-epoch adoption) and then adopts
+              // against the restored live bundle, so its rotation still reaches live.
+              if (claimedEpoch !== restoreEpoch) {
+                var claimedCurrent = await readStoredBundle(claimedEpoch);
+                if (bundleMoved(claimedCurrent, priorBundle)) {
+                  restoreBundle = claimedCurrent;
+                }
+              }
               var rotatedAtClaim = restoreEpoch === claimedEpoch &&
                 bundleMoved(currentRestore, priorBundle);
               // Fencing: no restore write under a lost or never-taken lock.
