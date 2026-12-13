@@ -1773,8 +1773,10 @@ function responder() {
   };
 }
 
-test('tokens: an epoch change alone discards a refresh, even with the bundle untouched', async () => {
+test('tokens: an epoch change alone discards the returned refresh but hands it off', async () => {
   // The bundle itself does not move here, so only the epoch check can discard the result.
+  // The rotation is handed off at the captured epoch (now dead) so a cancelled connect's
+  // restore can adopt it; the caller still gets '' and the live epoch holds nothing.
   const items = new Map();
   global.localStorage = fakeStorage();
   const epoch = health.accountEpoch();
@@ -1787,13 +1789,142 @@ test('tokens: an epoch change alone discards a refresh, even with the bundle unt
   try {
     seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
     assert.strictEqual(await health.ensureAccessToken(), '');
-    assert.deepStrictEqual(storedTokens(items, epoch),
-      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 0 },
-      'the old bundle is untouched');
+    const handedOff = storedTokens(items, epoch);
+    assert.strictEqual(handedOff.accessToken, 'rotated',
+      'the rotation persists at the captured epoch only');
+    assert.strictEqual(handedOff.brokerRefresh, 'rotated-broker');
     assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
       'the moved epoch has no bundle to read');
-    assert.strictEqual(tokenValues(items).includes('rotated'), false);
   } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a refresh handed off after a connect bump is adopted by a cancelled restore', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const claimedEpoch = epoch + 1;
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  let refreshStartedResolve;
+  const refreshStarted = new Promise((resolve) => { refreshStartedResolve = resolve; });
+  let releaseAuthorize;
+  const authorizeGate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  let authorizeStartedResolve;
+  const authorizeStarted = new Promise((resolve) => { authorizeStartedResolve = resolve; });
+  global.Pebble = tokenPebble(items, {
+    refresh: async () => {
+      refreshStartedResolve();
+      await refreshGate;
+      return { access_token: 'rotated-token', broker_refresh: 'rotated-broker',
+        expires_in: 3600 };
+    },
+  });
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        authorizeStartedResolve();
+        await authorizeGate;
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker',
+      expiresAt: 1 }, epoch);
+    // The source instance captures epoch and bundle, then waits on the broker.
+    const pendingSource = health.ensureAccessToken();
+    await refreshStarted;
+
+    // The connect instance reads the prior bundle, bumps, claim-holds it, and waits on
+    // the user. The source refresh is still in flight, on another instance.
+    loadPlugin(handlers);
+    let reply = null;
+    const connecting = handlers.config({ type: 'connect' },
+      (value) => { reply = value; });
+    await authorizeStarted;
+    assert.strictEqual(health.accountEpoch(), claimedEpoch);
+
+    // The source refresh lands after the bump: discarded for the caller, handed off at
+    // the captured epoch so the rotation is not lost.
+    releaseRefresh();
+    assert.strictEqual(await pendingSource, '', 'a switched caller gets no token back');
+    const handedOff = storedTokens(items, epoch);
+    assert.strictEqual(handedOff.accessToken, 'rotated-token',
+      'the rotation persists at the captured epoch');
+    assert.strictEqual(handedOff.brokerRefresh, 'rotated-broker');
+
+    // The user cancels: the restore adopts the handed-off rotation at the claim epoch
+    // instead of resurrecting the superseded broker read before the bump.
+    releaseAuthorize();
+    await connecting;
+    assert.strictEqual(reply.connected, true, 'the prior account stays connected');
+    const live = storedTokens(items, claimedEpoch);
+    assert.strictEqual(live.accessToken, 'rotated-token',
+      'the live bundle is the handed-off rotation');
+    assert.strictEqual(live.brokerRefresh, 'rotated-broker');
+    assert.strictEqual(storedTokens(items, epoch), null, 'the dead epoch copy is gone');
+    assert.strictEqual(tokenValues(items).includes('old-token'), false,
+      'the superseded bundle is nowhere live');
+    assert.strictEqual(handlers.refreshes, 0);
+  } finally {
+    releaseRefresh();
+    releaseAuthorize();
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a refresh landing after a disconnect sweep only litters the dead epoch', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  let releaseRefresh;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  let refreshStartedResolve;
+  const refreshStarted = new Promise((resolve) => { refreshStartedResolve = resolve; });
+  global.Pebble = tokenPebble(items, {
+    refresh: async () => {
+      refreshStartedResolve();
+      await refreshGate;
+      return { access_token: 'rotated-token', broker_refresh: 'rotated-broker',
+        expires_in: 3600 };
+    },
+  });
+  const handlers = { items, refreshes: 0, oauth: {} };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker',
+      expiresAt: 1 }, epoch);
+    const pendingSource = health.ensureAccessToken();
+    await refreshStarted;
+
+    // The disconnect instance bumps and sweeps while the source waits on the network
+    // (no bundle lock held yet), so the sweep completes before the refresh lands.
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'disconnect' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.strictEqual(storedTokens(items, epoch), null, 'the sweep removed the old bundle');
+
+    // The handoff write lands at the captured dead epoch: unreadable litter that the
+    // next sweep cleans, never a live token. The caller still gets ''.
+    releaseRefresh();
+    assert.strictEqual(await pendingSource, '', 'a switched caller gets no token back');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'rotated-token',
+      'the handoff sits on the dead epoch only');
+    assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
+      'no bundle is readable under the live epoch');
+  } finally {
+    releaseRefresh();
+    global.fetch = realFetch;
     delete global.Pebble;
     delete global.localStorage;
   }

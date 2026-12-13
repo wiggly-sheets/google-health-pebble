@@ -762,8 +762,8 @@ async function refreshCustomToken(bundle) {
   };
 }
 
-// One writer at a time inside this module instance. Cross-instance safety comes from the
-// epoch key, not from this lock: another instance never queues here.
+// One writer at a time inside this module instance only; another instance never queues
+// here. Cross-instance serialization is the bundle lock below, on top of the epoch key.
 var tokenLock = Promise.resolve();
 
 function withTokenLock(task) {
@@ -902,7 +902,6 @@ async function ensureAccessToken() {
       } catch (e) {
         return accountChanged(epoch) ? '' : token;
       }
-      if (accountChanged(epoch)) return '';
       if (custom.revoked) {
         var revokedCustom = await withBundleLock(epoch, async function (owner) {
           var currentCustom = await readStoredBundle(epoch);
@@ -916,12 +915,15 @@ async function ensureAccessToken() {
         });
         return accountChanged(epoch) ? '' : revokedCustom;
       }
+      if (accountChanged(epoch)) return '';
       if (!custom.bundle) return token;
       var refreshedCustom = await withBundleLock(epoch, async function (owner) {
         var currentCustomWrite = await readStoredBundle(epoch);
         if (bundleMoved(currentCustomWrite, bundle)) return currentCustomWrite.accessToken;
-        // Fenced out (no lock, lost lock, or dead epoch): never write, hand back stored.
-        if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
+        // Handoff: write at the captured epoch even if it just stopped being live. A
+        // cancelled connect's restore adopts this rotation; the outer gate below still
+        // returns '' on a switch. Fenced out (no lock/lost lock): never write.
+        if (!owner || !(await lockStillHeld(epoch, owner))) {
           return (await readStoredBundle(epoch)).accessToken;
         }
         try {
@@ -959,13 +961,20 @@ async function ensureAccessToken() {
       }
       return token;
     }
-    if (accountChanged(epoch)) return '';
-    var next = bundleFromResponse(response, bundle, { replaceBroker: false });
+    var next = null;
+    try {
+      next = bundleFromResponse(response, bundle, { replaceBroker: false });
+    } catch (e) {
+      if (accountChanged(epoch)) return '';
+      throw e;
+    }
     var refreshedBroker = await withBundleLock(epoch, async function (owner) {
       var currentBrokerWrite = await readStoredBundle(epoch);
       if (bundleMoved(currentBrokerWrite, bundle)) return currentBrokerWrite.accessToken;
-      // Fenced out (no lock, lost lock, or dead epoch): never write, hand back stored.
-      if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
+      // Handoff: write at the captured epoch even if it just stopped being live. A
+      // cancelled connect's restore adopts this rotation; the outer gate below still
+      // returns '' on a switch. Fenced out (no lock/lost lock): never write.
+      if (!owner || !(await lockStillHeld(epoch, owner))) {
         return (await readStoredBundle(epoch)).accessToken;
       }
       try {
@@ -2478,12 +2487,17 @@ if (typeof Pebble !== 'undefined') {
               // this attempt's own new-account bundle, which a failed attempt replaces
               // with the prior account exactly as before.
               var currentRestore = await readStoredBundle(restoreEpoch);
+              // Adopt a rotation a source instance handed off at the prior epoch while
+              // this authorize was out: [priorBundle] was read before that write landed.
+              var priorCurrent = await readStoredBundle(priorEpoch);
+              var restoreBundle = bundleMoved(priorCurrent, priorBundle) ?
+                priorCurrent : priorBundle;
               var rotatedAtClaim = restoreEpoch === claimedEpoch &&
                 bundleMoved(currentRestore, priorBundle);
               // Fencing: no restore write under a lost or never-taken lock.
               if (!rotatedAtClaim && owner &&
                 await lockStillHeld(restoreEpoch, owner)) {
-                await holdTokenBundle(restoreEpoch, priorBundle);
+                await holdTokenBundle(restoreEpoch, restoreBundle);
               }
               // The live epoch now holds the restored bundle (or its newer rotation). The
               // old key is a dead copy of the same credentials, so remove it instead of
