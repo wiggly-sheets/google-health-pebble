@@ -1090,6 +1090,54 @@ test('tokens: REFRESH_REVOKED after a connect does not clear the new account tok
   }
 });
 
+test('tokens: a stale instance revoked on refresh keeps the newer stored bundle', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  global.Pebble = tokenPebble(items, {
+    refresh: async () => {
+      // Another instance refreshed first and stored its rotated bundle.
+      seedTokens(items, { accessToken: 'new-token', brokerRefresh: 'new-broker',
+        expiresAt: Date.now() + 3600000 }, epoch);
+      throw { code: 'REFRESH_REVOKED' };
+    },
+  });
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    assert.strictEqual(await health.ensureAccessToken(), 'new-token',
+      'the newer token is handed back, not deleted with the stale one');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'new-token');
+    assert.strictEqual(storedTokens(items, epoch).brokerRefresh, 'new-broker');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a stale instance success does not overwrite the newer stored bundle', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  global.Pebble = tokenPebble(items, {
+    refresh: async () => {
+      // Another instance refreshed first; this reply still carries the old broker.
+      seedTokens(items, { accessToken: 'new-token', brokerRefresh: 'new-broker',
+        expiresAt: Date.now() + 3600000 }, epoch);
+      return { access_token: 'stale-fresh' };
+    },
+  });
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    assert.strictEqual(await health.ensureAccessToken(), 'new-token');
+    assert.strictEqual(storedTokens(items, epoch).brokerRefresh, 'new-broker',
+      'the superseded broker never lands back in storage');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'new-token');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('tokens: a cancelled authorize holds the prior bundle and never rewinds the epoch', async () => {
   global.localStorage = fakeStorage();
   const epoch = health.accountEpoch();

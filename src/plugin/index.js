@@ -616,6 +616,20 @@ async function readStoredBundle(epoch) {
   }
 }
 
+/**
+ * True when another instance replaced the stored bundle since [bundle] was read. Plugin
+ * instances share storage but no lock, so a refresh can land here while this one waits on
+ * the network: the stored bundle is then newer, and ours must neither overwrite nor delete
+ * it — overwriting with a superseded broker is exactly how a healthy sign-in gets revoked
+ * on the next refresh. An empty stored bundle moved nothing: no other tokens exist to keep.
+ */
+function bundleMoved(current, bundle) {
+  if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return false;
+  return current.accessToken !== bundle.accessToken ||
+    current.brokerRefresh !== bundle.brokerRefresh ||
+    (current.customRefreshToken || '') !== (bundle.customRefreshToken || '');
+}
+
 /** One key, one write: a failure leaves the previous bundle exactly as it was. */
 async function writeTokenBundle(epoch, bundle) {
   var stored = {
@@ -786,10 +800,14 @@ async function ensureAccessToken() {
       }
       if (accountChanged(epoch)) return '';
       if (custom.revoked) {
+        var currentCustom = await readStoredBundle(epoch);
+        if (bundleMoved(currentCustom, bundle)) return currentCustom.accessToken;
         await removeTokenBundle(epoch);
         return '';
       }
       if (!custom.bundle) return token;
+      var currentCustomWrite = await readStoredBundle(epoch);
+      if (bundleMoved(currentCustomWrite, bundle)) return currentCustomWrite.accessToken;
       try {
         await writeTokenBundle(epoch, custom.bundle);
       } catch (e) {
@@ -807,6 +825,8 @@ async function ensureAccessToken() {
       // A switched account gets nothing back, and its tokens are not ours to clear.
       if (accountChanged(epoch)) return '';
       if (error && error.code === 'REFRESH_REVOKED') {
+        var currentBroker = await readStoredBundle(epoch);
+        if (bundleMoved(currentBroker, bundle)) return currentBroker.accessToken;
         // Only this epoch's bundle: another account's tokens are another key.
         await removeTokenBundle(epoch);
         await removeLegacyTokens();
@@ -816,6 +836,8 @@ async function ensureAccessToken() {
     }
     if (accountChanged(epoch)) return '';
     var next = bundleFromResponse(response, bundle, { replaceBroker: false });
+    var currentBrokerWrite = await readStoredBundle(epoch);
+    if (bundleMoved(currentBrokerWrite, bundle)) return currentBrokerWrite.accessToken;
     try {
       await writeTokenBundle(epoch, next);
     } catch (e) {
