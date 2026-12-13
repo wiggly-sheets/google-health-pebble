@@ -416,7 +416,11 @@
   var lastDetail = '';
   // A failed connect's reason outranks the bare status that follows it: the plugin pushes
   // a fresh status right after the error reply, and that push must not erase the explanation.
+  // Only a connect reply that succeeded clears it (connectOk): after a failed account
+  // switch the prior account is still connected, and its Connected push must not erase it.
   var connectError = '';
+  var connectPending = false;
+  var connectOk = false;
   var connecting = false;
   var savedTimer = 0;
   var settings = cloneSettings(DEFAULT_SETTINGS);
@@ -1206,7 +1210,7 @@
     var label;
 
     if (connected) {
-      connectError = '';
+      if (connectOk) { connectError = ''; connectOk = false; }
       label = expired ? 'Sign-in expired' : 'Connected';
       setState(label, expired ? 'Reconnect to keep your data up to date.' : detail);
     } else if (error || connectError) {
@@ -1452,18 +1456,23 @@
     var connectStart = Date.now();
     connecting = true;
     connectError = '';
+    connectPending = true;
+    connectOk = false;
     connectBtn.disabled = true;
     connectBtn.textContent = 'Waiting for Google sign-in...';
     setState('Waiting for Google sign-in...', 'Finish signing in with Google in your browser.');
 
     send({ type: 'connect' }, 300000).then(function (reply) {
+      var wasPending = connectPending;
+      connectPending = false;
       if (reply && reply.error) {
         replied = true;
-        connectError = short(reply.error);
+        if (wasPending) connectError = short(reply.error);
         lastDetail = short(reply.error);
         setState('Error', reply.error);
         updateDiag();
       } else if (looksLikeStatus(reply)) {
+        connectOk = reply.connected === true;
         render(reply);
         if (reply.connected === true) requestWorkouts();
         if (reply.connected !== true) setState('Error', 'Sign-in did not complete.');
@@ -1485,6 +1494,7 @@
 
   function finishConnect() {
     connecting = false;
+    connectPending = false;
     connectBtn.disabled = false;
     connectBtn.textContent = CONNECT_LABEL;
     renderConnectionMode(connectionMode);
@@ -1492,6 +1502,8 @@
 
   connectCustomBtn.addEventListener('click', function () {
     if (!hasPebble || connecting) return;
+    connectError = '';
+    connectOk = false;
     var clientId = clientIdEl.value.trim();
     var clientSecret = clientSecretEl.value.trim();
     var refreshToken = refreshTokenEl.value.trim();
@@ -1500,22 +1512,25 @@
       return;
     }
     connecting = true;
-    connectError = '';
+    connectPending = true;
     connectCustomBtn.disabled = true;
     connectCustomBtn.textContent = 'Checking credentials...';
     setState('Connecting...', 'Checking your custom OAuth client with Google.');
     send({ type: 'connectCustom', clientId: clientId, clientSecret: clientSecret,
       refreshToken: refreshToken }, 60000).then(function (reply) {
+      var wasPendingCustom = connectPending;
+      connectPending = false;
       // Secrets are not kept in the page once the plugin has them.
       clientSecretEl.value = '';
       refreshTokenEl.value = '';
       if (reply && reply.error) {
         replied = true;
-        connectError = short(reply.error);
+        if (wasPendingCustom) connectError = short(reply.error);
         lastDetail = short(reply.error);
         setState('Error', reply.error);
         updateDiag();
       } else if (looksLikeStatus(reply)) {
+        connectOk = reply.connected === true;
         render(reply);
         if (reply.connected === true) requestWorkouts();
         if (reply.connected !== true) setState('Error', 'Custom connect did not complete.');
@@ -1538,6 +1553,7 @@
 
   function finishCustomConnect() {
     connecting = false;
+    connectPending = false;
     connectCustomBtn.textContent = 'Connect with custom client';
     renderConnectionMode(connectionMode);
   }
@@ -1545,6 +1561,8 @@
   disconnectBtn.addEventListener('click', function () {
     if (!hasPebble) return;
     connectError = '';
+    connectPending = false;
+    connectOk = false;
     disconnectBtn.disabled = true;
     send({ type: 'disconnect' }).then(function (reply) {
       if (looksLikeStatus(reply)) render(reply);

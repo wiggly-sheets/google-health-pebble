@@ -493,6 +493,13 @@ test('config: a failed connect error survives the status push that follows it', 
   // The plugin pushes a bare status right after the error reply; render must keep showing
   // the reason (for example, no Google Health account linked yet) instead of Not connected.
   assert.match(SCRIPT, /var connectError = '';/);
+  assert.match(SCRIPT, /var connectPending = false;/);
+  assert.match(SCRIPT, /var connectOk = false;/);
+  assert.match(SCRIPT, /if \(wasPending\) connectError = short\(reply\.error\);/);
+  assert.match(SCRIPT, /if \(wasPendingCustom\) connectError = short\(reply\.error\);/);
+  assert.match(SCRIPT, /connectOk = reply\.connected === true;/);
+  assert.match(SCRIPT, /if \(connectOk\) \{ connectError = ''; connectOk = false; \}/);
+  assert.doesNotMatch(SCRIPT, /if \(connected\) \{\n\s*connectError = '';/);
   assert.match(SCRIPT, /connectError = short\(reply\.error\);/);
   assert.match(SCRIPT, /else if \(error \|\| connectError\)/);
   assert.match(SCRIPT, /if \(error\) connectError = error;/);

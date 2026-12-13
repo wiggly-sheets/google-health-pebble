@@ -1688,6 +1688,35 @@ test('settings: a connect with no linked Health profile keeps the prior account'
   }
 });
 
+test('settings: a first connect with no linked Health profile reports not connected', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => String(url).indexOf('/v4/users/me/identity') >= 0
+    ? { ok: false, status: 400, json: async () => null }
+    : { ok: false, status: 0, json: async () => null };
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: { authorize: async () => ({ access_token: 'new-token' }) },
+  };
+  try {
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, false, 'no prior account to fall back on');
+    assert.match(reply.error, /No Google Health account for this sign-in/);
+    assert.strictEqual(storedTokens(items), null, 'no bundle is kept for an unlinked sign-in');
+    assert.strictEqual(handlers.refreshes, 0, 'a rejected sign-in does not refresh sources');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('settings: a rejected identity token does not replace the prior account', async () => {
   global.localStorage = fakeStorage();
   const realFetch = global.fetch;
