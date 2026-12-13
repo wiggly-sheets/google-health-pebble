@@ -1211,8 +1211,15 @@
 
     if (connected) {
       if (connectOk) { connectError = ''; connectOk = false; }
-      label = expired ? 'Sign-in expired' : 'Connected';
-      setState(label, expired ? 'Reconnect to keep your data up to date.' : detail);
+      // A failed switch keeps the prior account connected, but its reason still shows:
+      // the sticky error outranks Connected until a connect succeeds or Disconnect clears it.
+      if (connectError) {
+        label = expired ? 'Sign-in expired' : 'Error';
+        setState(label, connectError);
+      } else {
+        label = expired ? 'Sign-in expired' : 'Connected';
+        setState(label, expired ? 'Reconnect to keep your data up to date.' : detail);
+      }
     } else if (error || connectError) {
       if (error) connectError = error;
       label = 'Error';
@@ -1467,27 +1474,35 @@
       connectPending = false;
       if (reply && reply.error) {
         replied = true;
-        if (wasPending) connectError = short(reply.error);
-        lastDetail = short(reply.error);
-        setState('Error', reply.error);
-        updateDiag();
+        if (wasPending) {
+          connectError = short(reply.error);
+          lastDetail = short(reply.error);
+          setState('Error', reply.error);
+          updateDiag();
+        }
       } else if (looksLikeStatus(reply)) {
-        connectOk = reply.connected === true;
-        render(reply);
-        if (reply.connected === true) requestWorkouts();
-        if (reply.connected !== true) setState('Error', 'Sign-in did not complete.');
-        // Only a reply that says the account is connected drops the phone copy; the watch keeps
-        // drawing what it has until fresh data arrives.
-        if (connectSucceeded(reply)) requestCacheClear('connect', connectStart);
+        connectOk = wasPending && reply.connected === true;
+        if (wasPending) {
+          render(reply);
+          if (reply.connected === true) requestWorkouts();
+          if (reply.connected !== true) setState('Error', 'Sign-in did not complete.');
+          // Only a reply that says the account is connected drops the phone copy; the watch keeps
+          // drawing what it has until fresh data arrives.
+          if (connectSucceeded(reply)) requestCacheClear('connect', connectStart);
+        }
       } else {
         replied = true;
-        lastDetail = 'sign-in did not complete';
-        setState('Error', 'Sign-in did not complete.');
-        updateDiag();
+        if (wasPending) {
+          lastDetail = 'sign-in did not complete';
+          setState('Error', 'Sign-in did not complete.');
+          updateDiag();
+        }
       }
       finishConnect();
     }, function (error) {
-      setState('Error', 'Sign-in failed. ' + reason(error));
+      var wasPending = connectPending;
+      connectPending = false;
+      if (wasPending) setState('Error', 'Sign-in failed. ' + reason(error));
       finishConnect();
     });
   });
@@ -1525,28 +1540,36 @@
       refreshTokenEl.value = '';
       if (reply && reply.error) {
         replied = true;
-        if (wasPendingCustom) connectError = short(reply.error);
-        lastDetail = short(reply.error);
-        setState('Error', reply.error);
-        updateDiag();
+        if (wasPendingCustom) {
+          connectError = short(reply.error);
+          lastDetail = short(reply.error);
+          setState('Error', reply.error);
+          updateDiag();
+        }
       } else if (looksLikeStatus(reply)) {
-        connectOk = reply.connected === true;
-        render(reply);
-        if (reply.connected === true) requestWorkouts();
-        if (reply.connected !== true) setState('Error', 'Custom connect did not complete.');
-        if (connectSucceeded(reply)) requestCacheClear('connect', Date.now());
+        connectOk = wasPendingCustom && reply.connected === true;
+        if (wasPendingCustom) {
+          render(reply);
+          if (reply.connected === true) requestWorkouts();
+          if (reply.connected !== true) setState('Error', 'Custom connect did not complete.');
+          if (connectSucceeded(reply)) requestCacheClear('connect', Date.now());
+        }
       } else {
         replied = true;
-        lastDetail = 'custom connect did not complete';
-        setState('Error', 'Custom connect did not complete.');
-        updateDiag();
+        if (wasPendingCustom) {
+          lastDetail = 'custom connect did not complete';
+          setState('Error', 'Custom connect did not complete.');
+          updateDiag();
+        }
       }
       finishCustomConnect();
     }, function (error) {
+      var wasPendingCustom = connectPending;
+      connectPending = false;
       // Secrets are not kept in the page whatever the outcome.
       clientSecretEl.value = '';
       refreshTokenEl.value = '';
-      setState('Error', 'Custom connect failed. ' + reason(error));
+      if (wasPendingCustom) setState('Error', 'Custom connect failed. ' + reason(error));
       finishCustomConnect();
     });
   });

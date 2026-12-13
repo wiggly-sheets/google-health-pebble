@@ -495,9 +495,16 @@ test('config: a failed connect error survives the status push that follows it', 
   assert.match(SCRIPT, /var connectError = '';/);
   assert.match(SCRIPT, /var connectPending = false;/);
   assert.match(SCRIPT, /var connectOk = false;/);
-  assert.match(SCRIPT, /if \(wasPending\) connectError = short\(reply\.error\);/);
-  assert.match(SCRIPT, /if \(wasPendingCustom\) connectError = short\(reply\.error\);/);
-  assert.match(SCRIPT, /connectOk = reply\.connected === true;/);
+  assert.match(SCRIPT, /if \(wasPending\) \{\n\s*connectError = short\(reply\.error\);/);
+  assert.match(SCRIPT, /if \(wasPendingCustom\) \{\n\s*connectError = short\(reply\.error\);/);
+  assert.match(SCRIPT, /connectOk = wasPending && reply\.connected === true;/);
+  assert.match(SCRIPT, /connectOk = wasPendingCustom && reply\.connected === true;/);
+  // A late reply or rejection after Disconnect must not overwrite the Not connected render:
+  // every connect-result setState runs only while the connect is still pending.
+  assert.match(SCRIPT, /if \(wasPending\) setState\('Error', 'Sign-in failed\. '/);
+  assert.match(SCRIPT, /if \(wasPendingCustom\) setState\('Error', 'Custom connect failed\. '/);
+  // The sticky reason outranks Connected while a prior account stays signed in.
+  assert.match(SCRIPT, /if \(connectError\) \{\n\s*label = expired \? 'Sign-in expired' : 'Error';/);
   assert.match(SCRIPT, /if \(connectOk\) \{ connectError = ''; connectOk = false; \}/);
   assert.doesNotMatch(SCRIPT, /if \(connected\) \{\n\s*connectError = '';/);
   assert.match(SCRIPT, /connectError = short\(reply\.error\);/);
