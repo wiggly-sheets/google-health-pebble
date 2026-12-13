@@ -1050,11 +1050,16 @@ test('account: a disconnect then a late refresh cannot resurrect a readable toke
     await started;
 
     let reply = null;
-    await handlers.config({ type: 'disconnect' }, (value) => { reply = value; });
+    // Disconnect bumps the epoch at once, then sweeps dead epochs under their bundle
+    // locks: it waits for the gated refresh to land its write and release the lock.
+    const disconnecting = handlers.config({ type: 'disconnect' },
+      (value) => { reply = value; });
     releaseWrite();
+    await disconnecting;
 
     assert.strictEqual(await refresh, '');
     assert.strictEqual(reply.connected, false);
+    assert.strictEqual(storedTokens(items, epoch), null, 'the dead epoch bundle is swept');
     assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
       'the current epoch holds no bundle');
 
@@ -1257,6 +1262,103 @@ test('tokens: an epoch change during the locked CAS read discards the moved toke
   }
 });
 
+test('tokens: a stolen bundle lock fences the stale writer out of its write', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const bundleKey = health.tokenKey(epoch);
+  const lockKey = bundleKey + '.lock';
+  let releaseFence;
+  const gate = new Promise((resolve) => { releaseFence = resolve; });
+  let fenceStarted;
+  const started = new Promise((resolve) => { fenceStarted = resolve; });
+  let lockReads = 0;
+  let gated = false;
+  let bundleWrites = 0;
+  const removed = [];
+  global.Pebble = {
+    secureStorage: {
+      getItem: async (key) => {
+        if (key === lockKey) {
+          lockReads += 1;
+          // Read 1 is the acquire probe, 2 the confirm, 3 the fencing recheck after CAS.
+          if (lockReads === 3 && !gated) {
+            gated = true;
+            fenceStarted();
+            await gate;
+          }
+        }
+        return items.has(key) ? items.get(key) : null;
+      },
+      setItem: async (key, value) => {
+        if (key === bundleKey) bundleWrites += 1;
+        items.set(key, String(value));
+      },
+      removeItem: async (key) => { removed.push(key); items.delete(key); },
+    },
+    oauth: { refresh: async () => ({ access_token: 'a-token', broker_refresh: 'a-broker',
+      expires_in: 3600 }) },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    const pending = health.ensureAccessToken();
+    await started;
+
+    // The lock is stolen and the stealer's bundle lands while A sits after its CAS read.
+    items.set(lockKey, JSON.stringify({ owner: 'stealer',
+      expiresAt: Date.now() + 10000 }));
+    seedTokens(items, { accessToken: 'stealer-token', brokerRefresh: 'stealer-broker',
+      expiresAt: Date.now() + 3600000 }, epoch);
+    releaseFence();
+
+    assert.strictEqual(await pending, 'stealer-token',
+      'the fenced writer hands back the stored token instead of its own');
+    assert.strictEqual(bundleWrites, 0, 'no bundle write landed after the steal');
+    assert.strictEqual(removed.includes(bundleKey), false, 'no bundle delete landed');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'stealer-token');
+    assert.strictEqual(storedTokens(items, epoch).brokerRefresh, 'stealer-broker');
+    assert.strictEqual(JSON.parse(items.get(lockKey)).owner, 'stealer',
+      'release does not delete a successor lock');
+  } finally {
+    releaseFence();
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: without a bundle lock a revoked refresh leaves the stored bundle untouched', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const lockKey = health.tokenKey(epoch) + '.lock';
+  const removed = [];
+  global.Pebble = {
+    secureStorage: {
+      getItem: async (key) => {
+        if (key === lockKey) throw new Error('lock storage down');
+        return items.has(key) ? items.get(key) : null;
+      },
+      setItem: async (key, value) => { items.set(key, String(value)); },
+      removeItem: async (key) => { removed.push(key); items.delete(key); },
+    },
+    oauth: { refresh: async () => { throw { code: 'REFRESH_REVOKED' }; } },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    assert.strictEqual(await health.ensureAccessToken(), 'old-token',
+      'the stored token is handed back when no lock could be taken');
+    assert.deepStrictEqual(storedTokens(items, epoch),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 0 },
+      'the revoked path deletes nothing without the lock');
+    assert.strictEqual(removed.includes(health.tokenKey(epoch)), false);
+    assert.strictEqual(items.has(lockKey), false);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('tokens: a cancelled authorize holds the prior bundle and never rewinds the epoch', async () => {
   global.localStorage = fakeStorage();
   const epoch = health.accountEpoch();
@@ -1312,6 +1414,47 @@ test('tokens: repeated cancelled connects leave only one encrypted bundle', asyn
     assert.deepStrictEqual(await health.readTokenBundle(health.accountEpoch()),
       { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 0 },
       'the account it started on is still readable');
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a cancelled authorize keeps a bundle rotated at the claim epoch', async () => {
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const claimedEpoch = epoch + 1;
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        // A concurrent refresh rotates the prior account at the claim epoch while the
+        // user decides; cancelling must not restore the stale copy over the rotation.
+        seedTokens(items, { accessToken: 'rotated-token', brokerRefresh: 'rotated-broker',
+          expiresAt: Date.now() + 3600000 }, claimedEpoch);
+        throw new Error('user cancelled');
+      },
+    },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true, 'the rotated prior account stays connected');
+    assert.strictEqual(typeof reply.error, 'string');
+    assert.strictEqual(health.accountEpoch(), claimedEpoch);
+    const kept = storedTokens(items, claimedEpoch);
+    assert.strictEqual(kept.accessToken, 'rotated-token',
+      'the newer rotation survives the cancelled restore');
+    assert.strictEqual(kept.brokerRefresh, 'rotated-broker');
+    assert.strictEqual(tokenValues(items).includes('old-token'), false,
+      'the stale prior copy is not restored over the rotation');
+    assert.strictEqual(storedTokens(items, epoch), null, 'the dead prior key is cleaned up');
+    assert.strictEqual(handlers.refreshes, 0);
   } finally {
     delete global.Pebble;
     delete global.localStorage;

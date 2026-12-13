@@ -621,9 +621,9 @@ async function readStoredBundle(epoch) {
  * instances share storage but no in-process lock, so a refresh can land here while this one
  * waits on the network: the stored bundle is then newer, and ours must neither overwrite nor
  * delete it — overwriting with a superseded broker can get a healthy sign-in revoked on the
- * next refresh. The bundle lock serializes this check-and-write across instances, narrowing
- * the window to a failed lock acquisition. An empty stored bundle moved nothing: no other
- * tokens exist to keep.
+ * next refresh. The bundle lock serializes this check-and-write across instances, and
+ * ownership is re-checked before the write, so a lost lock aborts instead of overwriting.
+ * An empty stored bundle moved nothing: no other tokens exist to keep.
  */
 function bundleMoved(current, bundle) {
   if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return false;
@@ -760,10 +760,12 @@ function withTokenLock(task) {
 }
 
 // Cross-instance complement to [tokenLock]: one epoch's bundle check-and-write runs under a
-// lock key in shared secureStorage, so two plugin instances cannot both pass the bundleMoved
-// check against the same stored bundle and then write (or delete) in the wrong order. The
-// network refresh stays outside the lock; only the CAS read and its write/delete are inside.
-// A storage failure or an expired wait proceeds unlocked, where the CAS check still applies.
+// lock key in shared secureStorage. The lock serializes instances normally; ownership is
+// re-checked immediately before each write/delete (fencing), so a stolen or lost lock aborts
+// the write instead of overwriting a newer bundle. The network refresh stays outside the
+// lock; only the CAS read and its write/delete are inside. The residual window is the single
+// storage op between the fencing read and the write landing. When no lock is acquired, the
+// write/delete is skipped entirely and the stored token is handed back as-is.
 var BUNDLE_LOCK_TTL_MS = 10000;
 var BUNDLE_LOCK_WAIT_MS = 12000;
 var bundleLockCounter = 0;
@@ -793,7 +795,7 @@ async function readBundleLock(epoch) {
   return { owner: parsed.owner, expiresAt: isFinite(expiresAt) ? expiresAt : 0 };
 }
 
-/** Owner string when the lock is held by this call, else null (proceed unlocked). */
+/** Owner string when the lock is held by this call, else null (caller must not write). */
 async function acquireBundleLock(epoch) {
   var owner = bundleLockOwner();
   var deadline = Date.now() + BUNDLE_LOCK_WAIT_MS;
@@ -804,7 +806,7 @@ async function acquireBundleLock(epoch) {
         await Pebble.secureStorage.setItem(bundleLockKey(epoch),
           JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS }));
         var confirm = await readBundleLock(epoch);
-        if (confirm && confirm.owner === owner) return owner;
+        if (confirm && confirm.owner === owner && confirm.expiresAt > Date.now()) return owner;
       }
       await lockDelay(25);
     }
@@ -824,10 +826,21 @@ async function releaseBundleLock(epoch, owner) {
   } catch (e) {}
 }
 
+/** True only while the lock at [epoch] still names [owner]. Any failure reads as lost. */
+async function lockStillHeld(epoch, owner) {
+  if (!owner) return false;
+  try {
+    var held = await readBundleLock(epoch);
+    return !!(held && held.owner === owner);
+  } catch (e) {
+    return false;
+  }
+}
+
 async function withBundleLock(epoch, task) {
   var owner = await acquireBundleLock(epoch);
   try {
-    return await task();
+    return await task(owner);
   } finally {
     await releaseBundleLock(epoch, owner);
   }
@@ -876,18 +889,26 @@ async function ensureAccessToken() {
       }
       if (accountChanged(epoch)) return '';
       if (custom.revoked) {
-        var revokedCustom = await withBundleLock(epoch, async function () {
+        var revokedCustom = await withBundleLock(epoch, async function (owner) {
           var currentCustom = await readStoredBundle(epoch);
           if (bundleMoved(currentCustom, bundle)) return currentCustom.accessToken;
+          // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
+          if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
+            return (await readStoredBundle(epoch)).accessToken;
+          }
           await removeTokenBundle(epoch);
           return '';
         });
         return accountChanged(epoch) ? '' : revokedCustom;
       }
       if (!custom.bundle) return token;
-      var refreshedCustom = await withBundleLock(epoch, async function () {
+      var refreshedCustom = await withBundleLock(epoch, async function (owner) {
         var currentCustomWrite = await readStoredBundle(epoch);
         if (bundleMoved(currentCustomWrite, bundle)) return currentCustomWrite.accessToken;
+        // Fenced out (no lock, lost lock, or dead epoch): never write, hand back stored.
+        if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
+          return (await readStoredBundle(epoch)).accessToken;
+        }
         try {
           await writeTokenBundle(epoch, custom.bundle);
         } catch (e) {
@@ -907,9 +928,13 @@ async function ensureAccessToken() {
       // A switched account gets nothing back, and its tokens are not ours to clear.
       if (accountChanged(epoch)) return '';
       if (error && error.code === 'REFRESH_REVOKED') {
-        var revokedBroker = await withBundleLock(epoch, async function () {
+        var revokedBroker = await withBundleLock(epoch, async function (owner) {
           var currentBroker = await readStoredBundle(epoch);
           if (bundleMoved(currentBroker, bundle)) return currentBroker.accessToken;
+          // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
+          if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
+            return (await readStoredBundle(epoch)).accessToken;
+          }
           // Only this epoch's bundle: another account's tokens are another key.
           await removeTokenBundle(epoch);
           await removeLegacyTokens();
@@ -921,9 +946,13 @@ async function ensureAccessToken() {
     }
     if (accountChanged(epoch)) return '';
     var next = bundleFromResponse(response, bundle, { replaceBroker: false });
-    var refreshedBroker = await withBundleLock(epoch, async function () {
+    var refreshedBroker = await withBundleLock(epoch, async function (owner) {
       var currentBrokerWrite = await readStoredBundle(epoch);
       if (bundleMoved(currentBrokerWrite, bundle)) return currentBrokerWrite.accessToken;
+      // Fenced out (no lock, lost lock, or dead epoch): never write, hand back stored.
+      if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
+        return (await readStoredBundle(epoch)).accessToken;
+      }
       try {
         await writeTokenBundle(epoch, next);
       } catch (e) {
@@ -2425,12 +2454,35 @@ if (typeof Pebble !== 'undefined') {
           // only while this connect still owns it. Another switch keeps the epoch it took.
           var restoreEpoch = accountEpoch();
           if (restoreEpoch === claimedEpoch || restoreEpoch === switchEpoch) {
-            await holdTokenBundle(restoreEpoch, priorBundle);
-            // The bundle is now restored under the live epoch. The claim and the old key are
-            // dead copies of the same credentials, so remove them instead of leaving one more
-            // encrypted bundle behind on every cancelled connect.
-            if (priorEpoch !== restoreEpoch) await removeTokenBundle(priorEpoch);
-            if (claimedEpoch !== restoreEpoch) await removeTokenBundle(claimedEpoch);
+            await withBundleLock(restoreEpoch, async function (owner) {
+              // At the claim epoch the stored bundle is this account's own credentials: a
+              // concurrent refresh may have rotated it while the authorize was out, and
+              // bundleMoved against [priorBundle] then means newer credentials sit there.
+              // Restoring the stale copy would resurrect the superseded broker, so skip
+              // the write and keep the rotation. At the switch epoch the stored bundle is
+              // this attempt's own new-account bundle, which a failed attempt replaces
+              // with the prior account exactly as before.
+              var currentRestore = await readStoredBundle(restoreEpoch);
+              var rotatedAtClaim = restoreEpoch === claimedEpoch &&
+                bundleMoved(currentRestore, priorBundle);
+              // Fencing: no restore write under a lost or never-taken lock.
+              if (!rotatedAtClaim && owner &&
+                await lockStillHeld(restoreEpoch, owner)) {
+                await holdTokenBundle(restoreEpoch, priorBundle);
+              }
+              // The live epoch now holds the restored bundle (or its newer rotation). The
+              // old key is a dead copy of the same credentials, so remove it instead of
+              // leaving one more encrypted bundle behind on every cancelled connect.
+              if (priorEpoch !== restoreEpoch) await removeTokenBundle(priorEpoch);
+              if (claimedEpoch !== restoreEpoch) {
+                // Same moved guard: a bundle rotated at the claim epoch during the
+                // authorize is newer credentials, not a dead copy, so it stays.
+                var currentClaimed = await readStoredBundle(claimedEpoch);
+                if (!bundleMoved(currentClaimed, priorBundle)) {
+                  await removeTokenBundle(claimedEpoch);
+                }
+              }
+            });
           }
           var stillConnected = false;
           try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
@@ -2518,9 +2570,14 @@ if (typeof Pebble !== 'undefined') {
           await withTokenLock(async function () {
             // Every epoch up to the switch is dead once the disconnect lands: the epoch only
             // moves forward, so no reader can name those keys again. Bundles left behind by
-            // cancelled connects sit at epochs below it and must not survive either.
+            // cancelled connects sit at epochs below it and must not survive either. Each
+            // deletion runs under that epoch's bundle lock (a failed acquisition still
+            // deletes), so a refresh gated mid-write lands first and is then swept, while
+            // a refresh that has not fenced in yet aborts instead of resurrecting it.
             for (var epoch = 0; epoch <= switchedEpoch; epoch += 1) {
-              await removeTokenBundle(epoch);
+              await withBundleLock(epoch, async function () {
+                await removeTokenBundle(epoch);
+              });
             }
             await removeLegacyTokens();
             // Same second bump as connect: a request that started while the switch was in
