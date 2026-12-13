@@ -750,7 +750,7 @@ Do not call the live Google API in unit tests. Use recorded, sanitized fixtures.
 ### Integration checks
 
 - Real Google account with a Fitbit Air.
-- Second Google account: Disconnect in the app only clears watch tokens. Reconnect opens the browser, where the existing Google session signs back in as the first account. To test the second account, switch Google account in the browser first (account picker, a second browser profile, or an incognito window signed in as the second account), then Connect and pick that account. Verify the watch then shows the second account's data, and Disconnect clears it.
+- Second Google account: Disconnect in the app clears the plugin token bundles and cached account readings; the browser Google session remains. Connect opens the broker sign-in in the default browser, where the existing session signs back in as the first account. To test the second account, use the account picker on that sign-in screen ("Use another account") and pick the second account. An incognito window or a non-default browser profile does not count: the broker flow lands in the default browser context. Verify the watch then shows the second account's data, and Disconnect clears it.
 - iPhone and Android.
 - Token refresh after expiry.
 - Revoked access.
