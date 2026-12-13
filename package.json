@@ -101,10 +101,11 @@
         "parameters": {
           "domains": [
             "health.googleapis.com",
-            "oauth2.googleapis.com"
+            "oauth2.googleapis.com",
+            "openidconnect.googleapis.com"
           ]
         },
-        "reason": "To read your health summary from Google Health, and to refresh a custom OAuth client if you connect one.",
+        "reason": "To read your health summary from Google Health, refresh a custom OAuth client if you connect one, and show which Google account is signed in.",
         "required": true
       }
     ],

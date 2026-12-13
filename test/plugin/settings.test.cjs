@@ -1717,6 +1717,43 @@ test('settings: a first connect with no linked Health profile reports not connec
   }
 });
 
+test('settings: a successful connect stores the account email and status replies carry it', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.indexOf('/v4/users/me/identity') >= 0) return { ok: true, status: 200, json: async () => ({}) };
+    if (u.indexOf('openidconnect.googleapis.com') >= 0) {
+      return { ok: true, status: 200, json: async () => ({ email: 'second@example.com' }) };
+    }
+    return { ok: false, status: 0, json: async () => null };
+  };
+  const items = new Map();
+  const handlers = {
+    items,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => ({ access_token: 'new-token', broker_refresh: 'new-broker', expires_in: 3600 }),
+    },
+  };
+  try {
+    loadPlugin(handlers);
+
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(storedTokens(items).accountEmail, 'second@example.com');
+    let status = null;
+    await handlers.config({ type: 'status' }, (value) => { status = value; });
+    assert.strictEqual(status.account, 'second@example.com');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('settings: a rejected identity token does not replace the prior account', async () => {
   global.localStorage = fakeStorage();
   const realFetch = global.fetch;
@@ -2736,6 +2773,9 @@ test('account: a request that spans a connect answers nothing from the old accou
     // The linked-account check runs inside connect; only the readings fetch is held open.
     if (String(url).indexOf('/v4/users/me/identity') >= 0) {
       return { ok: true, status: 200, json: async () => ({}) };
+    }
+    if (String(url).indexOf('openidconnect') >= 0) {
+      return { ok: false, status: 401, json: async () => ({}) };
     }
     await fetchGate;
     return {

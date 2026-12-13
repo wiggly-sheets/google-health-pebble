@@ -601,7 +601,7 @@ function parseBundle(raw) {
   };
   // Custom credentials are optional, so a managed bundle keeps exactly the shape older
   // tests and readers already expect.
-  ['customClientId', 'customClientSecret', 'customRefreshToken'].forEach(function (key) {
+  ['customClientId', 'customClientSecret', 'customRefreshToken', 'accountEmail'].forEach(function (key) {
     var value = text(key);
     if (value) bundle[key] = value;
   });
@@ -640,7 +640,7 @@ async function writeTokenBundle(epoch, bundle) {
     expiresAt: bundle.expiresAt,
   };
   // A managed bundle keeps the older shape; custom fields appear only when they exist.
-  ['customClientId', 'customClientSecret', 'customRefreshToken'].forEach(function (key) {
+  ['customClientId', 'customClientSecret', 'customRefreshToken', 'accountEmail'].forEach(function (key) {
     if (bundle[key]) stored[key] = bundle[key];
   });
   await Pebble.secureStorage.setItem(tokenKey(epoch), JSON.stringify(stored));
@@ -720,7 +720,15 @@ function bundleFromResponse(response, prior, options) {
   }
   var expiresIn = Number((response && response.expires_in) || 0);
   var expiresAt = isFinite(expiresIn) && expiresIn > 0 ? Date.now() + expiresIn * 1000 : 0;
-  return { accessToken: accessToken, brokerRefresh: brokerRefresh, expiresAt: expiresAt };
+  var bundle = {
+    accessToken: accessToken,
+    brokerRefresh: brokerRefresh,
+    expiresAt: expiresAt,
+  };
+  // A refresh must not drop the account line connect stored; connect passes no prior.
+  // Like the custom fields, the key appears only when there is an email to carry.
+  if (prior && prior.accountEmail) bundle.accountEmail = prior.accountEmail;
+  return bundle;
 }
 
 /**
@@ -758,6 +766,7 @@ async function refreshCustomToken(bundle) {
       customClientId: bundle.customClientId,
       customClientSecret: bundle.customClientSecret,
       customRefreshToken: bundle.customRefreshToken,
+      accountEmail: bundle.accountEmail || '',
     },
   };
 }
@@ -1073,6 +1082,25 @@ async function checkLinkedAccount(token) {
     return { ok: false, code: 'UNKNOWN' };
   } catch (e) {
     return { ok: false, code: 'UNKNOWN' };
+  }
+}
+
+/**
+ * The signed-in account's email, for the settings page only. The identity endpoint carries
+ * Google IDs but no email, so this asks the OIDC userinfo endpoint; it answers only when the
+ * grant includes the email scope, and anything else is '' so the page simply omits the line.
+ */
+async function fetchAccountEmail(token) {
+  try {
+    var response = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
+    });
+    if (!response.ok) return '';
+    var json = await response.json();
+    var email = json && typeof json.email === 'string' ? json.email.trim() : '';
+    return email.length <= 254 && email.indexOf('@') > 0 ? email : '';
+  } catch (e) {
+    return '';
   }
 }
 
@@ -2435,6 +2463,7 @@ if (typeof Pebble !== 'undefined') {
     } catch (e) {}
     return {
       connected: !!current.accessToken,
+      account: current.accountEmail || '',
       expiresAt: current.expiresAt > 0 ? current.expiresAt : null,
       connection: readSettings().connection,
       stepGoal: stepGoal(),
@@ -2495,6 +2524,12 @@ if (typeof Pebble !== 'undefined') {
             if (!link.ok && link.code !== 'UNKNOWN') {
               await removeTokenBundle(switchEpoch);
               throw { code: link.code };
+            }
+            var accountEmail = await fetchAccountEmail(nextBundle.accessToken);
+            if (accountEmail) {
+              nextBundle.accountEmail = accountEmail;
+              await writeTokenBundle(switchEpoch, nextBundle);
+              if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
             }
             // A new account owns none of the old account's readings, devices or detection.
             // A storage failure here must not cost the user the reply.
@@ -2612,6 +2647,8 @@ if (typeof Pebble !== 'undefined') {
           if (!customLink.ok && customLink.code !== 'UNKNOWN') {
             throw { code: customLink.code };
           }
+          var customEmail = await fetchAccountEmail(custom.accessToken);
+          if (customEmail) custom.accountEmail = customEmail;
           // Claimed under the lock like the managed connect: a disconnect that landed
           // during the exchange bumped the epoch, and this connect must not undo it.
           await withTokenLock(async function () {

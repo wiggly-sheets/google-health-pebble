@@ -1206,6 +1206,7 @@
     var expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : 0;
     var expired = connected && expiresAt > 0 && expiresAt <= Date.now();
     var detail = short(data.detail || '');
+    var account = typeof data.account === 'string' ? data.account : '';
     var error = short(data.error || '');
     var label;
 
@@ -1218,7 +1219,8 @@
         setState(label, connectError);
       } else {
         label = expired ? 'Sign-in expired' : 'Connected';
-        setState(label, expired ? 'Reconnect to keep your data up to date.' : detail);
+        setState(label, expired ? 'Reconnect to keep your data up to date.' :
+          (account ? 'Signed in as ' + account : detail));
       }
     } else if (error || connectError) {
       if (error) connectError = error;

@@ -489,6 +489,11 @@ test('config: only a confirmed sign-in clears the cache', () => {
     'a failed sign-in keeps whatever cache is already there');
 });
 
+test('config: the connected state names the signed-in account', () => {
+  assert.match(SCRIPT, /var account = typeof data\.account === 'string' \? data\.account : '';/);
+  assert.match(SCRIPT, /'Signed in as ' \+ account/);
+});
+
 test('config: a failed connect error survives the status push that follows it', () => {
   // The plugin pushes a bare status right after the error reply; render must keep showing
   // the reason (for example, no Google Health account linked yet) instead of Not connected.
