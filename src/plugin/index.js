@@ -618,10 +618,12 @@ async function readStoredBundle(epoch) {
 
 /**
  * True when another instance replaced the stored bundle since [bundle] was read. Plugin
- * instances share storage but no lock, so a refresh can land here while this one waits on
- * the network: the stored bundle is then newer, and ours must neither overwrite nor delete
- * it — overwriting with a superseded broker is exactly how a healthy sign-in gets revoked
- * on the next refresh. An empty stored bundle moved nothing: no other tokens exist to keep.
+ * instances share storage but no in-process lock, so a refresh can land here while this one
+ * waits on the network: the stored bundle is then newer, and ours must neither overwrite nor
+ * delete it — overwriting with a superseded broker can get a healthy sign-in revoked on the
+ * next refresh. The bundle lock serializes this check-and-write across instances, narrowing
+ * the window to a failed lock acquisition. An empty stored bundle moved nothing: no other
+ * tokens exist to keep.
  */
 function bundleMoved(current, bundle) {
   if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return false;
@@ -757,6 +759,80 @@ function withTokenLock(task) {
   return result;
 }
 
+// Cross-instance complement to [tokenLock]: one epoch's bundle check-and-write runs under a
+// lock key in shared secureStorage, so two plugin instances cannot both pass the bundleMoved
+// check against the same stored bundle and then write (or delete) in the wrong order. The
+// network refresh stays outside the lock; only the CAS read and its write/delete are inside.
+// A storage failure or an expired wait proceeds unlocked, where the CAS check still applies.
+var BUNDLE_LOCK_TTL_MS = 10000;
+var BUNDLE_LOCK_WAIT_MS = 12000;
+var bundleLockCounter = 0;
+
+function bundleLockKey(epoch) {
+  return tokenKey(epoch) + '.lock';
+}
+
+function bundleLockOwner() {
+  bundleLockCounter += 1;
+  return Date.now().toString(36) + '.' + bundleLockCounter + '.' +
+    Math.random().toString(36).slice(2);
+}
+
+function lockDelay(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+/** The lock at [epoch] as {owner, expiresAt}, or null when absent or unreadable. */
+async function readBundleLock(epoch) {
+  var raw = await Pebble.secureStorage.getItem(bundleLockKey(epoch));
+  if (!raw) return null;
+  var parsed = null;
+  try { parsed = JSON.parse(raw); } catch (e) { return null; }
+  if (!parsed || typeof parsed.owner !== 'string' || !parsed.owner) return null;
+  var expiresAt = Number(parsed.expiresAt);
+  return { owner: parsed.owner, expiresAt: isFinite(expiresAt) ? expiresAt : 0 };
+}
+
+/** Owner string when the lock is held by this call, else null (proceed unlocked). */
+async function acquireBundleLock(epoch) {
+  var owner = bundleLockOwner();
+  var deadline = Date.now() + BUNDLE_LOCK_WAIT_MS;
+  try {
+    while (Date.now() < deadline) {
+      var held = await readBundleLock(epoch);
+      if (!held || held.expiresAt <= Date.now()) {
+        await Pebble.secureStorage.setItem(bundleLockKey(epoch),
+          JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS }));
+        var confirm = await readBundleLock(epoch);
+        if (confirm && confirm.owner === owner) return owner;
+      }
+      await lockDelay(25);
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function releaseBundleLock(epoch, owner) {
+  if (!owner) return;
+  try {
+    var held = await readBundleLock(epoch);
+    if (held && held.owner === owner) {
+      await Pebble.secureStorage.removeItem(bundleLockKey(epoch));
+    }
+  } catch (e) {}
+}
+
+async function withBundleLock(epoch, task) {
+  var owner = await acquireBundleLock(epoch);
+  try {
+    return await task();
+  } finally {
+    await releaseBundleLock(epoch, owner);
+  }
+}
+
 // A broker refresh that never resolves must not hold the lock: disconnect would wait for it
 // for ever. The abandoned call is ignored; nothing writes its result.
 var REFRESH_TIMEOUT_MS = 30000;
@@ -800,20 +876,26 @@ async function ensureAccessToken() {
       }
       if (accountChanged(epoch)) return '';
       if (custom.revoked) {
-        var currentCustom = await readStoredBundle(epoch);
-        if (bundleMoved(currentCustom, bundle)) return currentCustom.accessToken;
-        await removeTokenBundle(epoch);
-        return '';
+        var revokedCustom = await withBundleLock(epoch, async function () {
+          var currentCustom = await readStoredBundle(epoch);
+          if (bundleMoved(currentCustom, bundle)) return currentCustom.accessToken;
+          await removeTokenBundle(epoch);
+          return '';
+        });
+        return accountChanged(epoch) ? '' : revokedCustom;
       }
       if (!custom.bundle) return token;
-      var currentCustomWrite = await readStoredBundle(epoch);
-      if (bundleMoved(currentCustomWrite, bundle)) return currentCustomWrite.accessToken;
-      try {
-        await writeTokenBundle(epoch, custom.bundle);
-      } catch (e) {
-        return token;
-      }
-      return accountChanged(epoch) ? '' : custom.bundle.accessToken;
+      var refreshedCustom = await withBundleLock(epoch, async function () {
+        var currentCustomWrite = await readStoredBundle(epoch);
+        if (bundleMoved(currentCustomWrite, bundle)) return currentCustomWrite.accessToken;
+        try {
+          await writeTokenBundle(epoch, custom.bundle);
+        } catch (e) {
+          return token;
+        }
+        return custom.bundle.accessToken;
+      });
+      return accountChanged(epoch) ? '' : refreshedCustom;
     }
     if (!bundle.brokerRefresh) return accountChanged(epoch) ? '' : token;
 
@@ -825,27 +907,33 @@ async function ensureAccessToken() {
       // A switched account gets nothing back, and its tokens are not ours to clear.
       if (accountChanged(epoch)) return '';
       if (error && error.code === 'REFRESH_REVOKED') {
-        var currentBroker = await readStoredBundle(epoch);
-        if (bundleMoved(currentBroker, bundle)) return currentBroker.accessToken;
-        // Only this epoch's bundle: another account's tokens are another key.
-        await removeTokenBundle(epoch);
-        await removeLegacyTokens();
-        return '';
+        var revokedBroker = await withBundleLock(epoch, async function () {
+          var currentBroker = await readStoredBundle(epoch);
+          if (bundleMoved(currentBroker, bundle)) return currentBroker.accessToken;
+          // Only this epoch's bundle: another account's tokens are another key.
+          await removeTokenBundle(epoch);
+          await removeLegacyTokens();
+          return '';
+        });
+        return accountChanged(epoch) ? '' : revokedBroker;
       }
       return token;
     }
     if (accountChanged(epoch)) return '';
     var next = bundleFromResponse(response, bundle, { replaceBroker: false });
-    var currentBrokerWrite = await readStoredBundle(epoch);
-    if (bundleMoved(currentBrokerWrite, bundle)) return currentBrokerWrite.accessToken;
-    try {
-      await writeTokenBundle(epoch, next);
-    } catch (e) {
-      // One key, one write: the stored bundle is untouched, so its token still works.
-      return token;
-    }
+    var refreshedBroker = await withBundleLock(epoch, async function () {
+      var currentBrokerWrite = await readStoredBundle(epoch);
+      if (bundleMoved(currentBrokerWrite, bundle)) return currentBrokerWrite.accessToken;
+      try {
+        await writeTokenBundle(epoch, next);
+      } catch (e) {
+        // One key, one write: the stored bundle is untouched, so its token still works.
+        return token;
+      }
+      return next.accessToken;
+    });
     // A write that lost the account landed on the old epoch's key, which nothing reads.
-    return accountChanged(epoch) ? '' : next.accessToken;
+    return accountChanged(epoch) ? '' : refreshedBroker;
   });
 }
 

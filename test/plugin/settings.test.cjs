@@ -1138,6 +1138,125 @@ test('tokens: a stale instance success does not overwrite the newer stored bundl
   }
 });
 
+test('tokens: bundle lock holds a stale instance off a newer write until it lands', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const bundleKey = health.tokenKey(epoch);
+  const lockKey = bundleKey + '.lock';
+  let releaseWrite;
+  const gate = new Promise((resolve) => { releaseWrite = resolve; });
+  let writeStarted;
+  const started = new Promise((resolve) => { writeStarted = resolve; });
+  let gated = false;
+  const storage = {
+    getItem: async (key) => (items.has(key) ? items.get(key) : null),
+    setItem: async (key, value) => {
+      // Instance A pauses inside its bundle write, holding the bundle lock.
+      if (key === bundleKey && !gated) {
+        gated = true;
+        writeStarted();
+        await gate;
+      }
+      items.set(key, String(value));
+    },
+    removeItem: async (key) => { items.delete(key); },
+  };
+  global.Pebble = {
+    secureStorage: storage,
+    oauth: { refresh: async () => ({ access_token: 'rotated-a', broker_refresh: 'broker-a',
+      expires_in: 3600 }) },
+    registerSourceHandler: () => {},
+    registerActionHandler: () => {},
+    registerConfigHandler: () => {},
+    refreshSources: () => {},
+    sendConfigMessage: () => {},
+  };
+  // A second plugin instance: a fresh module (own in-process lock and counter) over the same
+  // storage and globals. loadPlugin discards the exports, so require directly and keep them.
+  const file = require.resolve('../../src/plugin/index.js');
+  delete require.cache[file];
+  const other = require('../../src/plugin/index.js');
+  delete require.cache[file];
+  let bRefreshed = false;
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    const pendingA = health.ensureAccessToken();
+    await started;
+    const held = JSON.parse(items.get(lockKey));
+    assert.ok(held.owner && held.expiresAt > Date.now(), 'instance A holds the bundle lock');
+
+    global.Pebble.oauth = { refresh: async () => {
+      bRefreshed = true;
+      return { access_token: 'stale-b', expires_in: 3600 };
+    } };
+    const pendingB = other.ensureAccessToken();
+    // B refreshes outside the lock, then must wait for it: give it time to reach the wait.
+    for (let i = 0; i < 200 && !bRefreshed; i += 1) {
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+    }
+    assert.ok(bRefreshed, 'instance B refreshed while A was paused');
+    await new Promise((resolve) => { setTimeout(resolve, 75); });
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'old-token',
+      'B cannot overwrite while A holds the lock');
+
+    releaseWrite();
+    assert.strictEqual(await pendingA, 'rotated-a');
+    assert.strictEqual(await pendingB, 'rotated-a',
+      'B re-reads under the lock and returns the newer token');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'rotated-a');
+    assert.strictEqual(storedTokens(items, epoch).brokerRefresh, 'broker-a',
+      'the stale write never lands');
+    assert.strictEqual(items.has(lockKey), false, 'the lock is released');
+  } finally {
+    releaseWrite();
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: an epoch change during the locked CAS read discards the moved token', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  const epoch = health.accountEpoch();
+  const bundleKey = health.tokenKey(epoch);
+  let armed = false;
+  global.Pebble = {
+    secureStorage: {
+      getItem: async (key) => {
+        // The CAS re-read inside the lock is the first bundle read after the refresh.
+        if (armed && key === bundleKey) {
+          armed = false;
+          health.bumpAccountEpoch();
+        }
+        return items.has(key) ? items.get(key) : null;
+      },
+      setItem: async (key, value) => items.set(key, String(value)),
+      removeItem: async (key) => { items.delete(key); },
+    },
+    oauth: { refresh: async () => {
+      // Another instance refreshed first; this reply still carries the old broker.
+      seedTokens(items, { accessToken: 'new-token', brokerRefresh: 'new-broker',
+        expiresAt: Date.now() + 3600000 }, epoch);
+      armed = true;
+      return { access_token: 'stale-fresh' };
+    } },
+  };
+  try {
+    seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker' }, epoch);
+    assert.strictEqual(await health.ensureAccessToken(), '',
+      'a moved token from a dead epoch is never handed back');
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'new-token',
+      'the newer bundle is untouched');
+    assert.strictEqual(storedTokens(items, epoch).brokerRefresh, 'new-broker');
+    assert.strictEqual(storedTokens(items, health.accountEpoch()), null);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('tokens: a cancelled authorize holds the prior bundle and never rewinds the epoch', async () => {
   global.localStorage = fakeStorage();
   const epoch = health.accountEpoch();
@@ -1388,8 +1507,9 @@ test('tokens: a bundle write failure leaves the previous bundle readable', async
   global.Pebble = {
     secureStorage: {
       getItem: async (key) => (items.has(key) ? items.get(key) : null),
-      setItem: async (key) => {
+      setItem: async (key, value) => {
         if (key === health.tokenKey(epoch)) throw new Error('keychain locked');
+        items.set(key, String(value));
       },
       removeItem: async (key) => { items.delete(key); },
     },
