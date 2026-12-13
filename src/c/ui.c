@@ -1449,8 +1449,10 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
   const char stage_letters[4] = {'L', 'D', 'R', 'A'};
   for (int i = 0; i < 4 && at < (int)sizeof(legend); i++) {
     if (stage_values[i] >= 0) {
-      at += snprintf(legend + at, sizeof(legend) - (size_t)at, "%c%d ", stage_letters[i],
-                     stage_values[i]);
+      char duration[16];
+      format_duration(duration, sizeof(duration), stage_values[i]);
+      at += snprintf(legend + at, sizeof(legend) - (size_t)at, "%c%s ", stage_letters[i],
+                     duration);
     }
   }
   if (at > 0 && at < (int)sizeof(legend)) legend[at - 1] = '\0';
