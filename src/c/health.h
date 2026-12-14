@@ -12,7 +12,8 @@ typedef enum {
   HEALTH_ERROR,
 } HealthStatus;
 
-// Loads the stored summary, opens AppMessage, and registers the inbox handler.
+// Loads the stored summary and registers the inbox handler. AppMessage itself opens in
+// health_open_messages(), before the window exists (see main.c).
 void health_init(void);
 void health_open_messages(void);
 void health_deinit(void);

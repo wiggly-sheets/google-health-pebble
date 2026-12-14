@@ -1881,7 +1881,7 @@ static void page_update(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   Layout layout = layout_for(bounds);
   // An overlay owns the whole screen; the page keeps its header and dots for later.
-  if (overlay_is_forecast()) {  // TEMP T23 flat path
+  if (overlay_is_forecast()) {
     forecast_draw(ctx, layout);
     return;
   }
@@ -2053,7 +2053,7 @@ static void beat_sync(void) {
   }
   if (bpm > 200) bpm = 200;
 #if CAP_HEARTBEAT
-  // The beat redraws the whole page twice per heartbeat, including on Aplite.
+  // The beat redraws the whole page twice per heartbeat.
   if (s_beat_bpm != bpm) {
     if (s_beat_timer) {
       app_timer_cancel(s_beat_timer);
@@ -2068,6 +2068,7 @@ static void beat_sync(void) {
 
 void ui_redraw(void) {
   theme_colors();
+  if (overlay_is_forecast()) workout_forecast_refresh();
   // Settings can shrink the page order under s_page; reset before beat_sync reads it. Stamp the idle canvas too, or a later regrow would draw its stale index.
   if (s_page >= page_count()) {
     s_page = 0;

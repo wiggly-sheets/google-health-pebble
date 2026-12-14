@@ -1,5 +1,7 @@
 #include <pebble.h>
 
+#include <string.h>
+
 #include "workouts.h"
 
 #include "caps.h"
@@ -21,7 +23,9 @@ typedef enum {
 static OverlayKind s_overlay;
 static int s_sel;
 static int s_filter_day;  // -1 all sessions, else a day offset
-static char s_forecast_texts[WORKOUT_DAYS][32];  // TEMP T23
+static char s_forecast_texts[WORKOUT_DAYS][32];
+static uint8_t s_forecast_cache[WORKOUT_FORECAST_BYTES];
+static int s_forecast_day = -1;
 
 static const char *WORKOUT_NAMES[] = {
     "", "Walk", "Run", "Bike", "Swim", "Hike", "Weights", "Yoga", "Workout",
@@ -57,12 +61,6 @@ static int session_calories(const uint8_t *record) {
 
 static int session_hr(const uint8_t *record) {
   return record[9];
-}
-
-/** One forecast row, oldest first: steps, active minutes, average BPM. */
-static const uint8_t *forecast_row(int day) {
-  const uint8_t *rows = workout_forecast();
-  return rows ? rows + day * WORKOUT_FORECAST_ROW_BYTES : NULL;
 }
 
 static void offset_label(int offset, bool short_form, char *out, size_t size) {
@@ -284,7 +282,7 @@ static void draw_detail(GContext *ctx, Layout layout) {
 
 
 
-void forecast_draw(GContext *ctx, Layout layout) {  // TEMP T23 exported, called direct from page_update
+void forecast_draw(GContext *ctx, Layout layout) {
   if (!workout_forecast()) return;
   GRect inner = layout.inner;
   int x = inner.origin.x;
@@ -308,7 +306,7 @@ void forecast_draw(GContext *ctx, Layout layout) {  // TEMP T23 exported, called
       graphics_context_set_text_color(ctx, ui_ink());
     }
     graphics_draw_text(ctx, s_forecast_texts[day], small, GRect(box.origin.x + 4, box.origin.y, box.size.w - 8, box.size.h),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);  // TEMP T23 inline
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
 }
 
@@ -328,7 +326,7 @@ void overlay_draw(GContext *ctx, Layout layout) {
   }
 }
 
-bool overlay_is_forecast(void) {  // TEMP T23
+bool overlay_is_forecast(void) {
   return s_overlay == OVERLAY_FORECAST;
 }
 
@@ -428,20 +426,39 @@ static bool forecast_has_data(void) {
   return false;
 }
 
+static void forecast_precompute(void) {
+  const uint8_t *rows = workout_forecast();
+  if (!rows) return;
+  for (int day = 0; day < WORKOUT_DAYS; day++) {
+    const uint8_t *row = rows + day * WORKOUT_FORECAST_ROW_BYTES;
+    int steps = row[0] | (row[1] << 8);
+    char label[16];
+    offset_label(WORKOUT_DAYS - 1 - day, true, label, sizeof(label));
+    snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s  %d  %dm  %d",
+             label, steps, row[2], row[3]);
+  }
+  memcpy(s_forecast_cache, rows, WORKOUT_FORECAST_BYTES);
+  s_forecast_day = (int)(time(NULL) / 86400);
+}
+
+// A blob arriving while the forecast is open must refresh the rows: the strings are only
+// rebuilt here, in redraw context, never inside the draw call itself.
+void workout_forecast_refresh(void) {
+  if (s_overlay != OVERLAY_FORECAST) return;
+  const uint8_t *rows = workout_forecast();
+  if (!rows) return;
+  if (s_forecast_day == (int)(time(NULL) / 86400) &&
+      memcmp(rows, s_forecast_cache, WORKOUT_FORECAST_BYTES) == 0) {
+    return;
+  }
+  forecast_precompute();
+}
+
 bool overlay_handle_long_select(void) {
   if (!workout_forecast()) return false;
   // An empty count-0 blob (after disconnect) carries zero rows; no week to browse.
   if (workout_count() == 0 && !forecast_has_data()) return false;
-  {
-    const uint8_t *rows = workout_forecast();
-    for (int day = 0; day < WORKOUT_DAYS; day++) {
-      const uint8_t *row = rows + day * WORKOUT_FORECAST_ROW_BYTES;
-      int steps = row[0] | (row[1] << 8);
-      char label[16];
-      offset_label(WORKOUT_DAYS - 1 - day, true, label, sizeof(label));
-      snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s  %d  %dm  %d", label, steps, row[2], row[3]);
-    }
-  }  // TEMP T23 handler precompute
+  forecast_precompute();
   s_overlay = OVERLAY_FORECAST;
   s_sel = WORKOUT_DAYS - 1;
   ui_redraw();

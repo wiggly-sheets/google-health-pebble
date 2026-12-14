@@ -28,6 +28,9 @@ bool overlay_is_forecast(void);
 /** Draws the weekly forecast directly (page_update bypasses overlay_draw for it). */
 void forecast_draw(GContext *ctx, Layout layout);
 
+/** Rebuilds the cached forecast rows when the blob or the day changed. Redraw context only. */
+void workout_forecast_refresh(void);
+
 /** Clears the browser state without redrawing (page change). */
 void overlay_reset(void);
 

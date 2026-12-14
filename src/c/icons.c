@@ -189,7 +189,8 @@ void icons_draw_heart(GContext *ctx, GPoint origin, int size, GColor colour, GCo
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   graphics_context_set_fill_color(ctx, colour);
   int rows = sizeof(HEART_ROWS) / sizeof(HEART_ROWS[0]);
-  draw_mask(ctx, origin, size, HEART_ROWS, rows, size >= 23 ? 2 : 1);
+  // Centre the glyph in its ICON_WIDTH slot, not the nominal size the caller passes.
+  draw_mask(ctx, origin, size >= 23 ? size : ICON_WIDTH, HEART_ROWS, rows, size >= 23 ? 2 : 1);
   (void)background;
 #else
   (void)background;
