@@ -8,14 +8,14 @@ and which platform constraints shaped the code.
 
 | Part | File | Runs on |
 | --- | --- | --- |
-| C watchapp | `src/c/main.c`, `ui.c`, `health.c`, `storage.c`, `icons.c` | The watch |
+| C watchapp | `src/c/main.c`, `ui.c`, `health.c`, `storage.c`, `workouts.c`, `icons.c` | The watch |
 | PKJS bridge | `src/pkjs/index.js` | PebbleKit JS, inside the Pebble phone app, with the watchapp |
 | Phone plugin | `src/plugin/index.js` | Plugin sandbox in the Pebble phone app, started per request |
 | Config page | `src/config/index.html` | Settings WebView in the Pebble phone app |
 
 The watchapp never talks to Google. It draws a stored summary and exchanges AppMessages with
-PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart and Battery,
-in the order stored in `Summary.page_order`. Each enabled page is a layer; a page change slides the incoming layer over the outgoing one on every model (on Aplite, if the second layer cannot be allocated, the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
+PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart, Workouts and Battery,
+in the order stored in `Summary.page_order`. Each enabled page is a layer; a page change slides the incoming layer over the outgoing one on every model except Aplite (on Aplite the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
 Google Health calls and the phone cache. The config page sends config messages to the
 plugin, a read-only `workouts` request for its history card, and status or cache-clear messages
 to PKJS.
@@ -163,8 +163,8 @@ RAM for it in the summary record.
   page. A valid order is 1 to 6 letters, starts with `O`, and repeats no page.
 - `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 200, ...)`, which fails the build
   when the record outgrows the small persistent slot.
-- The workout blob is `[version, count]`, then eight bytes per session (type, day offset,
-  start minutes, duration, distance in 100 m, calories, average heart rate), then four bytes
+- The workout blob is `[version, count]`, then ten bytes per session (type, day offset,
+  start minutes, duration in 5-minute units, distance in 10-metre units, calories, average heart rate), then four bytes
   per day for seven days (steps, active minutes, average heart rate). `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
@@ -194,8 +194,8 @@ Consequences:
   `plugin.script`, which is `src/plugin/index.js`, so plugin code has to stay in one file.
 - PKJS files may be split; every `src/pkjs/**/*.js` file is bundled.
 - `package.json` also declares the message keys, the one source with its per-property shapes,
-  the `refresh` action, the `google-health` OAuth connector, and the Internet permission for
-  `health.googleapis.com`.
+  the `refresh` action, the `google-health` OAuth connector, and the Internet permissions for `health.googleapis.com`,
+  `oauth2.googleapis.com` and `openidconnect.googleapis.com`.
 
 ## Status and error mapping
 

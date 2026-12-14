@@ -772,7 +772,7 @@ Run in order:
 - [ ] Google sign-in and consent complete; the return path lands back in the Pebble app with a connected status.
 - [ ] A manual refresh fetches live Google Health data and the watch emulator shows values on Overview.
 - [ ] Changing a setting in the config page (step goal, page order, a page toggle) round-trips: save, watch update, reopen config shows the saved values.
-- [ ] Aplite config behavior cannot be reached this way: the QEMU boards are flint/gabbro/emery only, so the config page always sees a non-Aplite platform. Aplite control hiding (no Battery page row, appearance hidden, overview rows present) is covered by unit tests and needs an Aplite watch to see live.
+- [ ] Aplite config behavior cannot be reached this way: the QEMU boards are flint/gabbro/emery only, so the config page always sees a non-Aplite platform. Aplite control hiding (no Battery page row, appearance hidden, overview rows present) is covered by config-static tests at source level and needs an Aplite watch to see live.
 - [ ] Disconnect clears the connected status and the watch shows the disconnected state; reconnect works.
 - [ ] Token refresh after expiry: advance the Android emulator clock past the stored token's expiry (`expiresAt`), then refresh and confirm recovery without re-sign-in. Cutting networking mid-refresh tests failure handling, not expiry.
 
