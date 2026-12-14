@@ -106,7 +106,8 @@ var GATED_CORE = [1, 4];
 REQUEST_METRICS.forEach(function (keys, index) {
   if (index < CORE && GATED_CORE.indexOf(index) < 0) return;
   keys.forEach(function (key) {
-    if (REQUEST_GATING.indexOf(key) < 0) REQUEST_GATING.push(key);
+    // exercise_days derives from the always-run exercise request, so its toggle changes no fetch.
+    if (key !== 'exercise_days' && REQUEST_GATING.indexOf(key) < 0) REQUEST_GATING.push(key);
   });
 });
 
@@ -2458,7 +2459,7 @@ if (typeof Pebble !== 'undefined') {
       }
       detectOnCore(settings, summary);
       cacheWriteUnlessNewer(cacheKey(now, settings.heartDevice),
-        { values: summary.values, updatedAtMs: now }, now, summary.stale);
+        { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
       // Subscribers get the new readings now rather than at their next interval.
       Pebble.refreshSources([SOURCE]);
       respond.ok({ text: summaryText(summary.values), refreshed: [SOURCE] });
@@ -2702,6 +2703,7 @@ if (typeof Pebble !== 'undefined') {
               saved.connection = 'custom';
               writeSettings(saved);
             } catch (e) {}
+            if (claimedEpoch !== customEpoch) { try { await removeTokenBundle(claimedEpoch); } catch (e) {} }
             await removeLegacyTokens();
           });
         } catch (error) {

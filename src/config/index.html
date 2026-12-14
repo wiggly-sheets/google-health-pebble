@@ -1319,7 +1319,7 @@
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(function () {
         reject(new Error('No reply from the plugin.'));
-      }, timeoutMs || 90000);
+      }, timeoutMs || 120000);
       pending.then(function (reply) {
         clearTimeout(timer);
         resolve(reply);
