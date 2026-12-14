@@ -472,7 +472,8 @@ function clearCache() {
 function clearAccountState() {
   try { clearCache(); } catch (e) {}
   try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
-  try { localStorage.removeItem(WATCH_BLOB_KEY); } catch (e) {}
+  try { localStorage.removeItem(WATCH_BLOB_KEY);
+    localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
   try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
   try { localStorage.removeItem(DETECTED_KEY); } catch (e) {}
   try {
@@ -503,7 +504,7 @@ function accountEpoch() {
  */
 function bumpAccountEpoch() {
   // A storage failure must never cost the user the connect or disconnect reply.
-  try { localStorage.setItem(ACCOUNT_KEY, String(accountEpoch() + 1)); } catch (e) {}
+  try { localStorage.setItem(ACCOUNT_KEY, String(accountEpoch() + 1)); return true; } catch (e) { return false; }
 }
 
 /** True when the epoch moved since [epoch], so the caller's data belongs to someone else. */
@@ -2586,9 +2587,9 @@ if (typeof Pebble !== 'undefined') {
                 priorCurrent : priorBundle;
               // Switch-path adoption: a source may have captured at the claim epoch and
               // rotated there while authorize was out; that write never reaches the prior
-              // epoch. No claimed lock is taken: a source landing after this read waits
-              // on a lock held here (prior, or restore-epoch adoption) and then adopts
-              // against the restored live bundle, so its rotation still reaches live.
+              // epoch. The claimed lock is taken outermost below, so a rotation landing
+              // at the claimed epoch during the authorize serializes with this re-read
+              // and with the adopted-bundle delete at the end of restoreTask.
               if (claimedEpoch !== restoreEpoch) {
                 var claimedCurrent = await readStoredBundle(claimedEpoch);
                 if (bundleMoved(claimedCurrent, priorBundle)) {
@@ -2616,15 +2617,22 @@ if (typeof Pebble !== 'undefined') {
                 }
               }
             };
-            // Ascending lock order: prior-epoch lock first, then restore-epoch lock, so
-            // the re-reads, adoption decision, write, and prior delete above serialize
-            // against source handoffs, which take the captured lock before any live lock.
-            if (priorEpoch < restoreEpoch) {
-              await withBundleLock(priorEpoch, async function () {
+            // Ascending lock order: claimed lock first when it differs, then prior-epoch,
+            // then restore-epoch, so the claimed re-read and delete above also serialize
+            // against source handoffs (which take the captured lock before any live lock).
+            var runRestore = async function () {
+              if (priorEpoch < restoreEpoch) {
+                await withBundleLock(priorEpoch, async function () {
+                  await withBundleLock(restoreEpoch, restoreTask);
+                });
+              } else {
                 await withBundleLock(restoreEpoch, restoreTask);
-              });
+              }
+            };
+            if (claimedEpoch !== restoreEpoch) {
+              await withBundleLock(claimedEpoch, runRestore);
             } else {
-              await withBundleLock(restoreEpoch, restoreTask);
+              await runRestore();
             }
           }
           var stillConnected = false;
@@ -2710,9 +2718,10 @@ if (typeof Pebble !== 'undefined') {
       case 'disconnect': {
         // Account-scoped state goes first, and neither step may silence the reply. The epoch
         // moves before the lock so an in-flight refresh aborts rather than signing back in.
-        bumpAccountEpoch();
+        var bumpedFirst = bumpAccountEpoch();
         var switchedEpoch = accountEpoch();
         try { clearAccountState(); } catch (e) {}
+        var bumpedSecond = false;
         try {
           await withTokenLock(async function () {
             // Every epoch up to the switch is dead once the disconnect lands: the epoch only
@@ -2731,9 +2740,14 @@ if (typeof Pebble !== 'undefined') {
             await removeLegacyTokens();
             // Same second bump as connect: a request that started while the switch was in
             // flight must fail its final check, not answer the old account's readings.
-            bumpAccountEpoch();
+            bumpedSecond = bumpAccountEpoch();
           });
         } catch (e) {}
+        if (!bumpedFirst && !bumpedSecond) {
+          respond({ connected: false, stepGoal: stepGoal(), error: 'Disconnect incomplete. Try again.' });
+          pushStatus();
+          return;
+        }
         Pebble.refreshSources([SOURCE]);
         respond({ connected: false, stepGoal: stepGoal() });
         pushStatus();

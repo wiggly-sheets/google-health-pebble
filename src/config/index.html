@@ -1511,6 +1511,7 @@
         }
       } else if (looksLikeStatus(reply)) {
         connectOk = wasPending && reply.connected === true;
+        if (!wasPending && reply.connected === true) connectError = '';
         if (wasPending) {
           render(reply);
           if (reply.connected === true) requestWorkouts();
@@ -1578,6 +1579,7 @@
         }
       } else if (looksLikeStatus(reply)) {
         connectOk = wasPendingCustom && reply.connected === true;
+        if (!wasPendingCustom && reply.connected === true) connectError = '';
         if (wasPendingCustom) {
           render(reply);
           if (reply.connected === true) requestWorkouts();
