@@ -114,7 +114,8 @@ approve the four read-only permissions. The terminal then prints:
   "clientId": "...",
   "clientSecret": "...",
   "refreshToken": "...",
-  "scope": "..."
+  "scope": "...",
+  "note": "Paste these into Pebble Health Connect settings. Treat them like a password."
 }
 ```
 

@@ -798,7 +798,7 @@ Record the emulator used (BlueStacks build or AVD API level, Pebble app version)
 
 **Plugin lifecycle.** The plugin is restarted for each request. Persistent state belongs in secure storage or localStorage. Do not assume module state survives.
 
-**Legacy platform support.** The current SDK packages only flint, gabbro, and emery. Older platforms may build but are not guaranteed. Plugin support on legacy watches is unverified. Treat all seven as best effort until tested.
+**Legacy platform support.** The current SDK packages flint, gabbro, emery, diorite, basalt, chalk and aplite. Older platforms may build but are not guaranteed. Plugin support on legacy watches is unverified. Treat all seven as best effort until tested.
 
 **OAuth in WebView.** Google blocks embedded WebViews. Any design that opens Google's consent page inside the Pebble configuration page will fail.
 

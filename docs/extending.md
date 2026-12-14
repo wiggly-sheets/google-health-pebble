@@ -25,7 +25,7 @@ Files, in order:
    `plugin.sources[0].properties` with the shapes PKJS reads (`numericValue` + `shortText`, or
    `longText` for a hex series).
 3. `src/pkjs/index.js` — map the property to the key in `NUMERIC`, `TENTHS` or
-   `THOUSANDS`, and add the property name to the `subscribe()` property list. A property missing
+   `THOUSANDTHS`, and add the property name to the `subscribe()` property list. A property missing
    from that list never arrives.
 4. `src/c/storage.h` — add the field, add a `METRIC_*` bit if the reading is optional, and
    bump `STORE_VERSION`. Then add `F(field)` to `checksum_of()` in `src/c/storage.c`, or the
@@ -51,7 +51,7 @@ Pitfalls:
 - Optional metrics run through `EnabledMask`. Steps, sleep length and efficiency, and the
   heart figure are always drawn and need no bit.
 - The plugin publishes real units as floats. PKJS scales them to the watch's integers through
-  `TENTHS` and `THOUSANDS`. A float where the watch reads an int truncates silently.
+  `TENTHS` and `THOUSANDTHS`. A float where the watch reads an int truncates silently.
 
 ## Add a page
 
@@ -59,11 +59,10 @@ The pages are Overview, Today, Sleep, Heart, Battery and Workouts. Overview is a
 five can be turned off, so `PageOrder` is `O` plus the enabled letters (for example `OTSHBW` or
 `OB`). Steps, in order:
 
-1. `src/plugin/index.js` — add the id to `PAGE_IDS` and its letter to `PAGE_LETTER`
-   (`pageList()` and `pageOrderText()` follow automatically), and to `LEGACY_PAGE_IDS` only if
+1. `src/plugin/index.js` — add the id to `PAGE_IDS` (`pageList()` follows automatically), and to `LEGACY_PAGE_IDS` only if
    the old order should still upgrade.
-2. `src/pkjs/index.js` — the same `PAGE_IDS` and `PAGE_LETTER`, because PKJS encodes
-   `PageOrder` itself.
+2. `src/pkjs/index.js` — the same `PAGE_IDS`, plus the page's letter in the single
+   `PAGE_LETTER` map, because PKJS encodes `PageOrder` itself.
 3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O` plus 0 to 5 unique letters
    (total length 1 to 6) from `T`, `S`, `H`, `B`, `W`. Add the new letter to the allowed
    set, or the whole order is
@@ -73,15 +72,16 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
 5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
    function, and the case in `canvas_update()`. `PAGE_COUNT` is the maximum; `page_count()`
    reads the enabled length from `Summary.page_order`, and the dots and wrap-around use it.
-6. `src/config/index.html` — `PAGE_IDS`, `PAGE_LETTER`, `PAGE_LABELS`, and the page toggle in
+6. `src/config/index.html` — `PAGE_IDS` and `PAGE_LABELS` (the letters come from PKJS), and the page toggle in
    `renderPageList()`. Overview's toggle is locked on and it cannot be dragged or moved.
 7. Tests — the settings tests assert the exact six-id list, so they fail until they are updated.
 
 Pitfalls:
 
-- Three independent `PAGE_IDS` lists exist. All of them, and all three `PAGE_LETTER` maps,
-  must agree or the watch draws the default order. A full order is `OTSHBW`; a reduced one still
-  starts with `O`.
+- Three independent `PAGE_IDS` lists exist (plugin, PKJS, config) and must agree, or the
+  watch draws the default order. `PAGE_LETTER` exists once, in PKJS, which encodes
+  `PageOrder`; the C side accepts the letters in `storage_valid_page_order()`. A full order is
+  `OTSHBW`; a reduced one still starts with `O`.
 - A page persists in `Summary.page_order`, so forgetting the version bump reads old letters.
 - Overview is not a page you add: it is the first `PAGE_IDS` entry and draws the row string in
   `Summary.overview_rows`, which is `SLHAUF` by default. Its rows are a separate setting.
@@ -185,11 +185,12 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    API. The host-compiled storage harness in `test/c/` runs after the JS tests, in normal and
    Aplite variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
-3. `pebble doctor` — manifest and resource checks. Seven unignored flexible-binary advisories
-   are expected (4× `PBL_COLOR`, 3× `PBL_TOUCH` in `src/c/ui.c`). The eight
-   `PBL_PLATFORM_APLITE` sites (one in `src/c/caps.h`, one in `src/c/health.c`, six in `src/c/icons.c`) carry
-   `pebble-doctor: ignore` comments and stay silent.
-   Do not chase the eight: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
+3. `pebble doctor` — manifest and resource checks. Flexible-binary advisories are expected
+   for every platform-conditional in the C code: 25 `PBL_PLATFORM_APLITE` sites (8 carry
+   `pebble-doctor: ignore` — `src/c/caps.h`, `src/c/health.c`, and six in `src/c/icons.c`;
+   the 16 in `src/c/ui.c` and one in `src/c/workouts.c` do not), plus the `PBL_COLOR` and
+   `PBL_TOUCH` sites in `src/c/ui.c`.
+   Do not chase them: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
    `manifestVersion`) while the build already emits manifestVersion 2 in `build/appinfo.json`;
    before committing a manifest change, run `pebble convert-manifest` in a scratch copy and
    diff `build/appinfo.json` first.
@@ -203,8 +204,8 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    `HeartSeries` needs `--bytes 10014=<48 hex characters>`, and `PageOrder` is a string of `O`
    plus the enabled letters (`--string 10015=OTSHBW`), not an int.
 5. `pebble screenshot --no-open` for each platform, then compare against `docs/screenshots`.
-6. Bump the version in both places: `package.json` `version` and `package.json`
-   `pebble.version`.
+6. Bump the version in all three places: `package.json` `version`, `package.json`
+   `pebble.version`, and the version string in `src/config/index.html`.
 7. Publish:
    `pebble publish --pbw build/google-health-pebble.pbw --replace-screenshots`. Add
    `--release-notes` for the listing, and `--is-published` when the release should be visible
