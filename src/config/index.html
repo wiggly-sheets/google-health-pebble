@@ -220,7 +220,7 @@
     <p class="hint">Detected from the last refresh: only readings your account actually returned.</p>
   </section>
 
-  <section class="card" aria-labelledby="gesturesTitle">
+  <section class="card" id="gesturesCard" aria-labelledby="gesturesTitle">
     <h2 id="gesturesTitle">Gestures</h2>
     <label for="swipe">Swipe to change page</label>
     <select id="swipe" class="settings-input">
@@ -378,6 +378,7 @@
   var batteryEl = $('battery');
   var heartbeatEl = $('heartbeat');
   var heartbeatRow = $('heartbeatRow');
+  var gesturesCard = $('gesturesCard');
   var overviewRowsEl = $('overviewRows');
   var lookFields = $('lookFields');
   var capsNote = $('capsNote');
@@ -433,6 +434,7 @@
     var limited = platform === 'aplite';
     lookFields.hidden = limited;
     heartbeatRow.hidden = limited;
+    gesturesCard.hidden = limited;
     capsNote.hidden = !limited;
   }
   var devices = [];
@@ -1139,7 +1141,9 @@
     });
     var dates = Object.keys(groups).sort().reverse();
     var today = localYmd(new Date());
-    var yesterday = localYmd(new Date(Date.now() - 86400000));
+    var yesterdayDate = new Date();
+    yesterdayDate.setDate(yesterdayDate.getDate() - 1);  // calendar step keeps DST days correct
+    var yesterday = localYmd(yesterdayDate);
     dates.forEach(function (date) {
       var day = document.createElement('div');
       day.className = 'workout-day';
@@ -1748,6 +1752,7 @@
       if (settingsReady || settingsDirty || settingsTimer) return;
       settings = normalise(reply.settings);
       settingsReady = true;
+      if (reply.platform) { platform = reply.platform; applyCaps(); }
       renderSettings();
     }, function () {});
   }

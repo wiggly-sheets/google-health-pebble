@@ -9,7 +9,7 @@ var SETTINGS_KEY = 'gh.settings';
 var DETAIL_MAX = 39;
 var RETRY_MS = 3000;
 var DEDUPE_MS = 2000;
-var ACTION_TIMEOUT_MS = 20000;
+var ACTION_TIMEOUT_MS = 45000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
@@ -134,6 +134,13 @@ function cachePresent() {
 function persist(payload) {
   last = payload;
   cacheHoldsLast = writeCache(payload);
+}
+
+/** Error payloads merge the cached metrics; with no cache they would be all-missing and
+ * blank the watch's stored numbers, so skip persisting and let sendLast send settings only. */
+function persistError(err) {
+  if (!last) return;
+  persist(errorPayload(err));
 }
 
 function isNumber(value) {
@@ -385,6 +392,8 @@ function dataPayload(properties) {
   Object.keys(NUMERIC).forEach(function (name) {
     payload[NUMERIC[name]] = reading(properties, name);
   });
+  // A missing goal must stay missing: the watch treats a present-invalid value as a reset to 9.
+  if (payload.ActiveHoursGoal < 0) delete payload.ActiveHoursGoal;
   Object.keys(TENTHS).forEach(function (name) {
     payload[TENTHS[name]] = readingScaled(
       properties, name, 10, name === 'skin_temp_delta' ? INT16_MIN : -1);
@@ -599,7 +608,7 @@ function onData(envelope) {
 }
 
 function onError(err) {
-  persist(errorPayload(err));
+  persistError(err);
   sendLast();
 }
 
@@ -607,7 +616,7 @@ function subscribe() {
   // The plugin API needs a current Pebble mobile app. Older apps lack it, and calling
   // subscribeToSource there would throw and kill the JS app, so report instead.
   if (typeof Pebble.subscribeToSource !== 'function') {
-    persist(errorPayload('UNSUPPORTED'));
+    persistError('UNSUPPORTED');
     sendLast();
     return;
   }
@@ -617,7 +626,8 @@ function subscribe() {
     } catch (e) {}
     subscription = null;
   }
-  subscription = Pebble.subscribeToSource({
+  try {
+    subscription = Pebble.subscribeToSource({
     category: 'googlehealth',
     item: 'summary',
     plugin: APP_UUID,
@@ -661,9 +671,13 @@ function subscribe() {
       'battery_sync',
       'battery_name',
     ],
-    onData: onData,
-    onError: onError,
-  });
+      onData: onData,
+      onError: onError,
+    });
+  } catch (e) {
+    persistError('UNSUPPORTED');
+    sendLast();
+  }
 }
 
 /** The subscription carries the fresh data after a successful refresh, so only a failure
@@ -678,7 +692,7 @@ function refresh() {
     if (done) return;
     done = true;
     refreshing = false;
-    persist(errorPayload('TIMEOUT'));
+    persistError('TIMEOUT');
     sendLast();
   }, ACTION_TIMEOUT_MS);
   var pending;
@@ -688,7 +702,7 @@ function refresh() {
     done = true;
     clearTimeout(timer);
     refreshing = false;
-    persist(errorPayload(err));
+    persistError(err);
     sendLast();
     return;
   }
@@ -699,7 +713,7 @@ function refresh() {
       clearTimeout(timer);
       refreshing = false;
       if (result && result.ok === false) {
-        persist(errorPayload(result.code || 'UNKNOWN'));
+        persistError(result.code || 'UNKNOWN');
         sendLast();
       }
     },
@@ -708,7 +722,7 @@ function refresh() {
       done = true;
       clearTimeout(timer);
       refreshing = false;
-      persist(errorPayload(err));
+      persistError(err);
       sendLast();
     }
   );
@@ -843,5 +857,5 @@ Pebble.addEventListener('configmessage', function (event) {
     respond(clearCache(message));
     return;
   }
-  respond({ ok: true, settings: storedSettings() });
+  respond({ ok: true, settings: storedSettings(), platform: watchPlatform() });
 });

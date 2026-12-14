@@ -1722,15 +1722,37 @@ function batteryDevice(body) {
 }
 
 /** Battery level, status, last sync in epoch seconds and model name from the reply. */
+/** Truncate to a byte budget without splitting a UTF-8 sequence (the watch caps bytes). */
+function truncateUtf8Bytes(text, maxBytes) {
+  var bytes = 0;
+  var out = '';
+  for (var i = 0; i < text.length; i += 1) {
+    var code = text.charCodeAt(i);
+    var width = code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      width = 4;  // a surrogate pair encodes as one 4-byte sequence
+      if (bytes + width > maxBytes) break;
+      bytes += width;
+      out += text[i] + text[i + 1];
+      i += 1;
+      continue;
+    }
+    if (bytes + width > maxBytes) break;
+    bytes += width;
+    out += text[i];
+  }
+  return out;
+}
+
 function parsePairedDevices(body) {
   var device = batteryDevice(body);
   if (!device) return { level: -1, status: '', sync: 0, name: '' };
   var status = BATTERY_STATUSES.indexOf(device.batteryStatus) >= 0 ? device.batteryStatus : '';
   var at = typeof device.lastSyncTime === 'string' ? Date.parse(device.lastSyncTime) : NaN;
   var sync = isFinite(at) && at > 0 ? Math.floor(at / 1000) : 0;
-  var name = typeof device.deviceVersion === 'string'
-    ? device.deviceVersion.trim().slice(0, BATTERY_NAME_MAX)
-    : '';
+  var name = truncateUtf8Bytes(
+    typeof device.deviceVersion === 'string' ? device.deviceVersion.trim() : '',
+    BATTERY_NAME_MAX);
   return { level: batteryLevel(device), status: status, sync: sync, name: name };
 }
 
