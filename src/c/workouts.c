@@ -9,7 +9,7 @@
 
 // ---------------------------------------------------------------- workouts
 //
-// The phone packs one blob: a count, ten bytes per session, then seven daily rows. The page
+// The phone packs one blob: a version byte, a count, ten bytes per session, then seven daily rows. The page
 // is a week summary; Select opens the session list and a long Select opens the forecast from any
 // page. Overlays draw into the same layer, so a held key costs no heap.
 
@@ -40,27 +40,39 @@ static const char *session_name(const uint8_t *record) {
 }
 
 static int session_day(const uint8_t *record) {
-  return record[1] < WORKOUT_DAYS ? record[1] : 0;
+  WorkoutSession decoded;
+  workout_decode_record(record, &decoded);
+  return decoded.dayOffset;
 }
 
 static int session_start(const uint8_t *record) {
-  return record[2] | (record[3] << 8);
+  WorkoutSession decoded;
+  workout_decode_record(record, &decoded);
+  return decoded.startMin;
 }
 
 static int session_minutes(const uint8_t *record) {
-  return record[4] * 5;
+  WorkoutSession decoded;
+  workout_decode_record(record, &decoded);
+  return decoded.durationMin;
 }
 
 static int session_metres(const uint8_t *record) {
-  return (record[5] | (record[6] << 8)) * 10;
+  WorkoutSession decoded;
+  workout_decode_record(record, &decoded);
+  return decoded.metres;
 }
 
 static int session_calories(const uint8_t *record) {
-  return record[7] | (record[8] << 8);
+  WorkoutSession decoded;
+  workout_decode_record(record, &decoded);
+  return decoded.kcal;
 }
 
 static int session_hr(const uint8_t *record) {
-  return record[9];
+  WorkoutSession decoded;
+  workout_decode_record(record, &decoded);
+  return decoded.avgHr;
 }
 
 static void offset_label(int offset, bool short_form, char *out, size_t size) {
@@ -435,12 +447,13 @@ static void forecast_precompute(void) {
   const uint8_t *rows = workout_forecast();
   if (!rows) return;
   for (int day = 0; day < WORKOUT_DAYS; day++) {
-    const uint8_t *row = rows + day * WORKOUT_FORECAST_ROW_BYTES;
-    int steps = row[0] | (row[1] << 8);
+    uint16_t steps, active;
+    uint8_t avgHr;
     char label[16];
+    if (!workout_forecast_row((uint8_t)day, &steps, &active, &avgHr)) continue;
     offset_label(WORKOUT_DAYS - 1 - day, true, label, sizeof(label));
     snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s  %d  %dm  %d",
-             label, steps, row[2] | (row[3] << 8), row[4]);
+             label, steps, active, avgHr);
   }
   memcpy(s_forecast_cache, rows, WORKOUT_FORECAST_BYTES);
   s_forecast_day = forecast_day_stamp();

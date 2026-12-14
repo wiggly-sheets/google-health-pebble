@@ -145,7 +145,21 @@ uint8_t workout_count(void);
 /** Ten bytes for session index, or NULL when the index is out of range. */
 const uint8_t *workout_record(uint8_t index);
 
-/** Seven four-byte rows, oldest first; NULL until a blob arrived. */
+/** One decoded session record; multipliers applied (duration x5, distance x10). */
+typedef struct {
+  uint8_t type;
+  uint8_t dayOffset;
+  uint16_t startMin;
+  uint16_t durationMin;
+  uint32_t metres;
+  uint16_t kcal;
+  uint8_t avgHr;
+} WorkoutSession;
+bool workout_decode_record(const uint8_t *record, WorkoutSession *out);
+bool workout_session_decode(uint8_t index, WorkoutSession *out);
+bool workout_forecast_row(uint8_t day, uint16_t *steps, uint16_t *activeMinutes, uint8_t *avgHr);
+
+/** Seven six-byte rows, oldest first; NULL until a blob arrived. */
 const uint8_t *workout_forecast(void);
 
 /** Scratch bytes sharing the blob's storage, for the metric grid cells. Taking the scratch

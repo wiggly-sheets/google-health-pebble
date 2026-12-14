@@ -900,11 +900,11 @@ static int sleep_cells(MetricCell *cells, bool big) {
     // the value even in a narrow cell; the grid may step down a font before it drops the label.
     int temp = summary->skin_temp;
     const char *suffix = imperial_units() ? "°F" : "°C";
-    if (imperial_units()) temp = temp * 9 / 5 + 320;
+    if (imperial_units()) temp = temp >= 0 ? (temp * 9 + 2) / 5 + 320 : -((-temp * 9 + 2) / 5) + 320;
     count = add_tenths_cell(cells, count, "Skin", summary->skin_temp != -1, temp, suffix, false);
 
     int delta = summary->skin_temp_delta;
-    if (imperial_units()) delta = delta * 9 / 5;
+    if (imperial_units()) delta = delta >= 0 ? (delta * 9 + 2) / 5 : -((-delta * 9 + 2) / 5);
     count = add_tenths_cell(cells, count, "Diff", summary->skin_temp_delta != INT16_MIN, delta,
                             suffix, true);
   }

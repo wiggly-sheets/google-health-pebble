@@ -313,6 +313,33 @@ const uint8_t *workout_record(uint8_t index) {
   return s_blob + WORKOUT_HEADER_BYTES + (uint16_t)index * WORKOUT_RECORD_BYTES;
 }
 
+bool workout_decode_record(const uint8_t *record, WorkoutSession *out) {
+  if (!record || !out) return false;
+  out->type = record[0];
+  out->dayOffset = record[1] < WORKOUT_DAYS ? record[1] : 0;
+  out->startMin = (uint16_t)(record[2] | (record[3] << 8));
+  out->durationMin = (uint16_t)(record[4] * 5);
+  out->metres = (record[5] | (record[6] << 8)) * 10;
+  out->kcal = (uint16_t)(record[7] | (record[8] << 8));
+  out->avgHr = record[9];
+  return true;
+}
+
+bool workout_session_decode(uint8_t index, WorkoutSession *out) {
+  const uint8_t *record = workout_record(index);
+  return record && workout_decode_record(record, out);
+}
+
+bool workout_forecast_row(uint8_t day, uint16_t *steps, uint16_t *activeMinutes, uint8_t *avgHr) {
+  const uint8_t *rows = workout_forecast();
+  if (!rows || day >= WORKOUT_DAYS || !steps || !activeMinutes || !avgHr) return false;
+  const uint8_t *row = rows + day * WORKOUT_FORECAST_ROW_BYTES;
+  *steps = (uint16_t)(row[0] | (row[1] << 8));
+  *activeMinutes = (uint16_t)(row[2] | (row[3] << 8));
+  *avgHr = row[4];
+  return true;
+}
+
 const uint8_t *workout_forecast(void) {
   blob_ensure();
   if (s_blob_len < blob_minimum()) return NULL;
