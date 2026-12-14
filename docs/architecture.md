@@ -122,9 +122,8 @@ Rules:
   (opening after the window push hangs on Aplite). Other watches ask for a 1024-byte inbox
   and 128-byte outbox; Aplite asks for 256 bytes inbox and 636 bytes outbox (the guaranteed
   minima are 124/636), and PKJS splits Aplite payloads into quarters plus the `WatchBlob` as
-  its own message (a plugin test asserts every part fits 256 bytes). `app_message_open()`'s result is unchecked and no
-  `inbox_dropped` handler is registered. The worst single payload (52 declared keys; ~50 in
-  the worst inbound message, plus a 240-byte `WatchBlob`) is ~910 bytes on the error-replay
+  its own message (a plugin test asserts every part fits 256 bytes). The open result is checked and an `inbox_dropped` handler marks the status so a too-big update never fails silently. The worst single payload (52 declared keys; ~50 in
+  the worst inbound message, plus a 234-byte `WatchBlob`) is ~910 bytes on the error-replay
   path (~863 bytes on the data path), inside the 1024 ask.
 - `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Aplite compiles the Battery page out, so `B` is dropped for it. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
@@ -164,8 +163,8 @@ RAM for it in the summary record.
 - `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 200, ...)`, which fails the build
   when the record outgrows the small persistent slot.
 - The workout blob is `[version, count]`, then ten bytes per session (type, day offset,
-  start minutes, duration in 5-minute units, distance in 10-metre units, calories, average heart rate), then four bytes
-  per day for seven days (steps, active minutes, average heart rate). `workout_apply()`
+  start minutes, duration in 5-minute units, distance in 10-metre units, calories, average heart rate), then six bytes
+  per day for seven days (steps and active minutes as LE16, average heart rate, one pad byte). `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
   fixed appearance, no Battery page, no sliding page transitions and no heartbeat
@@ -226,8 +225,7 @@ timestamp reads as up to date.
 
 ## Known limits
 
-- One refresh can issue up to 22 Google Health requests through `Promise.allSettled`: 5 core,
-  14 optional enabled metrics and 3 forecast calls; disabled optional metrics are skipped,
+- One refresh can issue up to 22 Google Health requests through `Promise.allSettled`: 5 core, 11 optional gated metrics, 3 always-on requests (exercise, heart series and battery; battery except on Aplite) and 3 forecast calls = 22; disabled gated metrics are skipped,
   except the exercise, heart-series and battery requests, which always run (battery except
   on Aplite). Partial results are kept; nothing is
   retried automatically.
