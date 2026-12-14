@@ -372,6 +372,9 @@
   var clearMsg = $('clearMsg');
   var pageList = $('pageList');
   var workoutsList = $('workoutsList');
+  var workoutsGen = 0;
+  var lastWorkouts = [];
+  var workoutsShown = false;
   var dotsEl = $('dots');
   var clockEl = $('clock');
   var batteryEl = $('battery');
@@ -854,6 +857,7 @@
       if (reply && reply.ok === true) {
         settings = normalise(reply.settings);
         renderSettings();
+        if (workoutsShown) renderWorkouts(lastWorkouts, true);
         showSettingsMsg('Saved');
       } else {
         showSettingsMsg('Could not save settings.' +
@@ -1135,6 +1139,8 @@
   }
 
   function renderWorkouts(list, connected) {
+    lastWorkouts = list;
+    workoutsShown = connected === true;
     workoutsList.textContent = '';
     if (!connected) {
       workoutsList.textContent = 'Connect to see workouts.';
@@ -1288,7 +1294,7 @@
     }
     if (typeof data.platform === 'string' && data.platform) platform = data.platform;
     applyCaps();
-    if (!connected) renderWorkouts([], false);
+    if (!connected) { workoutsGen += 1; renderWorkouts([], false); }
     if (settingsReady) renderSettings();
 
     updateDiag();
@@ -1443,14 +1449,17 @@
   }
 
   function requestWorkouts() {
+  var gen = workoutsGen;
     workoutsList.textContent = 'Loading workouts...';
     send({ type: 'workouts' }).then(function (reply) {
+      if (gen !== workoutsGen) return;
       if (reply && reply.ok && Array.isArray(reply.workouts)) {
-        renderWorkouts(reply.workouts, true);
+      renderWorkouts(reply.workouts, true);
       } else {
         workoutsList.textContent = short((reply && reply.error) || 'Could not load workouts.');
       }
     }, function () {
+      if (gen !== workoutsGen) return;
       workoutsList.textContent = 'Could not load workouts.';
     });
   }
@@ -1613,6 +1622,7 @@
       if (looksLikeStatus(reply)) render(reply);
       // The cached summary belongs to the account that just left, and the watch is told so.
       if (disconnectNeedsClear(reply)) requestCacheClear('disconnect');
+      requestCacheClear('disconnect');
       disconnectBtn.disabled = false;
     }, function (error) {
       connectError = 'Disconnect failed. ' + reason(error);

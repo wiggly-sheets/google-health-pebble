@@ -445,6 +445,17 @@ function cacheWrite(key, value, now, stale) {
   } catch (e) {}
 }
 
+function cacheWriteUnlessNewer(key, value, now, stale) {
+  try {
+    var existing = JSON.parse(localStorage.getItem(key));
+    if (existing && existing.value && typeof existing.value.updatedAtMs === 'number' &&
+        existing.value.updatedAtMs > now) {
+      return;
+    }
+  } catch (e) { /* no usable cache entry; write ours */ }
+  cacheWrite(key, value, now, stale);
+}
+
 function clearCache() {
   try {
     for (var i = localStorage.length - 1; i >= 0; i -= 1) {
@@ -1176,7 +1187,6 @@ function parseSteps(body) {
   return point && point.steps ? safeParse(point.steps.countSum) : null;
 }
 
-/** The three active-zone sums added up; any missing zone counts as none, all missing is no reading. */
 /** Zone points per intensity, or null when the rollup has no active-zone reading at all. */
 function parseActiveZoneParts(body) {
   var point = body && Array.isArray(body.rollupDataPoints) && body.rollupDataPoints[0];
@@ -1659,7 +1669,6 @@ function batteryDevice(body) {
   return usable[0] || null;
 }
 
-/** Battery level, status, last sync in epoch seconds and model name from the reply. */
 /** Truncate to a byte budget without splitting a UTF-8 sequence (the watch caps bytes). */
 function truncateUtf8Bytes(text, maxBytes) {
   var bytes = 0;
@@ -1682,6 +1691,7 @@ function truncateUtf8Bytes(text, maxBytes) {
   return out;
 }
 
+/** Battery level, status, last sync in epoch seconds and model name from the reply. */
 function parsePairedDevices(body) {
   var device = batteryDevice(body);
   if (!device) return { level: -1, status: '', sync: 0, name: '' };
@@ -2105,7 +2115,7 @@ function ensureMetrics(settings, values, pending) {
   var fresh = readSettings();
   if (fresh.metrics === undefined) {
     fresh.metrics = settings.metrics;
-    writeSettings(fresh);
+    try { writeSettings(fresh); } catch (e) { /* best-effort: readings must still answer */ }
   }
   return settings;
 }
@@ -2114,7 +2124,13 @@ function ensureMetrics(settings, values, pending) {
 function detectOnCore(settings, summary) {
   if (!summary.detectionReady) return settings;
   ensureMetrics(settings, summary.values, summary.pendingMetrics);
-  saveDetected(detectMetrics(summary.values, summary.pendingMetrics));
+  var detected = detectMetrics(summary.values, summary.pendingMetrics);
+  var prior = readDetected();
+  var metrics = settings.metrics || {};
+  Object.keys(detected).forEach(function (key) {
+    if (metrics[key] === false && prior[key] === true) detected[key] = true;
+  });
+  saveDetected(detected);
   return settings;
 }
 
@@ -2379,7 +2395,7 @@ if (typeof Pebble !== 'undefined') {
       var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok',
         now, settings.activeHoursGoal, units);
       // Partial summaries are cached too, so a manual refresh is not repeated per cycle.
-      cacheWrite(key, { values: summary.values, updatedAtMs: now }, now, summary.stale);
+      cacheWriteUnlessNewer(key, { values: summary.values, updatedAtMs: now }, now, summary.stale);
       respond.data(envelope(properties));
     } catch (error) {
       respond.error((error && error.code) || 'UNKNOWN');
@@ -2417,7 +2433,7 @@ if (typeof Pebble !== 'undefined') {
         return;
       }
       detectOnCore(settings, summary);
-      cacheWrite(cacheKey(now, settings.heartDevice),
+      cacheWriteUnlessNewer(cacheKey(now, settings.heartDevice),
         { values: summary.values, updatedAtMs: now }, now, summary.stale);
       // Subscribers get the new readings now rather than at their next interval.
       Pebble.refreshSources([SOURCE]);
@@ -2691,6 +2707,8 @@ if (typeof Pebble !== 'undefined') {
             // deletes), so a refresh gated mid-write lands first and is then swept, while
             // a refresh that has not fenced in yet aborts instead of resurrecting it.
             for (var epoch = 0; epoch <= switchedEpoch; epoch += 1) {
+              var bundle = await readTokenBundle(epoch);
+              if (!bundle.accessToken && !bundle.brokerRefresh) continue;
               await withBundleLock(epoch, async function () {
                 await removeTokenBundle(epoch);
               });
