@@ -1622,12 +1622,12 @@
       if (looksLikeStatus(reply)) render(reply);
       // The cached summary belongs to the account that just left, and the watch is told so.
       if (disconnectNeedsClear(reply)) requestCacheClear('disconnect');
-      requestCacheClear('disconnect');
       disconnectBtn.disabled = false;
     }, function (error) {
       connectError = 'Disconnect failed. ' + reason(error);
       lastDetail = connectError;
       setState('Error', connectError);
+      requestCacheClear('disconnect');
       disconnectBtn.disabled = false;
     });
   });

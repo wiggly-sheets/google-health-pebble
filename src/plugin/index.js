@@ -32,6 +32,7 @@ var ACCOUNT_KEY = 'gh.accountEpoch';
 var LAST_MESSAGE_KEY = 'gh.lastAppMessage';
 // The packed workout bytes PKJS forwards; written by each fetch, cleared with the account.
 var WATCH_BLOB_KEY = 'gh.watchBlob';
+var WATCH_BLOB_DATES_KEY = 'gh.watchBlobDates';
 
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
 // A stored order saved before the Battery page existed, or one naming an unknown page.
@@ -919,6 +920,7 @@ async function ensureAccessToken() {
         if (!(await lockStillHeld(epoch, owner))) {
           return (await readStoredBundle(epoch)).accessToken;
         }
+        if (accountChanged(epoch) && !(currentCustomWrite && (currentCustomWrite.accessToken || currentCustomWrite.brokerRefresh || currentCustomWrite.customRefreshToken))) return token;
         try {
           await writeTokenBundle(epoch, custom.bundle);
         } catch (e) {
@@ -977,6 +979,7 @@ async function ensureAccessToken() {
       if (!(await lockStillHeld(epoch, owner))) {
         return (await readStoredBundle(epoch)).accessToken;
       }
+      if (accountChanged(epoch) && !(currentBrokerWrite && (currentBrokerWrite.accessToken || currentBrokerWrite.brokerRefresh || currentBrokerWrite.customRefreshToken))) return token;
       try {
         await writeTokenBundle(epoch, next);
       } catch (e) {
@@ -1003,7 +1006,7 @@ async function apiRequest(token, method, path, body) {
       body: body === undefined ? undefined : JSON.stringify(body),
     }), 30000);
     if (!response.ok) return { ok: false, status: response.status, json: null };
-    return { ok: true, status: response.status, json: await response.json() };
+    return { ok: true, status: response.status, json: await withTimeout(response.json(), 30000) };
   } catch (e) {
     // A blocked fetch rejects with NotAllowedError; that is a permission, not a network fault.
     if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) {
@@ -1051,7 +1054,7 @@ async function fetchAccountEmail(token) {
       headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
     }), 30000);
     if (!response.ok) return '';
-    var json = await response.json();
+    var json = await withTimeout(response.json(), 30000);
     var email = json && typeof json.email === 'string' ? json.email.trim() : '';
     return email.length <= 254 && email.indexOf('@') > 0 ? email : '';
   } catch (e) {
@@ -2063,6 +2066,11 @@ function cachedForecastRows() {
   } catch (e) {
     return null;
   }
+  var datesRaw = null;
+  try { datesRaw = localStorage.getItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
+  var dates = null;
+  try { dates = JSON.parse(datesRaw); } catch (e) {}
+  if (!Array.isArray(dates) || dates.length !== 7 || dates[6] !== localDate(Date.now())) return null;
   if (typeof raw !== 'string' || raw.length < 88 || raw.length % 2 !== 0) return null;
   if (parseInt(raw.slice(0, 2), 16) !== WATCH_BLOB_VERSION) return null;
   var tail = raw.slice(-84);
@@ -2076,12 +2084,14 @@ function cachedForecastRows() {
       avgHr: parseInt(tail.slice(at + 8, at + 10), 16),
     });
   }
+  rows.forEach(function (row, i) { row.date = dates[i]; });
   return rows;
 }
 
 function saveWatchBlob(workouts, forecast, now) {
   try {
     localStorage.setItem(WATCH_BLOB_KEY, packWatchBlob(workouts, forecast, now));
+    try { localStorage.setItem(WATCH_BLOB_DATES_KEY, JSON.stringify((forecast || []).map(function (row) { return row.date; }))); } catch (e) {}
   } catch (e) {}
 }
 
@@ -2426,6 +2436,10 @@ if (typeof Pebble !== 'undefined') {
     var now = Date.now();
     var settings = readSettings();
     var units = await resolveUnits(settings);
+    if (accountChanged(startEpoch)) {
+      switchedReply(respond);
+      return;
+    }
     try {
       var summary = await loadSummary(token, now, settings, startEpoch);
       if (accountChanged(startEpoch)) {
