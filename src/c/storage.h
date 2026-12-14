@@ -131,12 +131,12 @@ int32_t storage_day_index(time_t when);
 // The workout records ride along in the same message stream but live in their own key, so a
 // page that never shows one costs no RAM in the summary record.
 #define WORKOUT_KEY 0x5757
-#define WORKOUT_VERSION 2
+#define WORKOUT_VERSION 3
 #define WORKOUT_MAX 240
 #define WORKOUT_DAYS 7
 #define WORKOUT_HEADER_BYTES 2
 #define WORKOUT_RECORD_BYTES 10
-#define WORKOUT_FORECAST_ROW_BYTES 4
+#define WORKOUT_FORECAST_ROW_BYTES 6
 #define WORKOUT_FORECAST_BYTES (WORKOUT_DAYS * WORKOUT_FORECAST_ROW_BYTES)
 
 /** Sessions in the stored blob, 0 when none arrived yet. */
@@ -167,4 +167,4 @@ void storage_sanitize(Summary *record);
 // Returns false when absent, the wrong size, from an older record version, or when the
 // record fails its integrity check.
 bool storage_load(Summary *out);
-void storage_save(const Summary *summary);
+bool storage_save(const Summary *summary);

@@ -111,7 +111,6 @@ REQUEST_METRICS.forEach(function (keys, index) {
 
 var DAY_MS = 24 * 60 * 60 * 1000;
 var CACHE_TTL_MS = 5 * 60 * 1000;
-var STALE_MS = 15 * 60 * 1000;
 var REFRESH_MARGIN_MS = 60 * 1000;
 var DEFAULT_GOAL = 10000;
 var MIN_GOAL = 1000;
@@ -342,10 +341,10 @@ async function resolveUnits(settings) {
   if (chosen) return chosen;
   try {
     if (typeof Pebble === 'undefined' || typeof Pebble.readSource !== 'function') return 0;
-    return unitsFromPreference(await Pebble.readSource({
+    return unitsFromPreference(await withTimeout(Pebble.readSource({
       category: 'preferences',
       item: 'units',
-    }));
+    }), 15000));
   } catch (e) {
     return 0;
   }
@@ -998,11 +997,11 @@ async function apiRequest(token, method, path, body) {
   var headers = { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   try {
-    var response = await fetch(API_BASE + path, {
+    var response = await withTimeout(fetch(API_BASE + path, {
       method: method,
       headers: headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }), 30000);
     if (!response.ok) return { ok: false, status: response.status, json: null };
     return { ok: true, status: response.status, json: await response.json() };
   } catch (e) {
@@ -1029,9 +1028,9 @@ function errorCodeFor(status) {
  */
 async function checkLinkedAccount(token) {
   try {
-    var response = await fetch(API_BASE + '/v4/users/me/identity', {
+    var response = await withTimeout(fetch(API_BASE + '/v4/users/me/identity', {
       headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
-    });
+    }), 30000);
     if (response.ok) return { ok: true };
     if (response.status === 401) return { ok: false, code: 'AUTH_REQUIRED' };
     if (response.status === 400) return { ok: false, code: 'NOT_LINKED' };
@@ -1048,9 +1047,9 @@ async function checkLinkedAccount(token) {
  */
 async function fetchAccountEmail(token) {
   try {
-    var response = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    var response = await withTimeout(fetch('https://openidconnect.googleapis.com/v1/userinfo', {
       headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
-    });
+    }), 30000);
     if (!response.ok) return '';
     var json = await response.json();
     var email = json && typeof json.email === 'string' ? json.email.trim() : '';
@@ -1529,7 +1528,7 @@ function parseWorkouts(body) {
       zoneVigorous: durationSeconds(zones.vigorousTime),
       zonePeak: durationSeconds(zones.peakTime),
       splits: Array.isArray(exercise.splitSummaries) ? exercise.splitSummaries.length : 0,
-      notes: typeof exercise.notes === 'string' ? exercise.notes : '',
+      notes: typeof exercise.notes === 'string' ? truncateUtf8Bytes(exercise.notes, 240) : '',
     });
   });
   out.sort(function (a, b) { return b.start - a.start; });
@@ -1585,10 +1584,10 @@ function parseForecast(bodies, now) {
 }
 
 // Blob layout constants, mirroring WORKOUT_* in src/c/storage.h (the phone cannot include it).
-var WATCH_BLOB_VERSION = 2;
+var WATCH_BLOB_VERSION = 3;
 var WATCH_HEADER_BYTES = 2;
 var WATCH_RECORD_BYTES = 10;
-var WATCH_SESSION_MAX = 21;
+var WATCH_SESSION_MAX = 19;
 var WATCH_FORECAST_DAYS = 7;
 
 /** Watch type ids: 1..8, with 8 the fallback the watch names "Workout". */
@@ -1613,7 +1612,7 @@ function clampByte(value) {
 
 /**
  * Compacts the seven day forecast and recent sessions into the bytes the watch stores.
- * Layout: version, count, count * 10 session bytes, 7 * 4 forecast bytes.
+ * Layout: version, count, count * 10 session bytes, 7 * 6 forecast bytes.
  */
 function packWatchBlob(workouts, forecast, now) {
   var at = now instanceof Date ? now : new Date(now);
@@ -1641,9 +1640,11 @@ function packWatchBlob(workouts, forecast, now) {
   bytes[1] = (bytes.length - WATCH_HEADER_BYTES) / WATCH_RECORD_BYTES;
   (forecast || []).forEach(function (row) {
     var steps = Math.min(65535, Math.max(0, Math.round(row.steps || 0)));
+    var active = Math.min(65535, Math.max(0, Math.round(row.activeMinutes || 0)));
     bytes.push(steps & 0xff, (steps >> 8) & 0xff);
-    bytes.push(clampByte(row.activeMinutes));
+    bytes.push(active & 0xff, (active >> 8) & 0xff);
     bytes.push(clampByte(row.avgHr));
+    bytes.push(0);
   });
   var hex = '';
   bytes.forEach(function (byte) {
@@ -1676,7 +1677,7 @@ function truncateUtf8Bytes(text, maxBytes) {
   for (var i = 0; i < text.length; i += 1) {
     var code = text.charCodeAt(i);
     var width = code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
-    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) {
       width = 4;  // a surrogate pair encodes as one 4-byte sequence
       if (bytes + width > maxBytes) break;
       bytes += width;
@@ -1878,7 +1879,7 @@ async function loadSummary(token, now, settings, epoch) {
   // Network failures, timeouts and 5xx do leave the numbers partial.
   var answered = 0;
   var failed = false;
-  // False when a core request answered without a body: a refusal, a failure or a skip.
+  // False when a core request answered without a body: a refusal or a failure.
   var coreOk = true;
   var refusedCore = 0;
   // Metrics whose request failed for a transient reason prove nothing about availability.
@@ -1966,9 +1967,9 @@ async function loadSummary(token, now, settings, epoch) {
     vitalsSource = deviceName((bodies[6] || {}).dataPoints && bodies[6].dataPoints[0]);
   }
   return {
-    stale: failed,
     // Every core request came back with a body. A 403 is a refusal, not a reading.
     coreOk: coreOk,
+    stale: failed,
     // One real core answer is enough to detect; a refused core metric only makes its own
     // metric unavailable instead of blocking every other one.
     detectionReady: answered > 0,
@@ -2054,7 +2055,7 @@ function detectMetrics(values, pending) {
   return detected;
 }
 
-/** Forecast rows from the stored blob (its last 28 bytes), or null when none is usable. */
+/** Forecast rows from the stored blob (its last 42 bytes), or null when none is usable. */
 function cachedForecastRows() {
   var raw = null;
   try {
@@ -2062,17 +2063,17 @@ function cachedForecastRows() {
   } catch (e) {
     return null;
   }
-  if (typeof raw !== 'string' || raw.length < 60 || raw.length % 2 !== 0) return null;
+  if (typeof raw !== 'string' || raw.length < 88 || raw.length % 2 !== 0) return null;
   if (parseInt(raw.slice(0, 2), 16) !== WATCH_BLOB_VERSION) return null;
-  var tail = raw.slice(-56);
+  var tail = raw.slice(-84);
   if (!/^[0-9a-fA-F]+$/.test(tail)) return null;
   var rows = [];
   for (var i = 0; i < 7; i += 1) {
-    var at = i * 8;
+    var at = i * 12;
     rows.push({
       steps: parseInt(tail.slice(at, at + 2), 16) | (parseInt(tail.slice(at + 2, at + 4), 16) << 8),
-      activeMinutes: parseInt(tail.slice(at + 4, at + 6), 16),
-      avgHr: parseInt(tail.slice(at + 6, at + 8), 16),
+      activeMinutes: parseInt(tail.slice(at + 4, at + 6), 16) | (parseInt(tail.slice(at + 6, at + 8), 16) << 8),
+      avgHr: parseInt(tail.slice(at + 8, at + 10), 16),
     });
   }
   return rows;
@@ -2374,8 +2375,7 @@ if (typeof Pebble !== 'undefined') {
     var cached = getCached(key, now, false);
     if (cached) {
       // The goal and units are rebuilt from their current settings; the readings are cached.
-      var age = now - cached.value.updatedAtMs;
-      var cachedStatus = cached.stale || age > STALE_MS ? 'stale' : 'ok';
+      var cachedStatus = cached.stale ? 'stale' : 'ok';
       respond.data(envelope(buildProperties(cached.value.values, stepGoal(), cachedStatus,
         cached.value.updatedAtMs, settings.activeHoursGoal, units)));
       return;
@@ -2532,6 +2532,7 @@ if (typeof Pebble !== 'undefined') {
               throw { code: link.code };
             }
             var accountEmail = await fetchAccountEmail(nextBundle.accessToken);
+            if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
             if (accountEmail) {
               nextBundle.accountEmail = accountEmail;
               await writeTokenBundle(switchEpoch, nextBundle);
@@ -2708,7 +2709,7 @@ if (typeof Pebble !== 'undefined') {
             // a refresh that has not fenced in yet aborts instead of resurrecting it.
             for (var epoch = 0; epoch <= switchedEpoch; epoch += 1) {
               var bundle = await readTokenBundle(epoch);
-              if (!bundle.accessToken && !bundle.brokerRefresh) continue;
+              if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) continue;
               await withBundleLock(epoch, async function () {
                 await removeTokenBundle(epoch);
               });

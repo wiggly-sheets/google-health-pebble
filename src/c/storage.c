@@ -100,7 +100,7 @@ int32_t storage_day_index(time_t when) {
 
 /** Each of the count letters appears once in allowed; a repeat or a stranger is not a set. */
 static bool distinct_letters(const char *text, size_t count, const char *allowed) {
-  // Both allowed sets have six letters; eight slots leave room without a second table.
+  // Allowed sets have six letters (five pages on Aplite); eight slots leave room without a second table.
   bool seen[8] = {false, false, false, false, false, false, false, false};
   for (size_t i = 0; i < count; i++) {
     const char *found = NULL;
@@ -229,7 +229,7 @@ void storage_sanitize(Summary *record) {
   if (record->swipe > 2) record->swipe = 0;
   if (record->tap > 2) record->tap = 0;
   if (record->units > 2) record->units = 0;
-  // Four Overview pages would strand every other page, so a corrupt order falls back to default.
+  // An invalid stored order falls back to the default order.
   if (!storage_valid_page_order(record->page_order)) {
     memset(record->page_order, 0, sizeof(record->page_order));
     memcpy(record->page_order, CAP_PAGE_ORDER, sizeof(CAP_PAGE_ORDER) - 1);
@@ -255,11 +255,12 @@ bool storage_load(Summary *out) {
   return true;
 }
 
-void storage_save(const Summary *summary) {
+bool storage_save(const Summary *summary) {
   Summary record = *summary;
   record.version = STORE_VERSION;
   record.checksum = checksum_of(&record);
-  persist_write_data(STORE_KEY, &record, sizeof(record));
+  // A failed write keeps the RAM copy authoritative; the next touched message saves again.
+  return persist_write_data(STORE_KEY, &record, sizeof(record)) == (int)sizeof(record);
 }
 
 // ------------------------------------------------------------------ workouts

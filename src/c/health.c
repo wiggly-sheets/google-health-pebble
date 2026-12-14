@@ -165,7 +165,7 @@ static bool read_text(DictionaryIterator *iter, uint32_t key, char *dst, size_t 
 }
 
 #if CAP_BATTERY
-/** The phone's word as the stored code, or -1 when it is not one of the six. */
+/** The phone's word as the stored code; an unrecognised non-empty word gives -1, empty gives UNKNOWN. */
 static int battery_status_code(const char *text) {
   if (!text || !text[0]) return BATTERY_STATUS_UNKNOWN;
   const struct { const char *word; int code; } words[] = {
@@ -431,6 +431,14 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
   ui_redraw();
 }
 
+static void inbox_dropped(AppMessageResult reason, void *context) {
+  (void)reason;
+  (void)context;
+  s_status = HEALTH_ERROR;
+  snprintf(s_detail, sizeof(s_detail), "Update too big");
+  ui_redraw();
+}
+
 void health_init(void) {
   reset_summary();
   storage_load(&s_summary);
@@ -440,6 +448,7 @@ void health_init(void) {
   s_series_day = s_summary.series_day;
   app_message_register_inbox_received(inbox_received);
   app_message_register_outbox_failed(outbox_failed);
+  app_message_register_inbox_dropped(inbox_dropped);
 }
 
 // The full payload is ~50 keys plus the 240-byte workout blob, ~910 bytes worst case on
@@ -450,10 +459,11 @@ void health_init(void) {
 // main.c): after the window exists the open never returns on the Aplite emulator.
 void health_open_messages(void) {
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-  app_message_open(256, 636);
+  AppMessageResult rc = app_message_open(256, 636);
 #else
-  app_message_open(1024, 128);
+  AppMessageResult rc = app_message_open(1024, 128);
 #endif
+  if (rc != APP_MSG_OK) inbox_dropped(rc, NULL);
 }
 
 void health_deinit(void) {

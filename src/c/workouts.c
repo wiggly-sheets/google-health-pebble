@@ -440,7 +440,7 @@ static void forecast_precompute(void) {
     char label[16];
     offset_label(WORKOUT_DAYS - 1 - day, true, label, sizeof(label));
     snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s  %d  %dm  %d",
-             label, steps, row[2], row[3]);
+             label, steps, row[2] | (row[3] << 8), row[4]);
   }
   memcpy(s_forecast_cache, rows, WORKOUT_FORECAST_BYTES);
   s_forecast_day = forecast_day_stamp();
