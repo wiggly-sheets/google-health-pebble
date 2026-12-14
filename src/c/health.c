@@ -16,6 +16,7 @@ static HealthStatus s_status = HEALTH_OK;
 // after a restart.
 static long s_series_day = -1;
 static bool s_updating;
+static bool s_save_pending;
 static time_t s_updating_at;
 static AppTimer *s_updating_timer;
 static char s_detail[TEXT_MAX];
@@ -79,11 +80,17 @@ static void updating_clear(void) {
   s_updating = false;
 }
 
+static void updating_arm(void);
+
 /** The flag expires on its own, so a lost answer cannot leave "Updating" on screen. */
 static void updating_expired(void *data) {
   (void)data;
   s_updating_timer = NULL;
   s_updating = false;
+  if (s_save_pending) {
+    s_save_pending = !storage_save(&s_summary);
+    if (s_save_pending) updating_arm();
+  }
   ui_redraw();
 }
 
@@ -213,6 +220,7 @@ static bool overview_changed(const char *before, const char *after) {
 }
 
 static void inbox_received(DictionaryIterator *iter, void *context) {
+  if (s_save_pending) s_save_pending = !storage_save(&s_summary);
   (void)context;
   int32_t value;
   bool touched = false;
@@ -421,7 +429,8 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s_summary.series_day = (int32_t)s_series_day;
 
     updating_clear();
-    storage_save(&s_summary);
+    s_save_pending = !storage_save(&s_summary);
+    if (s_save_pending) updating_arm();
   } else {
     updating_clear();
   }
@@ -437,10 +446,10 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
 }
 
 static void inbox_dropped(AppMessageResult reason, void *context) {
-  (void)reason;
   (void)context;
   s_status = HEALTH_ERROR;
-  snprintf(s_detail, sizeof(s_detail), "Update too big");
+  snprintf(s_detail, sizeof(s_detail), "%s",
+           reason == APP_MSG_BUFFER_OVERFLOW ? "Update too big" : "Messages unavailable");
   ui_redraw();
 }
 

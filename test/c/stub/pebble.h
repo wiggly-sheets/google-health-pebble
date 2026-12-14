@@ -42,7 +42,7 @@ typedef struct {
 Tuple *dict_find(const DictionaryIterator *iter, uint32_t key);
 bool dict_write_int(DictionaryIterator *iter, uint32_t key, const void *value, uint8_t size, bool truncate);
 
-typedef enum { APP_MSG_OK, APP_MSG_BUSY } AppMessageResult;
+typedef enum { APP_MSG_OK, APP_MSG_BUSY, APP_MSG_BUFFER_OVERFLOW } AppMessageResult;
 typedef void (*AppMessageInboxReceivedCallback)(DictionaryIterator *iterator, void *context);
 typedef void (*AppMessageOutboxFailedCallback)(DictionaryIterator *iterator, AppMessageResult reason, void *context);
 
