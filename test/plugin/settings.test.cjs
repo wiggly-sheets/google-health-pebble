@@ -1556,6 +1556,9 @@ test('settings: a storage failure while clearing account state still replies and
     };
     global.localStorage.setItem('gh.devices', JSON.stringify(['Old Band']));
     loadPlugin(handlers);
+    // Drain floating work from earlier tests so its oauth calls cannot land here.
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    handlers.oauthCalls.length = 0;
 
     let reply = null;
     await handlers.config({ type: 'connect' }, (value) => { reply = value; });

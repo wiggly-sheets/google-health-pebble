@@ -42,10 +42,12 @@ int persist_read_data(const uint32_t key, void *buffer, const size_t buffer_size
   return slot->size;
 }
 
+static bool g_fail_store_write;
 static int g_store_writes;
 int persist_write_data(const uint32_t key, const void *data, const size_t data_size) {
   Slot *slot = slot_for(key);
   if (!slot || data_size > sizeof(slot->data)) return -1;
+  if (g_fail_store_write && key == STORE_KEY) return -1;
   if (key == STORE_KEY) g_store_writes += 1;
   memcpy(slot->data, data, data_size);
   slot->size = (int)data_size;
@@ -86,6 +88,8 @@ void app_message_register_outbox_failed(AppMessageOutboxFailedCallback callback)
 
 void app_message_deregister_callbacks(void) {
   g_inbox = NULL;
+  g_outbox_failed = NULL;
+  g_inbox_dropped = NULL;
 }
 
 static bool g_fail_outbox_begin;
@@ -812,12 +816,39 @@ int main(void) {
   deliver();
   CHECK(strcmp(health_status_text(), "Offline") == 0);
 
+  /* A refused persist is retried on the next message, not lost. */
+  {
+    g_fail_store_write = true;
+    const int writes_before = g_store_writes;
+    fm_reset();
+    fm_int(MESSAGE_KEY_Steps, 4321);
+    deliver();
+    CHECK(g_store_writes == writes_before);
+    g_fail_store_write = false;
+    fm_reset();
+    fm_int(MESSAGE_KEY_Steps, 4322);
+    deliver();
+    Summary stored;
+    CHECK(storage_load(&stored));
+    CHECK(stored.steps == 4322);
+  }
+  {
+    const uint8_t before0 = s_summary.heart_series[0];
+    uint8_t series[24];
+    memset(series, 200, sizeof(series));
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_HeartSeries, series, sizeof(series));
+    deliver();
+    CHECK(s_summary.heart_series[0] == before0);
+  }
   /* A dropped inbox message surfaces as an error, never silently. */
   CHECK(g_inbox_dropped != NULL);
-  g_inbox_dropped(APP_MSG_OK, NULL);
+  g_inbox_dropped(APP_MSG_BUFFER_OVERFLOW, NULL);
+  CHECK(strcmp(health_status_text(), "Error Update too big") == 0);
   CHECK(health_status() == HEALTH_ERROR);
 
   health_deinit();
+  CHECK(g_inbox == NULL && g_outbox_failed == NULL && g_inbox_dropped == NULL);
   /* After deregistration a delivered message must not land. */
   {
     const int32_t before_steps = health_summary()->steps;

@@ -498,6 +498,41 @@ static void check_blob(void) {
     CHECK(workout_count() == 2);
   }
   {
+    // CRC-isolating cases: recompute the trailer after mutating a covered byte,
+    // so only the day/start guards (not the CRC) can reject these.
+    uint8_t torn[sizeof(blob)];
+    uint16_t crc;
+    memcpy(torn, blob, sizeof(blob));
+    torn[sizeof(torn) - 1] ^= 0xFF;
+    CHECK(!workout_apply(torn, (uint16_t)sizeof(torn)));  // flipped CRC byte
+    memcpy(torn, blob, sizeof(blob));
+    torn[WORKOUT_HEADER_BYTES + 1] = WORKOUT_DAYS;
+    crc = 0xFFFF;
+    for (uint16_t i = 0; i + 2 < sizeof(torn); i++) {
+      crc ^= (uint16_t)torn[i] << 8;
+      for (int bit = 0; bit < 8; bit++) {
+        crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+      }
+    }
+    torn[sizeof(torn) - 2] = (uint8_t)(crc & 0xFF);
+    torn[sizeof(torn) - 1] = (uint8_t)(crc >> 8);
+    CHECK(!workout_apply(torn, (uint16_t)sizeof(torn)));  // day guard alone rejects
+    memcpy(torn, blob, sizeof(blob));
+    torn[WORKOUT_HEADER_BYTES + 2] = 0xFF;
+    torn[WORKOUT_HEADER_BYTES + 3] = 0xFF;
+    crc = 0xFFFF;
+    for (uint16_t i = 0; i + 2 < sizeof(torn); i++) {
+      crc ^= (uint16_t)torn[i] << 8;
+      for (int bit = 0; bit < 8; bit++) {
+        crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+      }
+    }
+    torn[sizeof(torn) - 2] = (uint8_t)(crc & 0xFF);
+    torn[sizeof(torn) - 1] = (uint8_t)(crc >> 8);
+    CHECK(!workout_apply(torn, (uint16_t)sizeof(torn)));  // start guard alone rejects
+    CHECK(workout_count() == 2);
+  }
+  {
     WorkoutSession decoded;
     CHECK(workout_session_decode(0, &decoded));
     CHECK(decoded.type == 2);

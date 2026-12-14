@@ -1024,6 +1024,16 @@ test('watch blob: header, session bytes, and seven forecast rows', () => {
     [1, 1, 1110 & 0xff, 1110 >> 8, 9, 506 & 0xff, 506 >> 8, 118 & 0xff, 118 >> 8, 107]);
   assert.strictEqual(bytes.length, 2 + 10 + 7 * 6 + 2);
   assert.deepStrictEqual(bytes.slice(-8, -2), [5000 & 0xff, 5000 >> 8, 20, 0, 64, 0]);
+  const crcOf = (arr) => {
+    let crc = 0xFFFF;
+    for (const b of arr) {
+      crc ^= b << 8;
+      for (let bit = 0; bit < 8; bit++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+    return crc;
+  };
+  assert.strictEqual(bytes[bytes.length - 2] | (bytes[bytes.length - 1] << 8),
+    crcOf(bytes.slice(0, -2)), 'trailing CRC16-CCITT covers every preceding byte');
 });
 
 test('watch blob: sessions cap at 19 and fill 236 of the 240-byte maximum', () => {
@@ -1119,6 +1129,41 @@ test('forecast: the week rollup fills values.forecast and the watch blob', async
     assert.strictEqual(bytes.readUInt16LE(at), 1234);
     assert.strictEqual(bytes[at + 2], 30);
     assert.strictEqual(bytes[at + 4], 55);
+    const crcOf = (arr) => {
+      let crc = 0xFFFF;
+      for (const b of arr) {
+        crc ^= b << 8;
+        for (let bit = 0; bit < 8; bit++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+      }
+      return crc;
+    };
+    assert.strictEqual(bytes[bytes.length - 2] | (bytes[bytes.length - 1] << 8),
+      crcOf(bytes.slice(0, -2)), 'stored blob carries a valid trailing CRC');
+  } finally {
+    clearApi();
+  }
+});
+
+test('watch blob: a failed forecast fetch reuses the stored forecast rows', async () => {
+  global.localStorage = fakeStorage();
+  const now = new Date();
+  const seeded = health.parseForecast([null, null, null], now);
+  seeded[6].steps = 4321;
+  seeded[6].activeMinutes = 33;
+  seeded[6].avgHr = 58;
+  global.localStorage.setItem('gh.watchBlob', health.packWatchBlob([], seeded, now));
+  global.localStorage.setItem('gh.watchBlobDates', JSON.stringify(seeded.map((row) => row.date)));
+  mockApi((url) => String(url).includes('dailyRollUp') ? 500 : 0, null);
+  try {
+    const summary = await health.loadSummary('token', now.getTime(), health.normalizeSettings({}));
+    const got = summary.values.forecast.map((r) =>
+      ({ steps: r.steps, activeMinutes: r.activeMinutes, avgHr: r.avgHr }));
+    const want = seeded.map((r) => ({
+      steps: r.steps == null ? 0 : r.steps,
+      activeMinutes: r.activeMinutes == null ? 0 : r.activeMinutes,
+      avgHr: r.avgHr == null ? 0 : r.avgHr,
+    }));
+    assert.deepStrictEqual(got, want);
   } finally {
     clearApi();
   }

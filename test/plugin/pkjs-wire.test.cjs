@@ -1298,7 +1298,30 @@ test('pkjs: a synchronous throw from invokeAction becomes an error payload', () 
   assert.ok(payload.StatusDetail.includes('no plugin'));
 });
 
-test('pkjs: a refresh that never answers times out after forty-five seconds', () => {
+test('pkjs: a resolved {ok:false} invokeAction becomes an error payload', async () => {
+  const h = harness();
+  h.api.invokeAction = () => Promise.resolve({ ok: false });
+  h.start().data(FULL);
+  h.sent.length = 0;
+  h.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'error');
+});
+
+test('pkjs: a rejected invokeAction promise becomes an error payload', async () => {
+  const h = harness();
+  h.api.invokeAction = () => Promise.reject(new Error('plugin gone'));
+  h.start().data(FULL);
+  h.sent.length = 0;
+  h.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Status, 'error');
+  assert.ok(payload.StatusDetail.includes('plugin gone'));
+});
+
+test('pkjs: a refresh that never answers times out after three minutes', () => {
   let calls = 0;
   const h = harness();
   h.api.invokeAction = () => {
@@ -1679,6 +1702,40 @@ test('pkjs: the non-Aplite error replay fits the 1024-byte inbox', () => {
   assert.strictEqual(h.sent.length, 1);
   assert.ok('BatteryName' in h.sent[0], 'battery name rides the error replay');
   assert.ok(wireBytes(h.sent[0]) <= 1024, 'non-Aplite error payload fits: ' + wireBytes(h.sent[0]));
+});
+
+test('pkjs: the worst-case error replay fits both inboxes', () => {
+  const blob = blobHex([4, 19, ...new Array(190).fill(1), ...new Array(42).fill(2), 0, 0]);
+  const payloadData = { ...FULL,
+    source: { shortText: { text: 's'.repeat(20) } },
+    resting_source: { shortText: { text: 'r'.repeat(20) } },
+    battery_level: numeric(73),
+    battery_status: { shortText: { text: 'High' } },
+    battery_name: { shortText: { text: 'x'.repeat(20) } },
+    battery_sync: numeric(1733700000),
+  };
+  const plain = harness();
+  plain.store.set('gh.watchBlob', blob);
+  plain.start();
+  plain.data(payloadData);
+  plain.sent.length = 0;
+  plain.api.invokeAction = () => { throw { code: 'e'.repeat(50) }; };
+  plain.refresh();
+  assert.strictEqual(plain.sent.length, 1);
+  assert.ok('WatchBlob' in plain.sent[0] && 'BatteryName' in plain.sent[0]);
+  assert.ok(wireBytes(plain.sent[0]) <= 1024, 'worst-case error payload fits: ' + wireBytes(plain.sent[0]));
+
+  const classic = harness({ watchPlatform: 'aplite' });
+  classic.store.set('gh.watchBlob', blob);
+  classic.start();
+  classic.data(payloadData);
+  classic.sent.length = 0;
+  classic.api.invokeAction = () => { throw { code: 'e'.repeat(50) }; };
+  classic.refresh();
+  assert.ok(classic.sent.length >= 4, 'aplite error payload split into parts');
+  for (const part of classic.sent) {
+    assert.ok(wireBytes(part) <= 256, 'aplite error part fits: ' + wireBytes(part));
+  }
 });
 
 test('pkjs: a multibyte error detail truncates on a byte boundary', async () => {
