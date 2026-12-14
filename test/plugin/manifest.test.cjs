@@ -141,4 +141,11 @@ test('manifest: message key IDs stay where the watch expects them', () => {
     ['BatteryLevel', 'BatteryStatus', 'BatterySync', 'BatteryName', 'OverviewRows']);
   assert.strictEqual(keys[51], 'WatchBlob');
   assert.strictEqual(keys.length, 52);
+  // The host-harness stub must carry the same IDs, or health.c host tests drift silently.
+  const stub = fs.readFileSync(path.join(__dirname, '../c/stub/pebble.h'), 'utf8');
+  keys.forEach((name, index) => {
+    const m = stub.match(new RegExp('#define MESSAGE_KEY_' + name + '\\s+(\\d+)'));
+    assert.ok(m, 'stub defines MESSAGE_KEY_' + name);
+    assert.strictEqual(Number(m[1]), 10000 + index, 'stub MESSAGE_KEY_' + name + ' == 10000 + index');
+  });
 });

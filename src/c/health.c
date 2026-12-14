@@ -434,7 +434,7 @@ void health_init(void) {
 // the watch sends only tiny Request/Refresh flags. Opening runs before ui_init (see
 // main.c): after the window exists the open never returns on the Aplite emulator.
 void health_open_messages(void) {
-#if defined(PBL_PLATFORM_APLITE)
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   app_message_open(256, 636);
 #else
   app_message_open(1024, 128);
