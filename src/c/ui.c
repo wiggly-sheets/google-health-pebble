@@ -254,7 +254,6 @@ static GRect figure_layout(const char *text, Figure figure, GRect box, int icon_
   return GRect(box.origin.x + icon_w + gap, box.origin.y, box.size.w - icon_w - gap, box.size.h);
 }
 
-/** LECO figures shrink by one step for five digits, so 10000 steps still fit 144x168. */
 /** Headline digits. Each family keeps roughly the same apparent size across text settings. */
 static Figure number_figure(int digits, bool big) {
   (void)big;  // the text size setting drives the size, so families stay comparable
@@ -274,6 +273,7 @@ static Figure number_figure(int digits, bool big) {
   if (s_text == 0) {
     return (Figure){fonts_get_system_font(FONT_KEY_LECO_32_BOLD_NUMBERS), 40};
   }
+  // LECO figures shrink by one step for five digits, so 10000 steps still fit 144x168.
   if (digits >= 5) {
     return (Figure){fonts_get_system_font(FONT_KEY_LECO_36_BOLD_NUMBERS), 46};
   }
@@ -285,9 +285,9 @@ static Figure number_figure(int digits, bool big) {
 }
 
 /** "7h 32m" contains letters, so it needs a proportional face; LECO is digits only. */
-static Figure duration_figure(bool big, bool tight) {
+static Figure duration_figure(bool big) {
 #if CAP_LOOK
-  // Bitham has a proportional subset that suits "7h 32m"; Gothic bold is the fallback pair.
+  // The Bitham and Roboto subsets have no letters for "7h 32m"; Gothic bold is the fallback.
   if (s_font == 1) {
     // Bitham's proportional subset has no letters for "7h 32m"; Gothic bold keeps them legible.
     return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), big ? 34 : 32};
@@ -296,13 +296,11 @@ static Figure duration_figure(bool big, bool tight) {
     // Roboto's subset has digits but no letters, and "7h 32m" needs them.
     return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34};
   }
-  (void)tight;
   if (s_text == 0) {
     return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), 28};
   }
   return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), 34};
 #else
-  (void)tight;
   return (Figure){fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), big ? 34 : 32};
 #endif
 }
@@ -936,7 +934,6 @@ static int heart_cells(MetricCell *cells, bool big) {
   return count;
 }
 
-/** One overview row: muted label left, value right, shrunk a step before anything is dropped. */
 /** Icon types for an overview row: none, footprint, moon, or heart. */
 typedef void (*IconFn)(GContext *ctx, GPoint origin, int size, GColor colour, GColor background);
 #define ROW_ICON_NONE 0
@@ -946,6 +943,7 @@ typedef void (*IconFn)(GContext *ctx, GPoint origin, int size, GColor colour, GC
 #define ROW_ICON_ACTIVE 4
 #define ROW_ICON_CLOCK 5
 
+/** One overview row: muted label left, value right, shrunk a step before anything is dropped. */
 static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const char *label,
                         const char *value, const char *compact, int icon, int row_h) {
   // Names lead with the page icon so the rows read at a glance, not as a table of numbers.
@@ -1037,6 +1035,14 @@ static void draw_overview(GContext *ctx, Layout layout) {
   char rows[6];
   int want = overview_rows_on(rows);
   bool have_bar = summary->step_goal > 0 && summary->steps >= 0;
+#if defined(PBL_PLATFORM_APLITE)
+  have_bar = false;  // The bar compiles out on Aplite, so no space is reserved for it.
+#else
+  // The bar hangs off the Steps row, so only reserve its space when that row is on.
+  bool have_steps_row = false;
+  for (int i = 0; i < want; i++) have_steps_row = have_steps_row || rows[i] == 'S';
+  have_bar = have_bar && have_steps_row;
+#endif
   int bar_h = layout.big ? 6 : (layout.inner.size.h < 140 ? 3 : 4);
   int bar_gap = layout.big ? 8 : 4;
   // Compact text needs a 20 px row, so every fit test uses the same floor the row itself
@@ -1194,7 +1200,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
 #define HR_LABEL_H 14
 
 /** Today's hourly average bpm as a line; returns the height it used, 0 when it drew nothing. */
-static int draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
+static int draw_heart_graph(GContext *ctx, GRect box) {
   const Summary *summary = health_summary();
   // The curve belongs to the day it was accepted on. An older day would draw yesterday's line
   // under today's hour labels, so the bytes stay stored for the phone but are not drawn.
@@ -1283,7 +1289,6 @@ static int draw_heart_graph(GContext *ctx, Layout layout, GRect box) {
     previous = point;
     have_previous = true;
   }
-  (void)layout;
   return plot.size.h + HR_LABEL_H;
 }
 
@@ -1384,6 +1389,9 @@ static void draw_today(GContext *ctx, Layout layout) {
 
   // Drop the bar, then the goal line, before letting the grid hide a stat behind +N.
   bool show_bar = have_goal;
+#if defined(PBL_PLATFORM_APLITE)
+  show_bar = false;  // The bar compiles out on Aplite; keep the height for the grid.
+#endif
   int grid_top = y + goal_h + (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
   if (bottom - grid_top < need_rows * row_min) {
     show_bar = false;
@@ -1506,7 +1514,7 @@ static void draw_sleep(GContext *ctx, Layout layout) {
   } else {
     snprintf(text, sizeof(text), "--");
   }
-  Figure duration = duration_figure(layout.big, layout.tight);
+  Figure duration = duration_figure(layout.big);
   int icon = layout.big ? 24 : 18;
   int icon_gap = layout.big ? 6 : 4;
   GPoint icon_at;
@@ -1786,7 +1794,7 @@ static void draw_heart(GContext *ctx, Layout layout) {
   int free = grid_bottom - y;
   if (free < graph_h * 2) graph_h = free / 2;
   int graph_used = graph_h >= HR_LABEL_H + 10
-                       ? draw_heart_graph(ctx, layout, GRect(x, y, graph_w, graph_h))
+                       ? draw_heart_graph(ctx, GRect(x, y, graph_w, graph_h))
                        : 0;
   // Only the height actually drawn is taken from the grid.
   if (graph_used > 0) y += graph_used + (layout.big ? 6 : 4);
@@ -2119,11 +2127,9 @@ static void select_click(ClickRecognizerRef recognizer, void *context) {
   health_refresh();
 }
 
-#if CAP_WORKOUT_OVERLAY
 static void select_long_click(ClickRecognizerRef recognizer, void *context) {
   (void)overlay_handle_long_select();
 }
-#endif
 
 static void back_click(ClickRecognizerRef recognizer, void *context) {
   if (overlay_handle_key(BUTTON_ID_BACK, false)) return;
@@ -2143,9 +2149,7 @@ static void click_config(void *context) {
   window_single_click_subscribe(BUTTON_ID_DOWN, down_click);
   window_single_click_subscribe(BUTTON_ID_SELECT, select_click);
   window_single_click_subscribe(BUTTON_ID_BACK, back_click);
-#if CAP_WORKOUT_OVERLAY
   window_long_click_subscribe(BUTTON_ID_SELECT, 400, select_long_click, NULL);
-#endif
 }
 
 #if defined(PBL_TOUCH)

@@ -13,15 +13,11 @@
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 #define CAP_BATTERY 0
 #define CAP_LOOK 0
-#define CAP_OVERVIEW_ROWS 1
-#define CAP_WORKOUT_OVERLAY 1
 #define CAP_HEARTBEAT 0
 #define PAGE_ANIMATION 0
 #else
 #define CAP_BATTERY 1
 #define CAP_LOOK 1
-#define CAP_OVERVIEW_ROWS 1
-#define CAP_WORKOUT_OVERLAY 1
 #define CAP_HEARTBEAT 1
 #define PAGE_ANIMATION 1
 #endif

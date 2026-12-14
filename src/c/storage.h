@@ -14,7 +14,7 @@
 #define LIMIT_WEIGHT_G 500000
 #define LIMIT_FLOORS 10000
 #define LIMIT_MINUTES 1440   // a day of minutes: zones, sleep stages, active minutes
-#define LIMIT_TENTHS 1000    // SpO2, HRV, VO2 max, respiratory: tenths of a unit
+#define LIMIT_TENTHS 1000    // SpO2, VO2 max, respiratory: tenths of a unit (HRV is whole milliseconds)
 #define LIMIT_SKIN_TEMP 600
 #define LIMIT_SKIN_TEMP_LOW (-400)  // tenths of a degree Celsius; the -1 sentinel sits inside
 #define LIMIT_SKIN_DELTA 200

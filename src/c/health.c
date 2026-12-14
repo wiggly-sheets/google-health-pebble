@@ -150,6 +150,17 @@ static bool read_text(DictionaryIterator *iter, uint32_t key, char *dst, size_t 
   if (!tuple || !cstring_ok(tuple)) return false;
   if (max_len && strlen(tuple->value->cstring) > max_len) return false;
   snprintf(dst, size, "%s", tuple->value->cstring);
+  // A name longer than the buffer can end mid-character; drop the partial character so the
+  // stored bytes stay valid UTF-8.
+  size_t len = strlen(dst);
+  size_t lead = len;
+  while (lead > 0 && ((uint8_t)dst[lead - 1] & 0xC0) == 0x80) lead--;
+  if (lead > 0) {
+    uint8_t first = (uint8_t)dst[lead - 1];
+    size_t need = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : first >= 0xC0 ? 2 : 1;
+    if (need > len - (lead - 1)) len = lead - 1;
+  }
+  dst[len] = '\0';
   return true;
 }
 
@@ -197,6 +208,7 @@ static bool overview_changed(const char *before, const char *after) {
 }
 
 static void inbox_received(DictionaryIterator *iter, void *context) {
+  (void)context;
   int32_t value;
   bool touched = false;
   bool blob_touched = false;
@@ -412,6 +424,9 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
 }
 
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
+  (void)iter;
+  (void)reason;
+  (void)context;
   updating_clear();
   ui_redraw();
 }

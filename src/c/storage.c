@@ -211,15 +211,10 @@ void storage_sanitize(Summary *record) {
   if (record->battery_status > BATTERY_STATUS_RECONNECT) {
     record->battery_status = BATTERY_STATUS_UNKNOWN;
   }
-#if CAP_OVERVIEW_ROWS
   // An empty or repeating row set would blank the Overview, so a bad one falls back.
   if (!storage_valid_overview_rows(record->overview_rows)) {
     memcpy(record->overview_rows, STORE_DEFAULT_OVERVIEW, sizeof(STORE_DEFAULT_OVERVIEW));
   }
-#else
-  // Aplite draws the fixed default rows, so the stored set is reset rather than read.
-  memcpy(record->overview_rows, STORE_DEFAULT_OVERVIEW, sizeof(STORE_DEFAULT_OVERVIEW));
-#endif
 #if CAP_LOOK
   if (record->theme > 2) record->theme = 0;
   if (record->text_size > 2) record->text_size = 1;

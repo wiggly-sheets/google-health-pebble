@@ -6,8 +6,8 @@
 
 #include "ui.h"
 
-// The Workouts page: week summary on every platform; on platforms with CAP_WORKOUT_OVERLAY a
-// full-screen browser (session list, session detail, weekly forecast) over it. ui.c owns the
+// The Workouts page: week summary on every platform; a full-screen browser (session list,
+// session detail, weekly forecast) opens over it. ui.c owns the
 // window and routes keys; this module owns the overlay state and draws.
 //
 // Button routing returns true when the overlay consumed the press, so the caller can fall back
