@@ -1881,6 +1881,10 @@ static void page_update(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   Layout layout = layout_for(bounds);
   // An overlay owns the whole screen; the page keeps its header and dots for later.
+  if (overlay_is_forecast()) {  // TEMP T23 flat path
+    forecast_draw(ctx, layout);
+    return;
+  }
   if (overlay_is_open()) {
     overlay_draw(ctx, layout);
     return;

@@ -21,6 +21,7 @@ typedef enum {
 static OverlayKind s_overlay;
 static int s_sel;
 static int s_filter_day;  // -1 all sessions, else a day offset
+static char s_forecast_texts[WORKOUT_DAYS][32];  // TEMP T23
 
 static const char *WORKOUT_NAMES[] = {
     "", "Walk", "Run", "Bike", "Swim", "Hike", "Weights", "Yoga", "Workout",
@@ -283,7 +284,7 @@ static void draw_detail(GContext *ctx, Layout layout) {
 
 
 
-static void draw_forecast(GContext *ctx, Layout layout) {
+void forecast_draw(GContext *ctx, Layout layout) {  // TEMP T23 exported, called direct from page_update
   if (!workout_forecast()) return;
   GRect inner = layout.inner;
   int x = inner.origin.x;
@@ -298,16 +299,16 @@ static void draw_forecast(GContext *ctx, Layout layout) {
   if (row_h > layout.line_small + 6) row_h = layout.line_small + 6;
 
   for (int day = 0; day < WORKOUT_DAYS; day++) {
-    const uint8_t *row = forecast_row(day);
-    if (!row) break;
-    int steps = row[0] | (row[1] << 8);
-    int offset = WORKOUT_DAYS - 1 - day;
-    char label[16];
-    char text[32];
-    offset_label(offset, true, label, sizeof(label));
-    snprintf(text, sizeof(text), "%s  %d  %dm  %d", label, steps, row[2], row[3]);
     GRect box = GRect(x, y + day * row_h, w, row_h);
-    draw_row(ctx, box, text, small, day == s_sel);
+    if (day == s_sel) {
+      graphics_context_set_fill_color(ctx, ui_ink());
+      graphics_fill_rect(ctx, box, 3, GCornersAll);
+      graphics_context_set_text_color(ctx, ui_background_color());
+    } else {
+      graphics_context_set_text_color(ctx, ui_ink());
+    }
+    graphics_draw_text(ctx, s_forecast_texts[day], small, GRect(box.origin.x + 4, box.origin.y, box.size.w - 8, box.size.h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);  // TEMP T23 inline
   }
 }
 
@@ -320,11 +321,15 @@ void overlay_draw(GContext *ctx, Layout layout) {
       draw_detail(ctx, layout);
       break;
     case OVERLAY_FORECAST:
-      draw_forecast(ctx, layout);
+      forecast_draw(ctx, layout);
       break;
     default:
       break;
   }
+}
+
+bool overlay_is_forecast(void) {  // TEMP T23
+  return s_overlay == OVERLAY_FORECAST;
 }
 
 static void overlay_open_list(int day) {
@@ -427,6 +432,16 @@ bool overlay_handle_long_select(void) {
   if (!workout_forecast()) return false;
   // An empty count-0 blob (after disconnect) carries zero rows; no week to browse.
   if (workout_count() == 0 && !forecast_has_data()) return false;
+  {
+    const uint8_t *rows = workout_forecast();
+    for (int day = 0; day < WORKOUT_DAYS; day++) {
+      const uint8_t *row = rows + day * WORKOUT_FORECAST_ROW_BYTES;
+      int steps = row[0] | (row[1] << 8);
+      char label[16];
+      offset_label(WORKOUT_DAYS - 1 - day, true, label, sizeof(label));
+      snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s  %d  %dm  %d", label, steps, row[2], row[3]);
+    }
+  }  // TEMP T23 handler precompute
   s_overlay = OVERLAY_FORECAST;
   s_sel = WORKOUT_DAYS - 1;
   ui_redraw();

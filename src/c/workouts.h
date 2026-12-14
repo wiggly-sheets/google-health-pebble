@@ -22,6 +22,12 @@ bool overlay_is_open(void);
 /** Draws the browser; only meaningful while overlay_is_open(). */
 void overlay_draw(GContext *ctx, Layout layout);
 
+/** True while the weekly forecast covers the page. */
+bool overlay_is_forecast(void);
+
+/** Draws the weekly forecast directly (page_update bypasses overlay_draw for it). */
+void forecast_draw(GContext *ctx, Layout layout);
+
 /** Clears the browser state without redrawing (page change). */
 void overlay_reset(void);
 
