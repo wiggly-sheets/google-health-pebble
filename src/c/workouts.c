@@ -23,7 +23,7 @@ typedef enum {
 static OverlayKind s_overlay;
 static int s_sel;
 static int s_filter_day;  // -1 all sessions, else a day offset
-static char s_forecast_texts[WORKOUT_DAYS][32];
+static char s_forecast_texts[WORKOUT_DAYS][32];  // Own buffer, outside the storage blob/scratch union.
 static uint8_t s_forecast_cache[WORKOUT_FORECAST_BYTES];
 static int s_forecast_day = -1;
 

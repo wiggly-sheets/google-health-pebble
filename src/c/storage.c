@@ -291,10 +291,12 @@ static bool blob_valid(const uint8_t *bytes, uint16_t length) {
           length) {
     return false;
   }
-  // A torn write can pass the structural checks with a garbage day byte; reject the
-  // whole blob rather than show that session on the wrong day.
+  // A torn write can pass the structural checks with a garbage day byte or a start
+  // minute no clock shows; reject the whole blob rather than show it wrong.
   for (uint8_t i = 0; i < bytes[1]; i++) {
-    if (bytes[WORKOUT_HEADER_BYTES + (uint16_t)i * WORKOUT_RECORD_BYTES + 1] >= WORKOUT_DAYS) return false;
+    const uint8_t *record = bytes + WORKOUT_HEADER_BYTES + (uint16_t)i * WORKOUT_RECORD_BYTES;
+    if (record[1] >= WORKOUT_DAYS) return false;
+    if ((uint16_t)(record[2] | (record[3] << 8)) > 1439) return false;
   }
   return true;
 }
