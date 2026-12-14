@@ -70,7 +70,7 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
 4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
    terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today).
 5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
-   function, and the case in `canvas_update()`. `PAGE_COUNT` is the maximum; `page_count()`
+   function, and the case in `page_update()`. `PAGE_COUNT` is the maximum; `page_count()`
    reads the enabled length from `Summary.page_order`, and the dots and wrap-around use it.
 6. `src/config/index.html` — `PAGE_IDS` and `PAGE_LABELS` (the letters come from PKJS), and the page toggle in
    `renderPageList()`. Overview's toggle is locked on and it cannot be dragged or moved.
@@ -89,7 +89,7 @@ Pitfalls:
 ## Add a setting
 
 1. `src/plugin/index.js` — add the default and validation in `normalizeSettings()`, an encoder
-   next to `themeValue()` if the watch needs an index or a bit, and the name in
+   next to `unitsValue()` if the watch needs an index or a bit, and the name in
    `module.exports`.
 2. `src/pkjs/index.js` — add the same fallback in `readSettings()` and the encoded key in
    `settingsPayload()`, so a restart restores it.

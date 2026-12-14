@@ -201,7 +201,7 @@ Consequences:
 
 `apiRequest()` never rejects; it returns `{ok, status, json}` with status 0 when `fetch`
 threw. `errorCodeFor()` maps 401 to `AUTH_REQUIRED`, 429 to `RATE_LIMITED`, 0 to `OFFLINE`,
-and anything else to `UNKNOWN`.
+`PERMISSION_DENIED` passes through unchanged, and anything else to `UNKNOWN`.
 
 In `loadSummary()`, five requests form the core summary: steps, active-zone minutes, sleep,
 heart rate, and resting heart rate. Active-zone minutes and resting heart rate are skipped when
@@ -218,7 +218,7 @@ PKJS maps the code to the watch vocabulary: `AUTH_REQUIRED` and `DISCONNECTED` b
 `auth`; a code matching `NETWORK`, `OFFLINE` or `CONNECTION` becomes `offline`; everything
 else, including `PERMISSION_DENIED` and `RATE_LIMITED`, becomes `error`.
 `PERMISSION_DENIED` gets a friendly allow-Internet detail, other codes use the code as
-detail, and `PLUGIN_UNAVAILABLE` gets a readable detail line.
+detail, and `PLUGIN_UNAVAILABLE` gets a readable detail line. `UNSUPPORTED` gets the same update-the-app detail, `DISCONNECTED` gets 'Connect Google Health in the Pebble app', and `TIMEOUT` gets 'Refresh timed out, try again'.
 
 The watch then derives its own status: `auth`, `offline` and `error` override everything;
 otherwise a missing or older-than-15-minute `UpdatedAt` reads as stale, and only a recent

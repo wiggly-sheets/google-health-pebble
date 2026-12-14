@@ -109,6 +109,8 @@ google-health-pebble/
   test/
     plugin/  (*.test.cjs)
     c/       (host harnesses: storage-harness.c, health-harness.c, run-storage-tests.cjs, stub/pebble.h)
+    fixtures/ (*.json)
+  tools/      (byo-token.mjs, spike.mjs)
   README.md
 ```
 
