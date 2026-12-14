@@ -40,7 +40,7 @@ The settings page (Pebble app → Pebble Health Connect) controls:
 - **Daily step goal** — also used to colour the progress bar: red under 34%, orange under 67%, green at or above, on colour watches.
 - **Hourly activity goal** — hours today with 250+ steps to reach, 1 to 24, 9 by default.
 
-Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A change to what the plugin fetches, the heart-rate device or the enabled metrics, drops the cached summary; a display-only change only refreshes the watch.
+Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A change to what the plugin fetches (fetch-gated metrics only; sleep stages, sleep awake and exercise days are always fetched), the heart-rate device or the enabled metrics, drops the cached summary; a display-only change only refreshes the watch.
 
 ## Screenshots
 

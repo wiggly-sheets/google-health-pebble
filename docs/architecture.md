@@ -120,10 +120,10 @@ Rules:
   reading arrives. PKJS sends them alone when it has no cached data.
 - Size budget: `health_open_messages()` opens AppMessage before the window is created
   (opening after the window push hangs on Aplite). Other watches ask for a 1024-byte inbox
-  and 128-byte outbox; Aplite asks for 256 bytes inbox and 636 bytes outbox (the guaranteed
-  minima are 124/636), and PKJS splits Aplite payloads into quarters plus the `WatchBlob` as
+  and 128-byte outbox; Aplite asks for 256 bytes inbox and 128 bytes outbox (the SDK guarantees a 124-byte inbox
+  and 636-byte outbox; the watch sends only one-int flags, so 128 suffice), and PKJS splits Aplite payloads into quarters plus the `WatchBlob` as
   its own message (a plugin test asserts every part fits 256 bytes). The open result is checked and an `inbox_dropped` handler marks the status so a too-big update never fails silently. The worst single payload (52 declared keys; ~50 in
-  the worst inbound message, plus a 234-byte `WatchBlob`) is ~910 bytes on the error-replay
+  the worst inbound message, plus a 236-byte `WatchBlob`) is ~910 bytes on the error-replay
   path (~863 bytes on the data path), inside the 1024 ask.
 - `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Aplite compiles the Battery page out, so `B` is dropped for it. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
