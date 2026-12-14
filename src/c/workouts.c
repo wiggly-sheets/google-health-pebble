@@ -75,6 +75,12 @@ static void offset_label(int offset, bool short_form, char *out, size_t size) {
   }
   time_t now = time(NULL);
   struct tm *local = localtime(&now);
+  if (short_form && local) {
+    // Weekday by table: no mktime/strftime needed for the short form (DST cannot change a weekday count).
+    static const char *const days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    snprintf(out, size, "%s", days[(local->tm_wday - offset + 7) % 7]);
+    return;
+  }
   if (local) {
     struct tm day = *local;
     day.tm_mday -= offset;
@@ -266,11 +272,13 @@ static void draw_detail(GContext *ctx, Layout layout) {
     snprintf(kcal, sizeof(kcal), "%d", session_calories(record));
     y = kv_line(ctx, layout, x, y, w, small, "Calories", kcal);
   }
+#if !PBL_PLATFORM_APLITE
   if (session_hr(record) > 0) {
     char hr[16];
     snprintf(hr, sizeof(hr), "%d bpm", session_hr(record));
     kv_line(ctx, layout, x, y, w, small, "Avg HR", hr);
   }
+#endif
 }
 
 

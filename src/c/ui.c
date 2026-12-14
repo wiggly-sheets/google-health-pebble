@@ -429,8 +429,15 @@ static void draw_status_alert(GContext *ctx, Layout layout, GRect box, const cha
   GSize size = graphics_text_layout_get_content_size(
       text, font, GRect(0, 0, 2000, box.size.h), GTextOverflowModeTrailingEllipsis,
       GTextAlignmentCenter);
+#if PBL_PLATFORM_APLITE
+  /* No glyph on Aplite: the inverted bar alone carries the alert, and omitting the icon
+     lets icons_draw_warning (and its rows) drop out of the segment entirely. */
+  int icon = 0;
+  int gap = 0;
+#else
   int icon = layout.big ? 18 : 16;
   int gap = 4;
+#endif
   int pad = layout.big ? 8 : 6;
   int total = pad * 2 + icon + gap + size.w;
   if (total > box.size.w) pad = 3;
@@ -441,8 +448,10 @@ static void draw_status_alert(GContext *ctx, Layout layout, GRect box, const cha
   int height = box.size.h > 2 ? box.size.h - 2 : box.size.h;
   graphics_context_set_fill_color(ctx, s_ink);
   graphics_fill_rect(ctx, GRect(x, top, total, height), 4, GCornersAll);
+#if !PBL_PLATFORM_APLITE
   icons_draw_warning(ctx, GPoint(x + pad, box.origin.y + (box.size.h - icon) / 2), icon,
                      s_background, s_ink);
+#endif
   graphics_context_set_text_color(ctx, s_background);
   graphics_draw_text(ctx, text, font,
                      GRect(x + pad + icon + gap, box.origin.y, total - pad - icon - gap, box.size.h),
@@ -465,6 +474,7 @@ static void join2(char *dst, size_t size, const char *a, const char *sep, const 
   }
 }
 
+#if !PBL_PLATFORM_APLITE
 /** Fills one footer line when it fits; otherwise the caller stacks the two halves. */
 static bool footer_try_line(Layout layout, char *out, size_t size, const char *updated) {
   GFont font = small_font(layout.big);
@@ -474,17 +484,25 @@ static bool footer_try_line(Layout layout, char *out, size_t size, const char *u
       out, font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
   return fit.w <= layout.inner.size.w;
 }
+#endif
 
 static bool footer_line_text(Layout layout, char *out, size_t size) {
   char updated[32];
   format_updated(updated, sizeof(updated));
   if (status_is_alert()) return false;  // drawn as a highlighted bar with the age above
+#if PBL_PLATFORM_APLITE
+  // No measuring on Aplite: the draw peak does not fit next to the message
+  // buffers. The single line ellipsizes in its box when it is too wide.
+  snprintf(out, size, "%s \xC2\xB7 %s", updated, status_line_text(layout));
+  return true;
+#else
   if (footer_try_line(layout, out, size, updated)) return true;
   // A second line costs a grid row, so the age is the first thing to go on narrow screens.
   format_updated_ex(updated, sizeof(updated), false);
   if (footer_try_line(layout, out, size, updated)) return true;
   // Still too wide: drop the word, keep the clock and the status.
   return footer_try_line(layout, out, size, updated + 8);
+#endif
 }
 
 static void draw_header(GContext *ctx, Layout layout) {
@@ -945,11 +963,13 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   // A short row cannot hold the large font, so the row height picks the type size.
   GFont label_font = row_h >= 24 ? small_font(layout.big) : fonts_get_system_font(FONT_KEY_GOTHIC_14);
   GFont value_font = body_font(layout.big, layout.tight);
+#if !PBL_PLATFORM_APLITE
   if (row_h < 20) {
     value_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   } else if (row_h < 26) {
     value_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   }
+#endif
   GSize name = graphics_text_layout_get_content_size(
       label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
   GSize number = graphics_text_layout_get_content_size(
@@ -1075,6 +1095,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
         }
         join2(value, sizeof(value), steps, " / ", goal);
         snprintf(compact, sizeof(compact), "%s", steps);
+#if !PBL_PLATFORM_APLITE
         if (metric_on(METRIC_DISTANCE) && summary->distance_m >= 0) {
           char distance[16];
           // The unit stays even on small screens: "8234 · 3.2" does not say the unit.
@@ -1088,12 +1109,15 @@ static void draw_overview(GContext *ctx, Layout layout) {
             snprintf(value, sizeof(value), "%s", compact);
           }
         }
+#endif
         y = overview_row(ctx, layout, x, w, y, "Steps", value, compact, ROW_ICON_STEPS, row_h);
+#if !PBL_PLATFORM_APLITE
         if (have_bar) {
           draw_progress(ctx, GRect(x, y + 2, w, bar_h),
                         (int)(summary->steps * 100 / summary->step_goal));
           y += bar_h + bar_gap;
         }
+#endif
         break;
       }
       case 'L': {
@@ -1378,7 +1402,9 @@ static void draw_today(GContext *ctx, Layout layout) {
     int percent = (int)(summary->steps * 100 / summary->step_goal);
     if (percent > 100) percent = 100;
     if (percent < 0) percent = 0;
+#if !PBL_PLATFORM_APLITE
     draw_progress(ctx, GRect(x + w / 6, y + goal_h + 2, w - w / 3, bar_h), percent);
+#endif
   }
 
   draw_grid(ctx, layout, x, w, grid_top, bottom, cells, count);
@@ -1424,8 +1450,13 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
         graphics_context_set_fill_color(ctx, s_ink);
         graphics_fill_rect(ctx, segment, 0, GCornerNone);
         break;
-      case 1:  // DEEP: hatched
+      case 1:  // DEEP: hatched (solid on Aplite, legend letters carry the label)
+#if PBL_PLATFORM_APLITE
+        graphics_context_set_fill_color(ctx, s_ink);
+        graphics_fill_rect(ctx, segment, 0, GCornerNone);
+#else
         fill_hatch(ctx, segment);
+#endif
         break;
       case 2:  // REM: outlined
         graphics_draw_rect(ctx, segment);
@@ -1669,10 +1700,20 @@ static void draw_heart(GContext *ctx, Layout layout) {
     format_number(number, sizeof(number), summary->latest_heart_rate, false);
     Figure value = number_figure(3, layout.big);
     GFont unit_font = small_font(layout.big);
-    int icon = (layout.big ? 24 : 18) + (s_beat_big ? (layout.big ? 6 : 5) : 0);
+    int icon_base = layout.big ? 24 : 18;
+    int icon_grow = layout.big ? 6 : 5;
+    int icon = icon_base + (s_beat_big ? icon_grow : 0);
     // Layout reserves the full-grown icon width always; the pulse animates inside
     // that fixed slot, so the figure and unit never shift with the beat.
-    int icon_max = layout.big ? 30 : 23;
+#if PBL_PLATFORM_APLITE
+    // The mask glyph draws 14 px (size < 23) or 28 px (scale 2), not the nominal
+    // size; layout reserves and centres the drawn width (see icons.c).
+    int icon_drawn = icon >= 23 ? 28 : 14;
+    int icon_max = 28;
+#else
+    int icon_drawn = icon;
+    int icon_max = icon_base + icon_grow;
+#endif
     int icon_gap = layout.big ? 6 : 4;
     int unit_gap = 4;
     // The figure and its unit are one group, centred as a whole, with the heart beside it.
@@ -1681,12 +1722,12 @@ static void draw_heart(GContext *ctx, Layout layout) {
     int group_w = figure_size.w + unit_gap + unit_size.w;
     int group_x = x + (w - group_w) / 2;
     GPoint icon_at;
-    icon_at.y = y + (value.height - icon) / 2;
+    icon_at.y = y + (value.height - icon_drawn) / 2;
     if (group_x - icon_max - icon_gap >= x + 2) {
-      icon_at.x = group_x - icon_max - icon_gap + (icon_max - icon) / 2;
+      icon_at.x = group_x - icon_max - icon_gap + (icon_max - icon_drawn) / 2;
     } else {
       // A wide figure needs the whole line, so the group centres in what the icon leaves.
-      icon_at.x = x + 2 + (icon_max - icon) / 2;
+      icon_at.x = x + 2 + (icon_max - icon_drawn) / 2;
       group_x = x + icon_max + icon_gap + (w - icon_max - icon_gap - group_w) / 2;
     }
     icons_draw_heart(ctx, icon_at, icon, s_muted, s_background);
