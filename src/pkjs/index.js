@@ -139,6 +139,7 @@ function persist(payload) {
 /** Error payloads merge the cached metrics; with no cache they would be all-missing and
  * blank the watch's stored numbers, so skip persisting and let sendLast send settings only. */
 function persistError(err) {
+  forgetRemovedCache();
   if (!last) return;
   persist(errorPayload(err));
 }
@@ -272,8 +273,8 @@ function metricsMask(metrics) {
   return mask;
 }
 
-/** PageOrder, Flags, Theme, Accent, Swipe and Tap go with every message, so a restart
- *  restores them. */
+/** PageOrder, Flags, Theme, Accent, Swipe, Tap, TextSize, Font, Units, OverviewRows and
+ *  EnabledMask go with every message, so a restart restores them. */
 function settingsPayload() {
   var settings = readSettings();
   var order = 'O';
@@ -533,7 +534,7 @@ function settle(ticket, key, ok) {
 function deliver(payload, ticket, retry, key, after) {
   try {
     Pebble.sendAppMessage(payload, function () {
-      // Follow-ups (the Aplite payload parts and workout blob) go only once the last send landed.
+      // Follow-ups (the Aplite payload parts and workout blob) go only once the previous part landed.
       // The dedupe state settles only after the final part lands: recording the full payload
       // after an early part would count a half-delivered update as sent.
       if (after && after.length && ticket === seq) {

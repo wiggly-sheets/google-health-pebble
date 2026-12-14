@@ -445,7 +445,10 @@ function cacheWrite(key, value, now, stale) {
   } catch (e) {}
 }
 
-function cacheWriteUnlessNewer(key, value, now, stale) {
+var settingsRev = 0;
+
+function cacheWriteUnlessNewer(key, value, now, stale, rev) {
+  if (rev !== undefined && rev !== settingsRev) return;
   try {
     var existing = JSON.parse(localStorage.getItem(key));
     if (existing && existing.value && typeof existing.value.updatedAtMs === 'number' &&
@@ -617,10 +620,10 @@ async function readTokenBundle(epoch) {
   if (stored.accessToken || stored.brokerRefresh) return stored;
   if (accountEpoch() !== epoch) return stored;
   var legacy = emptyBundle();
-  try {
-    legacy.accessToken = await secureItem(LEGACY_TOKEN_KEY);
-    legacy.brokerRefresh = await secureItem(LEGACY_BROKER_KEY);
-  } catch (e) {}
+  var accessOk = false;
+  var brokerOk = false;
+  try { legacy.accessToken = await secureItem(LEGACY_TOKEN_KEY); accessOk = true; } catch (e) {}
+  try { legacy.brokerRefresh = await secureItem(LEGACY_BROKER_KEY); brokerOk = true; } catch (e) {}
   var legacyExpires = 0;
   try { legacyExpires = Number(localStorage.getItem(LEGACY_EXPIRES_KEY) || 0); } catch (e) {}
   if (isFinite(legacyExpires) && legacyExpires > 0) legacy.expiresAt = legacyExpires;
@@ -2344,8 +2347,12 @@ function envelope(properties) {
 }
 
 function stepGoal() {
-  var goal = Number(localStorage.getItem(GOAL_KEY));
-  return Number.isSafeInteger(goal) && goal >= MIN_GOAL && goal <= MAX_GOAL ? goal : DEFAULT_GOAL;
+  try {
+    var goal = Number(localStorage.getItem(GOAL_KEY));
+    return Number.isSafeInteger(goal) && goal >= MIN_GOAL && goal <= MAX_GOAL ? goal : DEFAULT_GOAL;
+  } catch (e) {
+    return DEFAULT_GOAL;
+  }
 }
 
 function summaryText(values) {
@@ -2364,6 +2371,7 @@ if (typeof Pebble !== 'undefined') {
   Pebble.registerSourceHandler(async function (request, respond) {
     // Everything below may write account state; the account must still be this one then.
     var startEpoch = accountEpoch();
+    var revAtStart = settingsRev;
     var token = '';
     try {
       token = await ensureAccessToken();
@@ -2406,7 +2414,7 @@ if (typeof Pebble !== 'undefined') {
       var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok',
         now, settings.activeHoursGoal, units);
       // Partial summaries are cached too, so a manual refresh is not repeated per cycle.
-      cacheWriteUnlessNewer(key, { values: summary.values, updatedAtMs: now }, now, summary.stale);
+      cacheWriteUnlessNewer(key, { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
       respond.data(envelope(properties));
     } catch (error) {
       respond.error((error && error.code) || 'UNKNOWN');
@@ -2419,6 +2427,7 @@ if (typeof Pebble !== 'undefined') {
       return;
     }
     var startEpoch = accountEpoch();
+    var revAtStart = settingsRev;
     var token = '';
     try {
       token = await ensureAccessToken();
@@ -2521,9 +2530,9 @@ if (typeof Pebble !== 'undefined') {
         await holdTokenBundle(claimedEpoch, priorBundle);
         var switchEpoch = 0;
         try {
-          // The authorize waits on the user and has no timeout, so it runs outside the lock:
+          // The authorize waits on the user, so it runs outside the lock (bounded at 120s):
           // a disconnect must never queue behind it. Nothing is replaced until the lock is held.
-          var authorized = await Pebble.oauth.authorize(OAUTH_SLUG);
+          var authorized = await withTimeout(Pebble.oauth.authorize(OAUTH_SLUG), 120000);
           await withTokenLock(async function () {
             // Another instance may have connected or disconnected while the user decided.
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
@@ -2797,6 +2806,7 @@ if (typeof Pebble !== 'undefined') {
         // Only a change to what the plugin fetches needs the cache dropped; a display-only
         // setting must not cost a fresh API round.
         if (needsRefetch(before, saved)) clearCache();
+        settingsRev += 1;
         // Display-only changes still have to reach the watch now, not in 300 seconds.
         Pebble.refreshSources([SOURCE]);
         respond({ ok: true, settings: saved });

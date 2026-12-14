@@ -605,9 +605,9 @@
       ('connected' in data || 'expiresAt' in data || 'stepGoal' in data);
   }
 
-  /** A disconnect drops the phone copy unless the plugin reported a failure. */
+  /** A disconnect drops the phone copy; an error reply suppresses the clear only while still connected. */
   function disconnectNeedsClear(reply) {
-    return !reply || !reply.error;
+    return !reply || !reply.error || reply.connected === false;
   }
 
   /** True only for a reply that says this sign-in connected the account. */
@@ -1319,7 +1319,7 @@
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(function () {
         reject(new Error('No reply from the plugin.'));
-      }, timeoutMs || 15000);
+      }, timeoutMs || 90000);
       pending.then(function (reply) {
         clearTimeout(timer);
         resolve(reply);
@@ -1563,7 +1563,7 @@
     connectCustomBtn.textContent = 'Checking credentials...';
     setState('Connecting...', 'Checking your custom OAuth client with Google.');
     send({ type: 'connectCustom', clientId: clientId, clientSecret: clientSecret,
-      refreshToken: refreshToken }, 60000).then(function (reply) {
+      refreshToken: refreshToken }, 180000).then(function (reply) {
       var wasPendingCustom = connectPending;
       connectPending = false;
       // Secrets are not kept in the page once the plugin has them.
