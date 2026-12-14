@@ -82,13 +82,18 @@ void app_message_register_outbox_failed(AppMessageOutboxFailedCallback callback)
 
 void app_message_deregister_callbacks(void) {}
 
+static bool g_fail_outbox_begin;
+static bool g_fail_outbox_send;
+
 AppMessageResult app_message_outbox_begin(DictionaryIterator **iterator) {
   static DictionaryIterator outbox;
+  if (g_fail_outbox_begin) return APP_MSG_BUSY;
   *iterator = &outbox;
   return APP_MSG_OK;
 }
 
 AppMessageResult app_message_outbox_send(void) {
+  if (g_fail_outbox_send) return APP_MSG_BUSY;
   return APP_MSG_OK;
 }
 
@@ -180,6 +185,39 @@ static void fm_bytes(const uint32_t key, uint8_t *data, const uint16_t length) {
   tuple_count++;
 }
 
+static void fm_uint(const uint32_t key, const uint32_t value) {
+  Tuple *tuple = &tuples[tuple_count];
+  TupleValue *val = &values[tuple_count];
+  val->uint32 = value;
+  tuple->key = key;
+  tuple->type = TUPLE_UINT;
+  tuple->length = 4;
+  tuple->value = val;
+  tuple_count++;
+}
+
+static void fm_raw(const uint32_t key, const TupleType type, const uint16_t length, const int32_t value) {
+  Tuple *tuple = &tuples[tuple_count];
+  TupleValue *val = &values[tuple_count];
+  val->int32 = value;
+  tuple->key = key;
+  tuple->type = type;
+  tuple->length = length;
+  tuple->value = val;
+  tuple_count++;
+}
+
+static void fm_str_raw(const uint32_t key, char *value, const uint16_t length) {
+  Tuple *tuple = &tuples[tuple_count];
+  TupleValue *val = &values[tuple_count];
+  val->cstring = value;
+  tuple->key = key;
+  tuple->type = TUPLE_CSTRING;
+  tuple->length = length;
+  tuple->value = val;
+  tuple_count++;
+}
+
 static void deliver(void) {
   DictionaryIterator iter = {tuples, (uint16_t)tuple_count, 0};
   g_inbox(&iter, g_inbox_context);
@@ -259,6 +297,19 @@ int main(void) {
   fm_str(MESSAGE_KEY_Status, "ok");
   deliver();
   CHECK(health_summary()->series_day == -1);
+
+  /* Stale status still claims the series day; series alone does not. */
+  fm_reset();
+  fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
+  fm_int(MESSAGE_KEY_UpdatedAt, day1);
+  fm_str(MESSAGE_KEY_Status, "stale");
+  deliver();
+  CHECK(s_summary.series_day == storage_day_index(day1));
+  int stamped = s_summary.series_day;
+  fm_reset();
+  fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
+  deliver();
+  CHECK(s_summary.series_day == stamped);
 
   /* S5: error detail shows, then a healthy status clears it. */
   fm_reset();
@@ -502,6 +553,14 @@ int main(void) {
   deliver();
   CHECK(health_summary()->battery_status == BATTERY_STATUS_RECONNECT);
   fm_reset();
+  fm_str(MESSAGE_KEY_BatteryStatus, "Low");
+  deliver();
+  CHECK(health_summary()->battery_status == BATTERY_STATUS_LOW);
+  fm_reset();
+  fm_str(MESSAGE_KEY_BatteryStatus, "Empty");
+  deliver();
+  CHECK(health_summary()->battery_status == BATTERY_STATUS_EMPTY);
+  fm_reset();
   fm_str(MESSAGE_KEY_BatteryName, "12345678901234567890");
   deliver();
   CHECK(strcmp(health_summary()->battery_name, "12345678901234567890") == 0);
@@ -523,6 +582,74 @@ int main(void) {
   fm_str(MESSAGE_KEY_Status, "error");
   deliver();
   CHECK(strcmp(health_status_text(), "Error") == 0);
+
+  /* Outbox failure paths: begin/send refusal clears updating. */
+  g_fail_outbox_begin = true;
+  health_refresh();
+  CHECK(!health_is_updating());
+  g_fail_outbox_begin = false;
+  g_fail_outbox_send = true;
+  health_refresh();
+  CHECK(!health_is_updating());
+  g_fail_outbox_send = false;
+  health_refresh();
+  CHECK(health_is_updating());
+  if (g_outbox_failed) g_outbox_failed(NULL, APP_MSG_OK, NULL);
+  CHECK(!health_is_updating());
+
+  /* Tuple type/length gates on numeric fields. */
+  fm_reset();
+  fm_uint(MESSAGE_KEY_Steps, 777);
+  deliver();
+  CHECK(s_summary.steps == 777);
+  fm_reset();
+  fm_raw(MESSAGE_KEY_Steps, TUPLE_INT, 2, 555);
+  deliver();
+  CHECK(s_summary.steps == 777);
+  fm_reset();
+  fm_raw(MESSAGE_KEY_Steps, TUPLE_CSTRING, 4, 555);
+  deliver();
+  CHECK(s_summary.steps == 777);
+
+  /* Unterminated cstring rejected; partial UTF-8 char dropped. */
+  fm_reset();
+  fm_str(MESSAGE_KEY_Source, "Fitbit");
+  deliver();
+  char garbage[9] = {'G', 'a', 'r', 'b', 'a', 'g', 'e', '!', 'X'};
+  fm_reset();
+  fm_str_raw(MESSAGE_KEY_Source, garbage, 8);
+  deliver();
+  CHECK(strcmp(s_summary.source, "Fitbit") == 0);
+  char long_source[23];
+  memset(long_source, 'A', 19);
+  long_source[19] = (char)0xC3;
+  long_source[20] = (char)0xA9;
+  long_source[21] = 'B';
+  long_source[22] = '\0';
+  fm_reset();
+  fm_str(MESSAGE_KEY_Source, long_source);
+  deliver();
+  CHECK(strlen(s_summary.source) == 19);
+
+  /* HeartSeries longer than the buffer keeps the first 24 bytes. */
+  uint8_t series30[30];
+  for (int i = 0; i < 30; i++) series30[i] = (uint8_t)(100 + i);
+  fm_reset();
+  fm_bytes(MESSAGE_KEY_HeartSeries, series30, 30);
+  deliver();
+  CHECK(s_summary.heart_series[0] == 100 && s_summary.heart_series[23] == 123);
+
+  /* Stale by age, then fresh again. */
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)(time(NULL) - 3600));
+  fm_str(MESSAGE_KEY_Status, "ok");
+  deliver();
+  CHECK(health_status() == HEALTH_STALE);
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "ok");
+  deliver();
+  CHECK(health_status() == HEALTH_OK);
 
   if (failures) {
     printf("health harness: %d failure(s)\n", failures);

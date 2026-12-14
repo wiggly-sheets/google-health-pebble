@@ -124,6 +124,7 @@ function harness(options = {}) {
   vm.runInContext(SOURCE, context, { filename: 'pkjs/index.js' });
 
   const h = {
+    get subscription() { return subscription; },
     api,
     sent,
     delivered,
@@ -696,7 +697,7 @@ test('pkjs: on Aplite coupled keys share one part and the blob rides last alone'
 
 /** Modeled AppMessage wire size: per tuple, a 7-byte header (key, type, length) plus the value. */
 function wireBytes(part) {
-  let total = 0;
+  let total = 1;  // dictionary header byte
   for (const value of Object.values(part)) {
     total += 7;
     if (typeof value === 'number') total += 4;
@@ -727,7 +728,7 @@ test('pkjs: Aplite parts fit with longest names and a full-size blob', () => {
   assert.ok(h.sent.length >= 4, 'the payload splits into quarters plus the blob');
   const blobPart = h.sent[h.sent.length - 1];
   assert.deepStrictEqual(Object.keys(blobPart), ['WatchBlob']);
-  assert.strictEqual(wireBytes(blobPart), 7 + 240, 'blob part carries the full 240 bytes');
+  assert.strictEqual(wireBytes(blobPart), 1 + 7 + 240, 'blob part carries the full 240 bytes');
   for (const part of h.sent) assert.ok(wireBytes(part) <= 256, 'part fits: ' + wireBytes(part));
 });
 
@@ -1470,4 +1471,39 @@ test('pkjs: a battery-only payload leaves the other readings unavailable', () =>
   assert.strictEqual(payload.BatteryLevel, 63);
   assert.strictEqual(payload.Steps, -1);
   assert.strictEqual(payload.UpdatedAt, 0);
+});
+
+test('pkjs: subscribes to googlehealth/summary on the plugin UUID', () => {
+  const h = harness();
+  h.ready();
+  assert.strictEqual(h.subscription.category, 'googlehealth');
+  assert.strictEqual(h.subscription.item, 'summary');
+  assert.strictEqual(h.subscription.plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
+});
+
+test('pkjs-wire: C defaults agree with the JS literals', () => {
+  const storageH = fs.readFileSync(path.join(__dirname, '../../src/c/storage.h'), 'utf8');
+  const capsH = fs.readFileSync(path.join(__dirname, '../../src/c/caps.h'), 'utf8');
+  const num = (name, source) => {
+    const m = source.match(new RegExp('#define\\s+' + name + '\\s+(0x[0-9A-Fa-f]+|\\d+)'));
+    assert.ok(m, name);
+    return parseInt(m[1], 0);
+  };
+  const str = (name, source) => {
+    const m = source.match(new RegExp('#define\\s+' + name + '\\s+"([^"]+)"'));
+    assert.ok(m, name);
+    return m[1];
+  };
+  assert.strictEqual(str('STORE_DEFAULT_ORDER', storageH), 'OTSHBW');
+  assert.strictEqual(num('STORE_DEFAULT_FLAGS', storageH), 15);
+  assert.strictEqual(str('STORE_DEFAULT_OVERVIEW', storageH), 'SLHAUF');
+  assert.strictEqual(num('STORE_DEFAULT_ACTIVE_HOURS_GOAL', storageH), 9);
+  assert.strictEqual(num('STORE_VERSION', storageH), 17);
+  assert.strictEqual(num('WORKOUT_MAX', storageH), 240);
+  assert.strictEqual(num('WORKOUT_DAYS', storageH), 7);
+  assert.strictEqual(num('WORKOUT_RECORD_BYTES', storageH), 10);
+  assert.strictEqual(num('WORKOUT_FORECAST_ROW_BYTES', storageH), 4);
+  const capsOrder = capsH.match(/#define CAP_PAGE_ORDER "([^"]+)"/);
+  assert.ok(capsOrder, 'CAP_PAGE_ORDER aplite literal');
+  assert.strictEqual(capsOrder[1], 'OTSHW');
 });

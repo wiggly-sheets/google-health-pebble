@@ -40,7 +40,10 @@ int persist_read_data(uint32_t key, void *buffer, size_t buffer_size) {
   return slot->size;
 }
 
+static bool g_fail_workout_write;
+
 int persist_write_data(uint32_t key, const void *data, size_t data_size) {
+  if (g_fail_workout_write && key == WORKOUT_KEY) return -1;
   Slot *slot = slot_for(key);
   if (!slot || data_size > sizeof(slot->data)) return -1;
   memcpy(slot->data, data, data_size);
@@ -518,6 +521,14 @@ static void check_blob(void) {
   CHECK(workout_apply(empty, (uint16_t)sizeof(empty)));
   CHECK(workout_count() == 0);
   CHECK(workout_forecast() != NULL);
+  storage_scratch();
+  workout_load();
+  CHECK(workout_count() == 0);
+
+  /* Persist-write failure: apply reports false and nothing is kept. */
+  g_fail_workout_write = true;
+  CHECK(!workout_apply(blob, (uint16_t)sizeof(blob)));
+  g_fail_workout_write = false;
   storage_scratch();
   workout_load();
   CHECK(workout_count() == 0);
