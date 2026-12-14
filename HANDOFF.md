@@ -565,7 +565,7 @@ The Google token endpoint and Health API reflect the request origin in CORS head
 
 Use two cache layers:
 
-1. **Phone plugin cache** — short-lived, keyed by data type and local date. Default TTL is five minutes. A manual refresh bypasses the TTL.
+1. **Phone plugin cache** — short-lived, keyed by local date and heart device. Default TTL is five minutes. A manual refresh bypasses the TTL.
 2. **Watch persistent cache** — last good summary, with its fetch timestamp. This is what the watch shows when the phone is unreachable or the plugin is not ready.
 
 Behavior:
