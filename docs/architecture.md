@@ -26,11 +26,11 @@ happens to publish the same source.
 
 ## Data flow
 
-1. `main()` runs `health_init()` then `ui_init()`, subscribes a minute tick, and calls
+1. `main()` runs `health_init()`, `health_open_messages()`, then `ui_init()`, subscribes a minute tick in `ui.c`, and calls
    `health_request()`.
 2. `health_init()` resets the summary, loads the stored record, and registers the inbox and
    outbox-failed handlers; `health_open_messages()` then opens AppMessage (1024-byte inbox,
-   128-byte outbox; 256/636 on Aplite) before the window is created.
+   128-byte outbox; 256/128 on Aplite) before the window is created.
 3. `health_request()` sends `{Request: 1}`.
 4. PKJS on `ready` sends its last payload and subscribes to source `googlehealth/summary` for
    the app's own plugin UUID, listing every property it wants.

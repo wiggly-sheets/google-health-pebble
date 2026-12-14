@@ -13,7 +13,7 @@ the three zone fields into a total and also publishes the split.
 
 **AppMessage** — The watch-to-phone message channel. Both sides use declared keys, not JSON.
 
-**battery page** — The fifth watch page: paired tracker name, charge percent, a High, Medium,
+**battery page** — The watch page for the paired tracker: paired tracker name, charge percent, a High, Medium,
 Low, Empty or Reconnect word, the last sync time, and a fill coloured red at 20% or below,
 orange at 50% or below, green above. It reads `GET /v4/users/me/pairedDevices`, an optional
 request that never marks the summary stale.
