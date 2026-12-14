@@ -667,6 +667,46 @@ test('pkjs: on Aplite the PageOrder sent never carries Battery', () => {
   }
 });
 
+test('pkjs: on Aplite coupled keys share one part and the blob rides last alone', () => {
+  const h = harness({ watchPlatform: 'aplite' });
+  h.store.set('gh.watchBlob', blobHex([2, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(28).fill(0)]));
+  h.start();
+  h.data(FULL);
+  assert.ok(h.sent.length >= 3, 'the payload splits on Aplite');
+  const heart = h.sent.findIndex((part) => 'HeartSeries' in part);
+  assert.ok(heart >= 0, 'one part carries the curve');
+  for (const name of ['UpdatedAt', 'Status']) {
+    assert.ok(name in h.sent[heart], name + ' shares the HeartSeries part');
+  }
+  const blobAt = h.sent.findIndex((part) => 'WatchBlob' in part);
+  assert.strictEqual(blobAt, h.sent.length - 1, 'the blob rides last');
+  assert.deepStrictEqual(Object.keys(h.sent[blobAt]), ['WatchBlob'], 'the blob rides alone');
+  // The error payload carries StatusDetail: it must share the Status part, or the watch
+  // clears the detail when the status lands without it.
+  h.sent.length = 0;
+  h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  const errPart = h.sent.findIndex((part) => 'Status' in part);
+  assert.ok(errPart >= 0 && 'StatusDetail' in h.sent[errPart], 'the error detail shares the status part');
+});
+
+test('pkjs: an Aplite send stays pending until its last part lands', () => {
+  const h = harness({ watchPlatform: 'aplite' });
+  h.api.hold = true;
+  h.start();
+  h.data(FULL);
+  assert.strictEqual(h.sent.length, 1, 'only the first part is in flight');
+  h.data(FULL);
+  assert.strictEqual(h.sent.length, 1, 'a repeat while parts are in flight is deduped as pending');
+  while (h.held.length) h.release(0);
+  assert.ok(h.sent.length >= 3, 'every part went out');
+  const landed = h.sent.length;
+  h.data(FULL);
+  assert.strictEqual(h.sent.length, landed, 'a repeat inside the window is deduped as sent');
+  h.advance(2001);
+  h.data(FULL);
+  assert.ok(h.sent.length > landed, 'the same payload goes out again once the window passes');
+});
+
 test('pkjs: a lost clear message is repaired by the next Request', () => {
   const h = harness();
   h.start().data(FULL);

@@ -500,9 +500,14 @@ function settle(ticket, key, ok) {
 function deliver(payload, ticket, retry, key, after) {
   try {
     Pebble.sendAppMessage(payload, function () {
+      // Follow-ups (the Aplite payload parts and workout blob) go only once the last send landed.
+      // The dedupe state settles only after the final part lands: recording the full payload
+      // after an early part would count a half-delivered update as sent.
+      if (after && after.length && ticket === seq) {
+        deliver(after.shift(), ticket, true, key, after);
+        return;
+      }
       settle(ticket, key, true);
-      // Follow-ups (the Aplite payload halves and workout blob) go only once the last send landed.
-      if (after && after.length && ticket === seq) deliver(after.shift(), ticket, true, key, after);
     }, function () {
       // The watch is often still starting up on launch. One retry covers that; a fixed number
       // of attempts keeps a dead watch from turning into a retry loop.
@@ -542,8 +547,15 @@ function send(payload, force) {
   if (watchPlatform() === 'aplite' && Object.keys(payload).length > 12) {
     var keys = Object.keys(payload);
     var parts = [{}, {}, {}];
-    keys.forEach(function (name, index) {
-      if (name !== 'WatchBlob') parts[index % 3][name] = payload[name];
+    // The watch couples HeartSeries with UpdatedAt (a newer day with no series clears the
+    // curve) and Status with StatusDetail (a status clears the detail), per message. Keep
+    // each coupled set in one part so no part can apply half a pair.
+    var pinned = { HeartSeries: true, UpdatedAt: true, Status: true, StatusDetail: true };
+    var slot = 0;
+    keys.forEach(function (name) {
+      if (name === 'WatchBlob') return;
+      if (pinned[name]) parts[0][name] = payload[name];
+      else parts[slot++ % 3][name] = payload[name];
     });
     var first = parts[0];
     after = [parts[1], parts[2]];
