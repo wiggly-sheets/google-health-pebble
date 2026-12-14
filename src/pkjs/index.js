@@ -9,7 +9,7 @@ var SETTINGS_KEY = 'gh.settings';
 var DETAIL_MAX = 39;
 var RETRY_MS = 3000;
 var DEDUPE_MS = 2000;
-var ACTION_TIMEOUT_MS = 120000;
+var ACTION_TIMEOUT_MS = 180000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
@@ -85,8 +85,10 @@ var STRINGS = {
 };
 
 var last = load();
-// True while the shared cache is believed to hold [last]. A write that storage refused leaves
-// the memory as the only home for the payload, so the cache check must not drop it.
+// True once the shared cache is believed to hold [last]: loaded from there, or a write
+// storage accepted. A refused write leaves the flag as it was, so a payload memory alone
+// holds is never dropped by the absence check, while a plugin-side removal of a cache
+// that did hold the payload still is.
 var cacheHoldsLast = last !== null;
 var subscription = null;
 var seq = 0;
@@ -97,6 +99,10 @@ var lastSent = { key: '', at: 0 };
 var pendingSend = '';
 // The settings page numbers its clears, so a retried older one cannot undo a newer one.
 var clearSeq = 0;
+try {
+  var storedClearSeq = parseInt(localStorage.getItem('gh.clearSeq'), 10);
+  if (storedClearSeq > 0) clearSeq = storedClearSeq;
+} catch (e) {}
 
 function load() {
   try {
@@ -133,7 +139,7 @@ function cachePresent() {
 /** Keeps the payload in memory and mirrors it to the shared cache. */
 function persist(payload) {
   last = payload;
-  cacheHoldsLast = writeCache(payload);
+  if (writeCache(payload)) cacheHoldsLast = true;
 }
 
 /** Error payloads merge the cached metrics; with no cache they would be all-missing and
@@ -469,8 +475,9 @@ function detailFor(code) {
  */
 function errorPayload(err) {
   // A plugin-side account switch removes the shared key, and an error can arrive before the
-  // settings page clears: persist and send an empty state rather than the numbers it removed.
-  // A refused local write is not a removal, so that copy still goes out.
+  // settings page clears. persistError forgets first and sends nothing when the copy is gone
+  // (sendLast then sends settings only, so the watch keeps its numbers); a refused local write
+  // is not a removal, so that copy still goes out as the error state below.
   forgetRemovedCache();
   var code = String((err && err.code) || err || 'UNKNOWN');
   var cached = last || {};
@@ -566,6 +573,7 @@ function deliver(payload, ticket, retry, key, after) {
  * message it lost has to be answered. The dedupe timestamp only moves once delivery succeeds.
  */
 function send(payload, force) {
+  omitBatteryKeys(payload);
   // HeartSeries stays a plain array: AppMessage reads a byte array as a JSON array, and a typed
   // array serializes as an object instead.
   var key = JSON.stringify(payload);
@@ -837,6 +845,7 @@ function clearCache(message) {
   // a reading that arrived since must survive both.
   if (wireSeq <= clearSeq) return { ok: true, applied: false, seq: clearSeq };
   clearSeq = wireSeq;
+  try { localStorage.setItem('gh.clearSeq', String(clearSeq)); } catch (e) {}
   if (mode === 'connect') {
     // The cached UpdatedAt is fetch time, not account identity: an old token can answer after
     // the sign-in started, so its payload is dropped like any other. message.before is

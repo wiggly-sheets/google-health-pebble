@@ -444,10 +444,15 @@
   var settingsReady = false;
   var settingsTimer = 0;
   var saveSeq = 0;
-  // The newest clear owns the message line. The wire number only ever counts up, so a clock
-  // step cannot skip a clear; a reply that says PKJS is ahead bumps it past that mark.
+  // The newest clear owns the message line. The wire number is a counter that only counts up
+  // (persisted across restarts on both sides), and a reply that says PKJS is ahead bumps it
+  // past that mark.
   var clearGen = 0;
   var clearSeq = 0;
+  try {
+    var storedClearSeq = parseInt(localStorage.getItem('gh.clearSeq'), 10);
+    if (storedClearSeq > 0) clearSeq = storedClearSeq;
+  } catch (e) {}
   // True from the moment an edit is queued until its save settles, so a status reply cannot
   // put the older stored object back on screen while that edit is on its way.
   var settingsDirty = false;
@@ -1423,6 +1428,7 @@
       // can send, adopt a number, or escalate past one.
       if (gen !== clearGen) throw new Error('clear superseded');
       clearSeq += 1;
+      try { localStorage.setItem('gh.clearSeq', String(clearSeq)); } catch (e) {}
       return sendTo('pkjs', clearMessage(mode, clearSeq, before), 5000).then(function (reply) {
         // A reply that lands after a newer clear started belongs to the older one. Adopting its
         // number would escalate this abandoned clear into the newer generation.
@@ -1431,6 +1437,7 @@
         if (ahead > clearSeq) {
           // PKJS is ahead: take its number so the retry is above it, and fail this attempt.
           clearSeq = ahead;
+          try { localStorage.setItem('gh.clearSeq', String(clearSeq)); } catch (e) {}
           state.adopted = true;
           throw new Error('clear superseded');
         }

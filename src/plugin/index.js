@@ -1,8 +1,9 @@
 // Google Health summary for Pebble watches: steps, active zone minutes, sleep and heart rate from
 // the Google Health API, behind one source: googlehealth/summary.
 //
-// The plugin is restarted for each request, so tokens live in Pebble.secureStorage and the last
-// summary lives in localStorage. Never log tokens or API responses.
+// Several plugin instances can run side by side (one per request), so tokens live in
+// Pebble.secureStorage behind per-epoch bundle locks and the last summary lives in localStorage.
+// Never log tokens or API responses.
 
 var PLUGIN_UUID = '35824d8f-34cc-4aec-baba-dbda9c043abc';
 var OAUTH_SLUG = 'google-health';
@@ -446,10 +447,21 @@ function cacheWrite(key, value, now, stale) {
   } catch (e) {}
 }
 
-var settingsRev = 0;
+var SETTINGS_REV_KEY = 'gh.settingsRev';
+
+/** Settings generation shared across plugin instances: a save in any instance fences
+ *  fetches another instance started under the old settings. */
+function settingsRevNow() {
+  try {
+    var rev = parseInt(localStorage.getItem(SETTINGS_REV_KEY), 10);
+    return rev > 0 ? rev : 0;
+  } catch (e) {
+    return 0;
+  }
+}
 
 function cacheWriteUnlessNewer(key, value, now, stale, rev) {
-  if (rev !== undefined && rev !== settingsRev) return;
+  if (rev !== undefined && rev !== settingsRevNow()) return;
   try {
     var existing = JSON.parse(localStorage.getItem(key));
     if (existing && existing.value && typeof existing.value.updatedAtMs === 'number' &&
@@ -508,7 +520,10 @@ function accountEpoch() {
  */
 function bumpAccountEpoch() {
   // A storage failure must never cost the user the connect or disconnect reply.
-  try { localStorage.setItem(ACCOUNT_KEY, String(accountEpoch() + 1)); return true; } catch (e) { return false; }
+  for (var attempt = 0; attempt < 2; attempt += 1) {
+    try { localStorage.setItem(ACCOUNT_KEY, String(accountEpoch() + 1)); return true; } catch (e) {}
+  }
+  return false;
 }
 
 /** True when the epoch moved since [epoch], so the caller's data belongs to someone else. */
@@ -618,7 +633,11 @@ async function removeLegacyTokens() {
  */
 async function readTokenBundle(epoch) {
   var stored = await readStoredBundle(epoch);
-  if (stored.accessToken || stored.brokerRefresh) return stored;
+  if (stored.accessToken || stored.brokerRefresh) {
+    // The stored bundle wins; any legacy keys left behind by a non-migration writer go now.
+    try { await removeLegacyTokens(); } catch (e) {}
+    return stored;
+  }
   if (accountEpoch() !== epoch) return stored;
   var legacy = emptyBundle();
   var accessOk = false;
@@ -640,10 +659,12 @@ async function readTokenBundle(epoch) {
     if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
       return legacy;
     }
-    try {
-      await writeTokenBundle(epoch, legacy);
-      await removeLegacyTokens();
-    } catch (e) {}
+    try { await writeTokenBundle(epoch, legacy); } catch (e) {}
+    // Both reads must have succeeded: after a partial read the legacy keys may still
+    // hold the only copy of the other credential, so they stay for the next attempt.
+    if (accessOk && brokerOk) {
+      try { await removeLegacyTokens(); } catch (e) {}
+    }
     return legacy;
   });
   return migrated;
@@ -2372,7 +2393,7 @@ if (typeof Pebble !== 'undefined') {
   Pebble.registerSourceHandler(async function (request, respond) {
     // Everything below may write account state; the account must still be this one then.
     var startEpoch = accountEpoch();
-    var revAtStart = settingsRev;
+    var revAtStart = settingsRevNow();
     var token = '';
     try {
       token = await ensureAccessToken();
@@ -2428,7 +2449,7 @@ if (typeof Pebble !== 'undefined') {
       return;
     }
     var startEpoch = accountEpoch();
-    var revAtStart = settingsRev;
+    var revAtStart = settingsRevNow();
     var token = '';
     try {
       token = await ensureAccessToken();
@@ -2597,7 +2618,7 @@ if (typeof Pebble !== 'undefined') {
                 priorCurrent : priorBundle;
               // Switch-path adoption: a source may have captured at the claim epoch and
               // rotated there while authorize was out; that write never reaches the prior
-              // epoch. The claimed lock is taken outermost below, so a rotation landing
+              // epoch. The claimed lock is held (ascending order below), so a rotation landing
               // at the claimed epoch during the authorize serializes with this re-read
               // and with the adopted-bundle delete at the end of restoreTask.
               if (claimedEpoch !== restoreEpoch) {
@@ -2617,33 +2638,40 @@ if (typeof Pebble !== 'undefined') {
               // The live epoch now holds the restored bundle (or its newer rotation). The
               // old key is a dead copy of the same credentials, so remove it instead of
               // leaving one more encrypted bundle behind on every cancelled connect.
-              if (liveOk && priorEpoch !== restoreEpoch) await removeTokenBundle(priorEpoch);
+              if (liveOk && priorEpoch !== restoreEpoch && restoreOwners[priorEpoch] &&
+                await lockStillHeld(priorEpoch, restoreOwners[priorEpoch])) {
+                await removeTokenBundle(priorEpoch);
+              }
               if (liveOk && claimedEpoch !== restoreEpoch) {
                 // Same moved guard: a bundle rotated at the claim epoch during the
                 // authorize is newer credentials, not a dead copy, so it stays.
                 var currentClaimed = await readStoredBundle(claimedEpoch);
-                if (!bundleMoved(currentClaimed, priorBundle)) {
+                if (!bundleMoved(currentClaimed, priorBundle) && restoreOwners[claimedEpoch] &&
+                  await lockStillHeld(claimedEpoch, restoreOwners[claimedEpoch])) {
                   await removeTokenBundle(claimedEpoch);
                 }
               }
             };
-            // Ascending lock order: claimed lock first when it differs, then prior-epoch,
-            // then restore-epoch, so the claimed re-read and delete above also serialize
-            // against source handoffs (which take the captured lock before any live lock).
-            var runRestore = async function () {
-              if (priorEpoch < restoreEpoch) {
-                await withBundleLock(priorEpoch, async function () {
-                  await withBundleLock(restoreEpoch, restoreTask);
-                });
-              } else {
-                await withBundleLock(restoreEpoch, restoreTask);
+            // Ascending lock order over every epoch this restore touches, matching the
+            // captured->live order refresh adoption takes, so a restore cannot deadlock
+            // against a rotation handoff. Owners are recorded so the deletes above only
+            // touch storage while their lock is verifiably still held.
+            var lockEpochs = [priorEpoch, claimedEpoch, restoreEpoch]
+              .filter(function (epoch, index, all) { return all.indexOf(epoch) === index; })
+              .sort(function (a, b) { return a - b; });
+            var restoreOwners = {};
+            var runRestoreLocked = async function (index) {
+              if (index >= lockEpochs.length) {
+                await restoreTask(restoreOwners[restoreEpoch]);
+                return;
               }
+              var lockEpoch = lockEpochs[index];
+              await withBundleLock(lockEpoch, async function (owner) {
+                restoreOwners[lockEpoch] = owner;
+                await runRestoreLocked(index + 1);
+              });
             };
-            if (claimedEpoch !== restoreEpoch) {
-              await withBundleLock(claimedEpoch, runRestore);
-            } else {
-              await runRestore();
-            }
+            await runRestoreLocked(0);
           }
           var stillConnected = false;
           try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
@@ -2738,15 +2766,23 @@ if (typeof Pebble !== 'undefined') {
             // Every epoch up to the switch is dead once the disconnect lands: the epoch only
             // moves forward, so no reader can name those keys again. Bundles left behind by
             // cancelled connects sit at epochs below it and must not survive either. Each
-            // deletion runs under that epoch's bundle lock (a failed acquisition still
-            // deletes), so a refresh gated mid-write lands first and is then swept, while
+            // deletion runs under that epoch's bundle lock while verifiably owned (a
+            // lost lock skips the delete; the dead epoch is unread), so a refresh gated
+            // mid-write lands first and is then swept, while
             // a refresh that has not fenced in yet aborts instead of resurrecting it.
             for (var epoch = 0; epoch <= switchedEpoch; epoch += 1) {
               var bundle = await readTokenBundle(epoch);
               if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) continue;
-              await withBundleLock(epoch, async function () {
+              await withBundleLock(epoch, async function (owner) {
+                // Re-read under the lock and delete only while it is still ours: a
+                // rotation that fenced in before us has landed by now and is swept;
+                // one that takes over after we lose ownership fences out on its own.
+                var current = await readTokenBundle(epoch);
+                if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return;
+                if (owner && !(await lockStillHeld(epoch, owner))) return;
                 await removeTokenBundle(epoch);
               });
+              try { localStorage.removeItem(bundleLockKey(epoch)); } catch (e) {}
             }
             await removeLegacyTokens();
             // Same second bump as connect: a request that started while the switch was in
@@ -2808,7 +2844,7 @@ if (typeof Pebble !== 'undefined') {
         // Only a change to what the plugin fetches needs the cache dropped; a display-only
         // setting must not cost a fresh API round.
         if (needsRefetch(before, saved)) clearCache();
-        settingsRev += 1;
+        try { localStorage.setItem(SETTINGS_REV_KEY, String(settingsRevNow() + 1)); } catch (e) {}
         // Display-only changes still have to reach the watch now, not in 300 seconds.
         Pebble.refreshSources([SOURCE]);
         respond({ ok: true, settings: saved });
