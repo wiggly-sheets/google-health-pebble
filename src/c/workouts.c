@@ -318,9 +318,6 @@ void overlay_draw(GContext *ctx, Layout layout) {
     case OVERLAY_DETAIL:
       draw_detail(ctx, layout);
       break;
-    case OVERLAY_FORECAST:
-      forecast_draw(ctx, layout);
-      break;
     default:
       break;
   }
@@ -426,6 +423,14 @@ static bool forecast_has_data(void) {
   return false;
 }
 
+static int forecast_day_stamp(void) {
+  time_t now = time(NULL);
+  struct tm *local = localtime(&now);
+  // Local calendar day (year*372 + yday stays monotonic), so labels rebuild at local
+  // midnight, not UTC midnight. Equality-only comparison.
+  return local ? local->tm_year * 372 + local->tm_yday : (int)(now / 86400);
+}
+
 static void forecast_precompute(void) {
   const uint8_t *rows = workout_forecast();
   if (!rows) return;
@@ -438,7 +443,7 @@ static void forecast_precompute(void) {
              label, steps, row[2], row[3]);
   }
   memcpy(s_forecast_cache, rows, WORKOUT_FORECAST_BYTES);
-  s_forecast_day = (int)(time(NULL) / 86400);
+  s_forecast_day = forecast_day_stamp();
 }
 
 // A blob arriving while the forecast is open must refresh the rows: the strings are only
@@ -447,7 +452,7 @@ void workout_forecast_refresh(void) {
   if (s_overlay != OVERLAY_FORECAST) return;
   const uint8_t *rows = workout_forecast();
   if (!rows) return;
-  if (s_forecast_day == (int)(time(NULL) / 86400) &&
+  if (s_forecast_day == forecast_day_stamp() &&
       memcmp(rows, s_forecast_cache, WORKOUT_FORECAST_BYTES) == 0) {
     return;
   }
