@@ -1,6 +1,6 @@
 'use strict';
 
-/* Builds the host storage harness twice (plain and Aplite defines) and runs both. */
+/* Builds the host storage and health harnesses four times (plain and Aplite defines) and runs them all. */
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');

@@ -560,7 +560,7 @@ static void check_blob(void) {
   CHECK(!workout_apply(big, (uint16_t)sizeof(big)));
   CHECK(workout_count() == 2);  // rejected blobs leave the stored one alone
 
-  // Past the 30-byte minimum but short for the claimed count: the count clause alone.
+  // Past the 44-byte minimum but short for the claimed count: the count clause alone.
   uint8_t short_blob[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES];
   memset(short_blob, 0, sizeof(short_blob));
   short_blob[0] = WORKOUT_VERSION;
