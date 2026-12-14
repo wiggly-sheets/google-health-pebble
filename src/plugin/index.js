@@ -1778,7 +1778,7 @@ function pointDevice(point) {
 
 /** Device behind a data point, trimmed for the watch's small string fields. */
 function deviceName(point) {
-  return pointDevice(point).slice(0, DEVICE_DISPLAY_MAX);
+  return truncateUtf8Bytes(pointDevice(point), DEVICE_DISPLAY_MAX);
 }
 
 /** True when the point came from the chosen device, or when any device is accepted. */
@@ -1901,9 +1901,9 @@ async function loadSummary(token, now, settings, epoch) {
   // Once availability is known, a metric the user turned off is not requested at all. An
   // undefined metrics object is the first run, which fetches everything so detection works.
   var metrics = settings && settings.metrics ? settings.metrics : null;
-  // Aplite compiles out the Battery page, so its request buys nothing there and the battery
-  // fields keep their stored values. The forecast runs on every model: the blob needs its
-  // seven rows, and the session browser fits on Aplite alongside the forecast view.
+  // Aplite compiles out the Battery page, so its request buys nothing there; the battery
+  // fields fall back to their empty values and the watch ignores them. The forecast runs
+  // on every model: the blob needs its seven rows, and the session browser fits on Aplite.
   var aplite = watchPlatform() === 'aplite';
   var wanted = [];
   plan.forEach(function (request, index) {
@@ -2601,15 +2601,17 @@ if (typeof Pebble !== 'undefined') {
               var rotatedAtClaim = restoreEpoch === claimedEpoch &&
                 bundleMoved(currentRestore, priorBundle);
               // Fencing: no restore write under a lost or never-taken lock.
+              var liveOk = rotatedAtClaim;
               if (!rotatedAtClaim && owner &&
                 await lockStillHeld(restoreEpoch, owner)) {
                 await holdTokenBundle(restoreEpoch, restoreBundle);
+                liveOk = true;
               }
               // The live epoch now holds the restored bundle (or its newer rotation). The
               // old key is a dead copy of the same credentials, so remove it instead of
               // leaving one more encrypted bundle behind on every cancelled connect.
-              if (priorEpoch !== restoreEpoch) await removeTokenBundle(priorEpoch);
-              if (claimedEpoch !== restoreEpoch) {
+              if (liveOk && priorEpoch !== restoreEpoch) await removeTokenBundle(priorEpoch);
+              if (liveOk && claimedEpoch !== restoreEpoch) {
                 // Same moved guard: a bundle rotated at the claim epoch during the
                 // authorize is newer credentials, not a dead copy, so it stays.
                 var currentClaimed = await readStoredBundle(claimedEpoch);

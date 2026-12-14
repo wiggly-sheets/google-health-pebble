@@ -299,8 +299,9 @@ function withSettings(payload) {
     merged[key] = payload[key];
   });
   Object.keys(settings).forEach(function (key) {
-    // A units value the plugin resolved from the phone preference beats the local copy.
-    if (key === 'Units' && isNumber(merged.Units)) return;
+    // A units value the plugin resolved from the phone preference beats the local copy,
+    // unless the local copy is the user's explicit choice (a non-auto setting).
+    if (key === 'Units' && isNumber(merged.Units) && settings.Units === 0) return;
     merged[key] = settings[key];
   });
   return merged;
@@ -437,7 +438,17 @@ function detailFor(code) {
   if (code === 'UNSUPPORTED') return 'Update the Pebble app';
   if (code === 'DISCONNECTED') return 'Connect Google Health in the Pebble app';
   if (code === 'TIMEOUT') return 'Refresh timed out, try again';
-  return code.slice(0, DETAIL_MAX);
+  // The watch buffer is 40 bytes: cut by UTF-8 bytes without splitting a character.
+  var bytes = 0;
+  var end = 0;
+  for (var i = 0; i < code.length; i++) {
+    var cp = code.codePointAt(i);
+    var width = cp > 0xffff ? 4 : cp > 0x7ff ? 3 : cp > 0x7f ? 2 : 1;
+    if (bytes + width > DETAIL_MAX) break;
+    bytes += width;
+    end = i + (cp > 0xffff ? 2 : 1);
+  }
+  return code.slice(0, end);
 }
 
 /**
@@ -465,6 +476,8 @@ function errorPayload(err) {
     var value = cached[NUMERIC[name]];
     payload[NUMERIC[name]] = isNumber(value) ? value : -1;
   });
+  // A missing cached goal goes out as -1, which the watch reads as a reset; omit it instead.
+  if (payload.ActiveHoursGoal < 0) delete payload.ActiveHoursGoal;
   Object.keys(TENTHS).forEach(function (name) {
     var value = cached[TENTHS[name]];
     payload[TENTHS[name]] = isNumber(value)
@@ -578,7 +591,6 @@ function send(payload, force) {
   deliver(payload, seq, true, key, after);
 }
 
-/** Settings ride along with every payload; with no cached data they still reach the watch. */
 /** Drops the in-memory copy when the shared cache no longer holds it. */
 function forgetRemovedCache() {
   if (last && cacheHoldsLast && !cachePresent()) {
@@ -685,7 +697,7 @@ function subscribe() {
 function refresh() {
   if (refreshing) return;
   refreshing = true;
-  // 18 requests can outlast the caller's patience, and an older phone app may answer
+  // Up to 22 requests can outlast the caller's patience, and an older phone app may answer
   // synchronously, so the timeout is ours and the result is always wrapped.
   var done = false;
   var timer = setTimeout(function () {
@@ -752,6 +764,7 @@ function emptyPayload() {
   Object.keys(NUMERIC).forEach(function (name) {
     payload[NUMERIC[name]] = -1;
   });
+  delete payload.ActiveHoursGoal;
   Object.keys(TENTHS).forEach(function (name) {
     payload[TENTHS[name]] = name === 'skin_temp_delta' ? INT16_MIN : -1;
   });

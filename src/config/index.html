@@ -998,6 +998,8 @@
   }
 
   function renderStats() {
+    var focusKey = document.activeElement && document.activeElement.dataset ?
+      document.activeElement.dataset.metric : null;
     METRIC_GROUPS.forEach(function (group) {
       var host = $(group.host);
       host.textContent = '';
@@ -1019,6 +1021,10 @@
         host.appendChild(row);
       });
     });
+    if (focusKey) {
+      var restored = statsEl.querySelector('input[data-metric="' + focusKey + '"]');
+      if (restored) restored.focus();
+    }
     updateDetectedButton();
   }
 
