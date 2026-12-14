@@ -474,14 +474,15 @@ test('settings: only a fetch-affecting change needs the cached summary dropped',
 
   const off = health.normalizeSettings({ metrics: {} });
   // Sleep stages come with the sleep request, so their bit alone must not drop the cache.
-  for (const key of ['sleep_stages', 'sleep_awake']) {
+  // exercise_days derives from the always-run exercise request, so its bit alone must not drop the cache either.
+  for (const key of ['sleep_stages', 'sleep_awake', 'exercise_days']) {
     const on = health.normalizeSettings({ metrics: { [key]: true } });
     assert.strictEqual(health.needsRefetch(off, on), false, key);
   }
   // These gate a request, so a change must refetch.
   for (const key of ['active_zone_minutes', 'resting_heart_rate', 'distance', 'floors',
     'active_minutes', 'calories', 'respiratory_rate', 'hrv', 'spo2', 'skin_temp', 'weight',
-    'vo2_max', 'active_hours', 'exercise_days']) {
+    'vo2_max', 'active_hours']) {
     const on = health.normalizeSettings({ metrics: { [key]: true } });
     assert.strictEqual(health.needsRefetch(off, on), true, key);
   }

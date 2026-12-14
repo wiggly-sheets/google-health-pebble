@@ -1531,6 +1531,8 @@ test('pkjs-wire: C defaults agree with the JS literals', () => {
   assert.match(healthC, /\.accent = 0/);
   assert.match(healthC, /\.swipe = 0/);
   assert.match(healthC, /\.tap = 0/);
+  // units defaults to 0 by zero-initialisation; the reset block never assigns it
+  assert.doesNotMatch(healthC, /\.units\s*=/);
   const capsOrder = capsH.match(/#define CAP_PAGE_ORDER "([^"]+)"/);
   assert.ok(capsOrder, 'CAP_PAGE_ORDER aplite literal');
   assert.strictEqual(capsOrder[1], 'OTSHW');
@@ -1573,6 +1575,26 @@ test('enums: plugin index arrays match the C meaning order', () => {
     '0 auto (system locale), 1 metric, 2 imperial',
   ]) {
     assert.ok(storageH.includes(token), 'C meaning order: ' + token);
+  }
+  const uiC = fs.readFileSync(path.join(__dirname, '../../src/c/ui.c'), 'utf8');
+  for (const token of [
+    'LOOK_THEME == 2',
+    'GColorWhite',
+    'GColorGreen',
+    'GColorOrange',
+    'GColorBlue',
+    'GColorShockingPink',
+    'summary->units == 1',
+    'summary->units == 2',
+    'summary->swipe == 0 || summary->swipe == 2',
+    'summary->swipe == 1 || summary->swipe == 2',
+    'summary->tap == 1 || start_y >= bounds.size.h * 3 / 4',
+    'summary->tap == 2',
+    's_font == 1',
+    's_font == 2',
+    's_text == 0',
+  ]) {
+    assert.ok(uiC.includes(token), 'C dispatch meaning: ' + token);
   }
 });
 
