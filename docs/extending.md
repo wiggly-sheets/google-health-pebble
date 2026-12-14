@@ -122,17 +122,17 @@ Pitfalls:
 
 1. `src/c/icons.h` — declare `icons_draw_<name>(GContext *, GPoint origin, int size, GColor
    colour, GColor background)`.
-2. `src/c/icons.c` — add the mask rows as `static const char *const` and call `draw_mask()`,
-   which centres the rows in `size` and scales by whole pixels only (`scale` 2 when
-   `size >= rows * 2`). Glyphs that need cut-outs, like the warning triangle, draw the second
-   colour after the mask.
+2. `src/c/icons.c` — add the mask rows as `static const uint16_t` bit rows (14 bits, leftmost
+   column is the top bit, like `FOOT_ROWS`) and call `draw_mask()`, which centres the rows in
+   `size` and scales by whole pixels only (`scale` 2 when `size >= rows * 2`). Glyphs that
+   need cut-outs, like the warning triangle, draw the second colour after the mask.
 3. `src/c/ui.c` — call it from the site that needs it: a new `ROW_ICON_*` value in
    `overview_row()`, the icon spot returned by `figure_layout()`, or the provenance line.
 
 Pitfalls:
 
-- Masks are 14 characters wide. Wider rows shift the glyph; uneven row lengths break the run
-  detection.
+- Masks are 14 bits wide (`ICON_WIDTH`). Bits beyond the glyph in a row are just empty
+  columns; the run detection reads bits, not characters.
 - Scaled circles and rectangles look wrong at 16 px; that is why these are pixel masks.
 - The icon is drawn in `s_muted` beside a figure, so pass the theme's background when a glyph
   needs to punch a hole.
@@ -187,9 +187,9 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
 3. `pebble doctor` — manifest and resource checks. Seven unignored flexible-binary advisories
    are expected (4× `PBL_COLOR`, 3× `PBL_TOUCH` in `src/c/ui.c`). The seven
-   `PBL_PLATFORM_APLITE` sites (one in `src/c/caps.h`, six in `src/c/icons.c`) carry
+   `PBL_PLATFORM_APLITE` sites (one in `src/c/caps.h`, one in `src/c/health.c`, six in `src/c/icons.c`) carry
    `pebble-doctor: ignore` comments and stay silent.
-   Do not chase the seven: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
+   Do not chase the eight: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
    `manifestVersion`) while the build already emits manifestVersion 2 in `build/appinfo.json`;
    before committing a manifest change, run `pebble convert-manifest` in a scratch copy and
    diff `build/appinfo.json` first.

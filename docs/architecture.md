@@ -14,7 +14,7 @@ and which platform constraints shaped the code.
 | Config page | `src/config/index.html` | Settings WebView in the Pebble phone app |
 
 The watchapp never talks to Google. It draws a stored summary and exchanges AppMessages with
-PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart, Workouts and Battery,
+PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart, Battery and Workouts,
 in the order stored in `Summary.page_order`. Each enabled page is a layer; a page change slides the incoming layer over the outgoing one on every model except Aplite (on Aplite the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
 Google Health calls and the phone cache. The config page sends config messages to the
 plugin, a read-only `workouts` request for its history card, and status or cache-clear messages
@@ -227,8 +227,9 @@ timestamp reads as up to date.
 ## Known limits
 
 - One refresh can issue up to 22 Google Health requests through `Promise.allSettled`: 5 core,
-  14 optional enabled metrics and 3 forecast calls; disabled optional metrics are skipped
-  (on Aplite the battery request is skipped too). Partial results are kept; nothing is
+  14 optional enabled metrics and 3 forecast calls; disabled optional metrics are skipped,
+  except the exercise, heart-series and battery requests, which always run (battery except
+  on Aplite). Partial results are kept; nothing is
   retried automatically.
 - No background sync. Data moves only while the watchapp is open or when the user refreshes.
 - The Google app is In production, unverified, for personal use. The 100-user cap and the

@@ -106,7 +106,6 @@ google-health-pebble/
   resources/
     icons/
       icon.png
-    fonts/
   test/
     plugin/  (*.test.cjs)
     c/       (host harnesses: storage-harness.c, health-harness.c)
@@ -119,7 +118,7 @@ This is a starting layout, not a hard rule. Keep the C watchapp, PKJS, plugin, a
 
 ### Screens
 
-Use Overview plus five optional pages with wrap-around navigation: Today, Sleep, Heart, Workouts, and Battery. Overview is always the first page; the others can be turned off and ordered. Every watch must work with buttons alone. Touch is an optional shortcut on Round 2 and Time 2.
+Use Overview plus five optional pages with wrap-around navigation: Today, Sleep, Heart, Battery, and Workouts. Overview is always the first page; the others can be turned off and ordered. Every watch must work with buttons alone. Touch is an optional shortcut on Round 2 and Time 2.
 
 **Today**
 

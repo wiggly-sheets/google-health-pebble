@@ -1,7 +1,8 @@
 # Store listing and privacy text
 
-Draft copy for the RePebble app store submission. Screenshots for every page are in
-`docs/screenshots/`; the store set uses the seven platform-sized Overview captures.
+Draft copy for the RePebble app store submission. Screenshots for Overview, Today, Sleep,
+Heart and Battery are in `docs/screenshots/` (no Workouts captures yet); the store set
+uses the seven platform-sized Overview captures.
 
 ## Name and tagline
 
