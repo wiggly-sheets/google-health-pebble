@@ -2116,3 +2116,12 @@ test('battery: the cached summary keeps the battery reading', () => {
   }
 });
 
+
+test('battery: a multibyte device name truncates on a byte boundary', () => {
+  const parsed = health.parsePairedDevices({
+    pairedDevices: [{ batteryLevel: 55, deviceVersion: 'é'.repeat(30) }],
+  });
+  assert.strictEqual(Buffer.byteLength(parsed.name, 'utf8'), 20);
+  assert.strictEqual(parsed.name, 'é'.repeat(10));
+  assert.strictEqual(Buffer.from(parsed.name, 'utf8').toString('utf8'), parsed.name);
+});

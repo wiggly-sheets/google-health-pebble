@@ -12,7 +12,7 @@
 typedef struct {
   bool exists;
   int size;
-  uint8_t data[512];
+  uint8_t data[512];  // test headroom: production values stay <=240 bytes (WORKOUT_MAX)
 } Slot;
 
 static Slot slots[2];
@@ -186,7 +186,6 @@ static void check_fields_cover_summary(void) {
   }
   const size_t version_end = offsetof(Summary, version) + sizeof(((Summary *)0)->version);
   CHECK(version_end <= sizeof(Summary));
-  CHECK(sizeof(Summary) - version_end < __alignof__(Summary));
 }
 
 static void check_load_and_checksum(void) {

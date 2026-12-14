@@ -1301,7 +1301,7 @@ test('pkjs: a refresh that never answers times out after forty-five seconds', ()
   assert.strictEqual(h.invokes[0].plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
   assert.strictEqual(h.invokes[0].action, 'refresh');
   assert.strictEqual(Object.keys(h.invokes[0].args).length, 0);
-  h.advance(119999);
+  h.advance(179999);
   assert.strictEqual(h.sent.length, 0);
 
   h.advance(1);
@@ -1606,4 +1606,80 @@ test('wire: the whole payload fits the 1024-byte inbox on other watches', () => 
   assert.strictEqual(h.sent.length, 1);
   assert.ok('WatchBlob' in h.sent[0] && 'Steps' in h.sent[0]);
   assert.ok(wireBytes(h.sent[0]) <= 1024, 'single message fits: ' + wireBytes(h.sent[0]));
+});
+
+test('pkjs: a stored five-page order gains workouts at the end', () => {
+  const h = harness();
+  h.store.set('gh.settings', JSON.stringify({
+    pages: ['overview', 'today', 'sleep', 'heart', 'battery'],
+  }));
+  h.ready();
+  assert.strictEqual(h.lastSent().PageOrder, 'OTSHBW');
+});
+
+test('pkjs: bare settings payload carries the C defaults', () => {
+  const h = harness();
+  h.ready();
+  const sent = h.lastSent();
+  assert.strictEqual(sent.Theme, 0);
+  assert.strictEqual(sent.Accent, 0);
+  assert.strictEqual(sent.TextSize, 1);
+  assert.strictEqual(sent.Font, 1);
+  assert.strictEqual(sent.Swipe, 0);
+  assert.strictEqual(sent.Tap, 0);
+  assert.strictEqual(sent.Units, 0);
+  assert.strictEqual(sent.Flags, 15);
+  assert.strictEqual(sent.PageOrder, 'OTSHBW');
+});
+
+test('pkjs: C dispatch binds enum indices to their meanings', () => {
+  const root = path.join(__dirname, '..', '..');
+  const ui = fs.readFileSync(path.join(root, 'src/c/ui.c'), 'utf8');
+  assert.match(ui, /LOOK_THEME == 2/);
+  assert.match(ui, /case 1:\s*\n\s*return GColorWhite;/);
+  assert.match(ui, /case 2:\s*\n\s*return GColorGreen;/);
+  assert.match(ui, /case 3:\s*\n\s*return GColorOrange;/);
+  assert.match(ui, /case 4:\s*\n\s*return GColorBlue;/);
+  assert.match(ui, /case 5:\s*\n\s*return GColorShockingPink;/);
+  assert.match(ui, /summary->units == 1\) return false;/);
+  assert.match(ui, /summary->units == 2\) return true;/);
+  assert.match(ui, /summary->swipe == 0 \|\| summary->swipe == 2/);
+  assert.match(ui, /summary->swipe == 1 \|\| summary->swipe == 2/);
+  assert.match(ui, /summary->tap == 2\) return;/);
+  assert.match(ui, /summary->tap == 1 \|\| start_y >= bounds\.size\.h \* 3 \/ 4/);
+  const font1 = ui.indexOf('s_font == 1');
+  const font2 = ui.indexOf('s_font == 2');
+  const leco = ui.indexOf('FONT_KEY_LECO_32');
+  assert.ok(font1 >= 0 && font1 < font2 && font2 < leco, 'font dispatch order 1 Bitham, 2 Roboto, fallthrough LECO (0)');
+  assert.match(ui, /s_text == 0/);
+});
+
+test('pkjs: the non-Aplite error replay fits the 1024-byte inbox', () => {
+  const h = harness();
+  h.start();
+  h.data({ ...FULL,
+    battery_level: numeric(73),
+    battery_status: { shortText: { text: 'High' } },
+    battery_name: { shortText: { text: 'x'.repeat(20) } },
+    battery_sync: numeric(1733700000),
+  });
+  h.sent.length = 0;
+  h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  assert.strictEqual(h.sent.length, 1);
+  assert.ok('BatteryName' in h.sent[0], 'battery name rides the error replay');
+  assert.ok(wireBytes(h.sent[0]) <= 1024, 'non-Aplite error payload fits: ' + wireBytes(h.sent[0]));
+});
+
+test('pkjs: a multibyte error detail truncates on a byte boundary', async () => {
+  const h = harness();
+  h.start().data(FULL);
+  h.sent.length = 0;
+  h.api.invokeAction = () => {
+    throw { code: 'é'.repeat(40) };
+  };
+  h.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  const payload = h.lastSent();
+  assert.ok(Buffer.byteLength(payload.StatusDetail, 'utf8') <= 39);
+  assert.strictEqual(Buffer.from(payload.StatusDetail, 'utf8').toString('utf8'), payload.StatusDetail);
 });

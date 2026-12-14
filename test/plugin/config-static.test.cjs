@@ -891,3 +891,11 @@ test('config: the heartbeat checkbox is rendered and saved', () => {
   assert.match(handler, /settings\.heartbeat = heartbeatEl\.checked;/);
   assert.match(handler, /queueSettingsSave\(\);/);
 });
+
+test('config: every id the script queries exists in the page', () => {
+  const queried = [...SCRIPT.matchAll(/\$\('([A-Za-z]+)'\)/g)].map((m) => m[1]);
+  assert.ok(queried.length >= 40, 'script queries plenty of ids: ' + queried.length);
+  for (const id of [...new Set(queried)]) {
+    assert.ok(PAGE.includes('id="' + id + '"'), '#' + id + ' present in page');
+  }
+});

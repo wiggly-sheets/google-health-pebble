@@ -3420,3 +3420,8 @@ test('config: the status reply carries the six pages, heartbeat and overview row
     delete global.localStorage;
   }
 });
+
+test('settings: a stored five-page order gains workouts at the end', () => {
+  const saved = health.normalizeSettings({ pages: ['overview', 'today', 'sleep', 'heart', 'battery'] });
+  assert.deepStrictEqual(saved.pages, ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']);
+});

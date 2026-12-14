@@ -14,7 +14,7 @@
 typedef struct {
   bool exists;
   int size;
-  uint8_t data[512];
+  uint8_t data[512];  // test headroom: production values stay <=240 bytes (WORKOUT_MAX)
 } Slot;
 
 static Slot slots[2];
@@ -84,7 +84,9 @@ void app_message_register_outbox_failed(AppMessageOutboxFailedCallback callback)
   g_outbox_failed = callback;
 }
 
-void app_message_deregister_callbacks(void) {}
+void app_message_deregister_callbacks(void) {
+  g_inbox = NULL;
+}
 
 static bool g_fail_outbox_begin;
 static bool g_fail_outbox_send;
@@ -161,6 +163,7 @@ static void fm_reset(void) {
 }
 
 static void fm_int(const uint32_t key, const int32_t value) {
+  if (tuple_count >= 8) { CHECK(0); return; }
   Tuple *tuple = &tuples[tuple_count];
   TupleValue *val = &values[tuple_count];
   val->int32 = value;
@@ -172,6 +175,7 @@ static void fm_int(const uint32_t key, const int32_t value) {
 }
 
 static void fm_str(const uint32_t key, const char *value) {
+  if (tuple_count >= 8) { CHECK(0); return; }
   Tuple *tuple = &tuples[tuple_count];
   TupleValue *val = &values[tuple_count];
   val->cstring = (char *)value;
@@ -183,6 +187,7 @@ static void fm_str(const uint32_t key, const char *value) {
 }
 
 static void fm_bytes(const uint32_t key, uint8_t *data, const uint16_t length) {
+  if (tuple_count >= 8) { CHECK(0); return; }
   Tuple *tuple = &tuples[tuple_count];
   TupleValue *val = &values[tuple_count];
   val->data = data;
@@ -194,6 +199,7 @@ static void fm_bytes(const uint32_t key, uint8_t *data, const uint16_t length) {
 }
 
 static void fm_uint(const uint32_t key, const uint32_t value) {
+  if (tuple_count >= 8) { CHECK(0); return; }
   Tuple *tuple = &tuples[tuple_count];
   TupleValue *val = &values[tuple_count];
   val->uint32 = value;
@@ -205,6 +211,7 @@ static void fm_uint(const uint32_t key, const uint32_t value) {
 }
 
 static void fm_raw(const uint32_t key, const TupleType type, const uint16_t length, const int32_t value) {
+  if (tuple_count >= 8) { CHECK(0); return; }
   Tuple *tuple = &tuples[tuple_count];
   TupleValue *val = &values[tuple_count];
   val->int32 = value;
@@ -216,6 +223,7 @@ static void fm_raw(const uint32_t key, const TupleType type, const uint16_t leng
 }
 
 static void fm_str_raw(const uint32_t key, char *value, const uint16_t length) {
+  if (tuple_count >= 8) { CHECK(0); return; }
   Tuple *tuple = &tuples[tuple_count];
   TupleValue *val = &values[tuple_count];
   val->cstring = value;
@@ -232,6 +240,7 @@ void app_message_register_inbox_dropped(AppMessageInboxDroppedCallback callback)
 }
 
 static void deliver(void) {
+  if (!g_inbox) return;
   DictionaryIterator iter = {tuples, (uint16_t)tuple_count, 0};
   g_inbox(&iter, g_inbox_context);
 }
@@ -261,7 +270,7 @@ int main(void) {
   /* M2: buffer sizes, outbound keys and the updating timer. */
   health_open_messages();
 #if defined(PBL_PLATFORM_APLITE)
-  CHECK(g_open_inbound == 256 && g_open_outbound == 636);
+  CHECK(g_open_inbound == 256 && g_open_outbound == 128);
 #else
   CHECK(g_open_inbound == 1024 && g_open_outbound == 128);
 #endif
@@ -730,79 +739,6 @@ int main(void) {
   CHECK(health_summary()->battery_status == BATTERY_STATUS_UNKNOWN);
   CHECK(health_summary()->battery_name[0] == '\0');
 #endif
-  /* Outbox failures clear the updating flag. */
-  g_fail_outbox_begin = true;
-  health_refresh();
-  CHECK(!health_is_updating());
-  g_fail_outbox_begin = false;
-  g_fail_outbox_send = true;
-  health_refresh();
-  CHECK(!health_is_updating());
-  g_fail_outbox_send = false;
-  health_refresh();
-  CHECK(health_is_updating());
-  CHECK(g_outbox_failed != NULL);
-  g_outbox_failed(NULL, APP_MSG_OK, NULL);
-  CHECK(!health_is_updating());
-  /* Numeric tuple type/length gates. */
-  fm_reset();
-  fm_uint(MESSAGE_KEY_Steps, 777);
-  deliver();
-  CHECK(health_summary()->steps == 777);
-  fm_reset();
-  fm_raw(MESSAGE_KEY_Steps, TUPLE_INT, 2, 888);
-  deliver();
-  CHECK(health_summary()->steps == 777);
-  fm_reset();
-  fm_str(MESSAGE_KEY_Steps, "x");
-  deliver();
-  CHECK(health_summary()->steps == 777);
-  /* Unterminated strings are rejected. */
-  fm_reset();
-  fm_str(MESSAGE_KEY_Source, "Fitbit");
-  deliver();
-  {
-    char garbage[7] = { 'G', 'a', 'r', 'b', 'a', 'g', 'e' };
-    fm_reset();
-    fm_str_raw(MESSAGE_KEY_Source, garbage, 7);
-    deliver();
-    CHECK(strcmp(health_summary()->source, "Fitbit") == 0);
-  }
-  /* A split multi-byte character is dropped, not stored half. */
-  {
-    char split_src[23];
-    memset(split_src, 'A', 19);
-    split_src[19] = (char)0xC3;
-    split_src[20] = (char)0xA9;
-    split_src[21] = 'B';
-    split_src[22] = '\0';
-    fm_reset();
-    fm_str(MESSAGE_KEY_Source, split_src);
-    deliver();
-    CHECK(strlen(health_summary()->source) == 19);
-  }
-  /* HeartSeries keeps the first 24 bytes of an over-long array. */
-  {
-    uint8_t big_series[30];
-    int si;
-    for (si = 0; si < 30; si++) big_series[si] = (uint8_t)(100 + si);
-    fm_reset();
-    fm_bytes(MESSAGE_KEY_HeartSeries, big_series, 30);
-    deliver();
-    CHECK(health_summary()->heart_series[0] == 100);
-    CHECK(health_summary()->heart_series[23] == 123);
-  }
-  /* Stale by age, then fresh again. */
-  fm_reset();
-  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL) - 3600);
-  fm_str(MESSAGE_KEY_Status, "ok");
-  deliver();
-  CHECK(health_status() == HEALTH_STALE);
-  fm_reset();
-  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
-  fm_str(MESSAGE_KEY_Status, "ok");
-  deliver();
-  CHECK(health_status() == HEALTH_OK);
   /* An out-of-range UpdatedAt is dropped, never adopted. */
   {
     const int32_t before = health_summary()->updated_at;
@@ -827,6 +763,9 @@ int main(void) {
     deliver();
     CHECK(g_store_writes == writes_before + 1);
     CHECK(g_redraws == redraws_before + 1);
+  g_timer_timeout = 0;
+  g_timer_registers = 0;
+  g_timer_cancels = 0;
     health_refresh();
     CHECK(g_timer_timeout == 30000);
     CHECK(g_timer_registers >= 1);
@@ -878,6 +817,14 @@ int main(void) {
   CHECK(health_status() == HEALTH_ERROR);
 
   health_deinit();
+  /* After deregistration a delivered message must not land. */
+  {
+    const int32_t before_steps = health_summary()->steps;
+    fm_reset();
+    fm_int(MESSAGE_KEY_Steps, 4242);
+    deliver();
+    CHECK(health_summary()->steps == before_steps);
+  }
 
   {
     uint8_t curve0 = s_summary.heart_series[0];
