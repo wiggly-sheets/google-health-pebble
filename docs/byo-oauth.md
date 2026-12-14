@@ -50,13 +50,15 @@ Both modes read the same Google Health data. The watch UI and settings are ident
    - Contact email: your address.
    - Accept the Google API Services User Data Policy.
 3. Open **Data Access** (<https://console.cloud.google.com/auth/scopes>).
-4. Click **Add or remove scopes**, choose **Manually paste scopes**, and add exactly these four:
+4. Click **Add or remove scopes**, choose **Manually paste scopes**, and add exactly these six (the four Health scopes plus `openid` and `email`, which let the settings page name the connected account):
 
 ```text
 https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly
 https://www.googleapis.com/auth/googlehealth.sleep.readonly
 https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly
 https://www.googleapis.com/auth/googlehealth.settings.readonly
+openid
+email
 ```
 
 5. Click **Update**, then **Save**.
@@ -154,8 +156,8 @@ directly into the settings page, or use a secret card if the agent tool provides
    verify the project name in the top bar before changing anything.
 3. The only writable objects are one project, one consent screen, and one OAuth client. Do
    not enable unrelated APIs, add test users, or create API keys.
-4. Add exactly the four scopes. Extra scopes trigger more consent text and may require
-   verification.
+4. Add exactly the six scopes (four Health plus `openid` and `email`). Extra Health
+   scopes trigger more consent text and may require verification.
 5. The redirect URI must be exactly `http://127.0.0.1:8765/callback`. Google compares it
    literally; a trailing slash is a different URI.
 6. Publish the consent screen to **In production** for personal use, or warn the user that
@@ -177,7 +179,7 @@ directly into the settings page, or use a secret card if the agent tool provides
 | `invalid_grant` when connecting | Refresh token expired, revoked, or from another client | Run the helper again with the same client ID and paste the new token |
 | `redirect_uri_mismatch` during the helper | The redirect URI is missing or has a typo | Add exactly `http://127.0.0.1:8765/callback` to the OAuth client |
 | Google says the app is not verified | Normal for a personal project that is In production | Continue through the warning; do not share the app publicly |
-| `ACCESS_TOKEN_SCOPE_INSUFFICIENT` or **Reconnect** on Battery | The `settings.readonly` scope was not granted | Re-run the helper, approve all four scopes, reconnect |
+| `ACCESS_TOKEN_SCOPE_INSUFFICIENT` or **Reconnect** on Battery | The `settings.readonly` scope was not granted | Re-run the helper, approve all six scopes, reconnect |
 | `Google rejected these credentials` | Wrong client ID/secret pair, or API not enabled | Check the values, enable the Health API, try again |
 | `Open the Google Health app and sign in` | The Google account has no Health profile | Install Google Health, sign in, then reconnect |
 | Watch still shows old data | The watch keeps its last summary while offline | Press Select; check the phone has network |

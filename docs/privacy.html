@@ -46,8 +46,8 @@ to confirm that a health profile is linked.</p>
   <li>In managed mode, OAuth tokens are exchanged by the Pebble OAuth broker at
   <code>appstore-api.repebble.com</code>. That broker is the only third party in the sign-in path.
   It does not receive health readings.</li>
-  <li>In custom OAuth mode, token refreshes go directly to
-  <code>oauth2.googleapis.com</code>, and no broker is used.</li>
+  <li>In custom OAuth mode, token refreshes and the signed-in-account lookup go directly
+  to <code>oauth2.googleapis.com</code> and <code>openidconnect.googleapis.com</code>, and no broker is used.</li>
   <li>The latest summary is cached on the phone and on the watch so it can be shown offline.
   Older cached days are removed automatically.</li>
   <li>No health data, token, or identifier is sent to the app developer, an analytics service,

@@ -19,11 +19,7 @@ function fakeStorage() {
 // Token bundles live in one secure-storage key per account epoch: gh.tokens.v1.<epoch>.
 function seedTokens(items, bundle, epoch) {
   const key = 'gh.tokens.v1.' + (epoch === undefined ? health.accountEpoch() : epoch);
-  items.set(key, JSON.stringify({
-    accessToken: bundle.accessToken || '',
-    brokerRefresh: bundle.brokerRefresh || '',
-    expiresAt: bundle.expiresAt || 0,
-  }));
+  items.set(key, JSON.stringify({ accessToken: '', brokerRefresh: '', expiresAt: 0, ...bundle }));
 }
 
 function storedTokens(items, epoch) {
@@ -617,16 +613,17 @@ test('tokens: a refresh response without broker_refresh keeps the stored broker'
   global.localStorage = fakeStorage();
   try {
     const epoch = health.accountEpoch();
-    seedTokens(items, { accessToken: 'old', brokerRefresh: 'keep-me', expiresAt: 4321 });
+    seedTokens(items, { accessToken: 'old', brokerRefresh: 'keep-me', expiresAt: 4321, accountEmail: 'first@example.com' });
 
     const kept = health.bundleFromResponse({ access_token: 'fresh' }, storedTokens(items));
     assert.deepStrictEqual(kept,
-      { accessToken: 'fresh', brokerRefresh: 'keep-me', expiresAt: 0 });
+      { accessToken: 'fresh', brokerRefresh: 'keep-me', expiresAt: 0, accountEmail: 'first@example.com' });
 
     const rotated = health.bundleFromResponse(
       { access_token: 'fresh2', broker_refresh: 'rotated', expires_in: 3600 },
       storedTokens(items));
     assert.strictEqual(rotated.brokerRefresh, 'rotated');
+    assert.strictEqual(rotated.accountEmail, 'first@example.com', 'a refresh response keeps the account line');
     assert.ok(rotated.expiresAt > Date.now(), 'the expiry travels inside the bundle');
 
     await health.writeTokenBundle(epoch, rotated);
@@ -758,21 +755,23 @@ test('tokens: an authorize without broker_refresh replaces the old broker', asyn
   global.localStorage = fakeStorage();
   try {
     const epoch = health.accountEpoch();
-    seedTokens(items, { accessToken: 'old', brokerRefresh: 'old-account' });
+    seedTokens(items, { accessToken: 'old', brokerRefresh: 'old-account', accountEmail: 'old@example.com' });
 
     // An authorize replaces the broker, or the old account would outlive the switch.
     const bundle = health.bundleFromResponse({ access_token: 'new-token' }, storedTokens(items),
       { replaceBroker: true });
     assert.deepStrictEqual(bundle,
       { accessToken: 'new-token', brokerRefresh: '', expiresAt: 0 });
+    assert.strictEqual('accountEmail' in bundle, false, 'an authorize never inherits the prior account line');
 
     await health.writeTokenBundle(epoch, bundle);
     assert.deepStrictEqual(await health.readTokenBundle(epoch), bundle);
 
     // A refresh response keeps the stored broker instead, so a rotation is never lost.
     const refreshed = health.bundleFromResponse({ access_token: 'refreshed' },
-      { accessToken: 'new-token', brokerRefresh: 'from-refresh', expiresAt: 0 });
+      { accessToken: 'new-token', brokerRefresh: 'from-refresh', expiresAt: 0, accountEmail: 'new@example.com' });
     assert.strictEqual(refreshed.brokerRefresh, 'from-refresh');
+    assert.strictEqual(refreshed.accountEmail, 'new@example.com', 'and the account line rides along');
   } finally {
     delete global.Pebble;
     delete global.localStorage;
@@ -3417,10 +3416,12 @@ test('custom token: refresh exchanges the refresh token and keeps the custom fie
   try {
     const result = await health.refreshCustomToken({
       customClientId: 'client', customClientSecret: 'secret', customRefreshToken: 'refresh',
+      accountEmail: 'custom@example.com',
     });
     assert.match(seen.url, /^https:\/\/oauth2\.googleapis\.com\/token$/);
     assert.match(seen.options.body, /grant_type=refresh_token/);
     assert.match(seen.options.body, /refresh_token=refresh/);
+    assert.strictEqual(result.bundle.accountEmail, 'custom@example.com', 'a refresh keeps the account line');
     assert.strictEqual(result.bundle.accessToken, 'fresh');
     assert.strictEqual(result.bundle.customRefreshToken, 'refresh');
     assert.ok(result.bundle.expiresAt > Date.now());

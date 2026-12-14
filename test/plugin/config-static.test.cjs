@@ -482,7 +482,7 @@ test('config: only a confirmed sign-in clears the cache', () => {
     /if \(connectSucceeded\(reply\)\) requestCacheClear\('connect', connectStart\);/,
     'the clear is gated on the bridge reporting a connected account');
   assert.match(handler,
-    /if \(reply\.connected !== true\) setState\('Error', 'Sign-in did not complete\.'\);/);
+    /if \(reply\.connected !== true\) \{ connectError = 'Sign-in did not complete\.';/);
 
   const rejected = handler.slice(handler.indexOf("}, function (error) {"));
   assert.strictEqual(rejected.includes('requestCacheClear'), false,
@@ -506,8 +506,8 @@ test('config: a failed connect error survives the status push that follows it', 
   assert.match(SCRIPT, /connectOk = wasPendingCustom && reply\.connected === true;/);
   // A late reply or rejection after Disconnect must not overwrite the Not connected render:
   // every connect-result setState runs only while the connect is still pending.
-  assert.match(SCRIPT, /if \(wasPending\) setState\('Error', 'Sign-in failed\. '/);
-  assert.match(SCRIPT, /if \(wasPendingCustom\) setState\('Error', 'Custom connect failed\. '/);
+  assert.match(SCRIPT, /if \(wasPending\) \{ connectError = 'Sign-in failed\. ' \+ reason\(error\);/);
+  assert.match(SCRIPT, /if \(wasPendingCustom\) \{ connectError = 'Custom connect failed\. ' \+ reason\(error\);/);
   // The sticky reason outranks Connected while a prior account stays signed in.
   assert.match(SCRIPT, /if \(connectError\) \{\n\s*label = expired \? 'Sign-in expired' : 'Error';/);
   assert.match(SCRIPT, /if \(connectOk\) \{ connectError = ''; connectOk = false; \}/);
@@ -516,6 +516,17 @@ test('config: a failed connect error survives the status push that follows it', 
   assert.match(SCRIPT, /else if \(error \|\| connectError\)/);
   assert.match(SCRIPT, /if \(error\) connectError = error;/);
   assert.match(SCRIPT, /setState\(label, error \|\| connectError\);/);
+  // Every failure shape sticks its reason, not just reply.error.
+  assert.match(SCRIPT, /connectError = 'Sign-in did not complete\.'; lastDetail = connectError; setState\('Error', connectError\);/);
+  assert.match(SCRIPT, /connectError = 'Custom connect did not complete\.'; lastDetail = connectError; setState\('Error', connectError\);/);
+  assert.match(SCRIPT, /connectError = 'Sign-in failed\. ' \+ reason\(error\);/);
+  assert.match(SCRIPT, /connectError = 'Custom connect failed\. ' \+ reason\(error\);/);
+  // The success side effects run only for the attempt still pending: a reply that lands
+  // after Disconnect must not render, fetch workouts, or clear the watch cache.
+  assert.match(SCRIPT, /if \(wasPending\) \{\n\s*render\(reply\);\n\s*if \(reply\.connected === true\) requestWorkouts\(\);/);
+  assert.match(SCRIPT, /if \(connectSucceeded\(reply\)\) requestCacheClear\('connect', connectStart\);/);
+  assert.match(SCRIPT, /if \(wasPendingCustom\) \{\n\s*render\(reply\);\n\s*if \(reply\.connected === true\) requestWorkouts\(\);/);
+  assert.match(SCRIPT, /if \(connectSucceeded\(reply\)\) requestCacheClear\('connect', Date\.now\(\)\);/);
 });
 
 test('config: the clear result has a visible line', () => {

@@ -20,6 +20,10 @@ const SCOPES = [
   'https://www.googleapis.com/auth/googlehealth.sleep.readonly',
   'https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly',
   'https://www.googleapis.com/auth/googlehealth.settings.readonly',
+  // The settings page names the signed-in account from the OIDC userinfo endpoint;
+  // without these scopes it can only show Connected, never which account.
+  'openid',
+  'email',
 ];
 
 function arg(name, fallback) {

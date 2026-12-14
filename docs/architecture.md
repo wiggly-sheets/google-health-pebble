@@ -64,8 +64,9 @@ them.
 also stores the user's OAuth client ID, client secret and refresh token in the same
 `secureStorage` key. `ensureAccessToken()` then refreshes directly against
 `https://oauth2.googleapis.com/token` instead of calling `Pebble.oauth.refresh()`, so no
-broker is involved. The manifest therefore declares both `health.googleapis.com` and
-`oauth2.googleapis.com`. `connectCustom` first exchanges the refresh token, then runs the
+broker is involved. The manifest therefore declares `health.googleapis.com`,
+`oauth2.googleapis.com`, and `openidconnect.googleapis.com` (the userinfo lookup that
+names the connected account in settings). `connectCustom` first exchanges the refresh token, then runs the
 same `/v4/users/me/identity` check as managed connect; it refuses to switch while another
 account is connected. See `docs/byo-oauth.md`.
 

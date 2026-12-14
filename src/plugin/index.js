@@ -727,7 +727,7 @@ function bundleFromResponse(response, prior, options) {
   };
   // A refresh must not drop the account line connect stored; connect passes no prior.
   // Like the custom fields, the key appears only when there is an email to carry.
-  if (prior && prior.accountEmail) bundle.accountEmail = prior.accountEmail;
+  if (!replaceBroker && prior && prior.accountEmail) bundle.accountEmail = prior.accountEmail;
   return bundle;
 }
 
@@ -758,7 +758,7 @@ async function refreshCustomToken(bundle) {
   var accessToken = String((json && json.access_token) || '').trim();
   if (!accessToken) return { revoked: true };
   var expiresIn = Number((json && json.expires_in) || 0);
-  return {
+  var result = {
     bundle: {
       accessToken: accessToken,
       brokerRefresh: '',
@@ -766,9 +766,11 @@ async function refreshCustomToken(bundle) {
       customClientId: bundle.customClientId,
       customClientSecret: bundle.customClientSecret,
       customRefreshToken: bundle.customRefreshToken,
-      accountEmail: bundle.accountEmail || '',
     },
   };
+  // A refresh must not drop the account line (mirror bundleFromResponse).
+  if (bundle.accountEmail) result.bundle.accountEmail = bundle.accountEmail;
+  return result;
 }
 
 // One writer at a time inside this module instance only; another instance never queues
