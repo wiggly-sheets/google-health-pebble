@@ -10,8 +10,9 @@
 // to work from 144x168 up to 260x260, round or square.
 #define PAGE_COUNT 6
 
-// Every platform slides page changes the same way; if the second layer cannot be
-// allocated on Aplite's small heap, transition_start falls back to a direct jump.
+// Every platform except Aplite slides page changes; the segment has no room for the
+// second layer there, so Aplite jumps directly (PAGE_ANIMATION in caps.h). On the
+// sliding platforms a failed layer or timer allocation falls back to a direct jump.
 
 typedef enum {
   PAGE_OVERVIEW,
@@ -432,10 +433,8 @@ static void draw_status_alert(GContext *ctx, Layout layout, GRect box, const cha
   int gap = 4;
   int pad = layout.big ? 8 : 6;
   int total = pad * 2 + icon + gap + size.w;
-  if (total > box.size.w) {
-    pad = 3;
-    total = pad * 2 + icon + gap + size.w;
-  }
+  if (total > box.size.w) pad = 3;
+  total = pad * 2 + icon + gap + size.w;
   if (total > box.size.w) total = box.size.w;
   int x = box.origin.x + (box.size.w - total) / 2;
   int top = box.origin.y + (box.size.h > 2 ? 1 : 0);
@@ -457,28 +456,35 @@ static const char *status_line_text(Layout layout) {
   return text;
 }
 
+/** "a<sep>b" written to dst, or just "a" when b is empty (a reading with no second half). */
+static void join2(char *dst, size_t size, const char *a, const char *sep, const char *b) {
+  if (b && b[0]) {
+    snprintf(dst, size, "%s%s%s", a, sep, b);
+  } else {
+    snprintf(dst, size, "%s", a);
+  }
+}
+
 /** Fills one footer line when it fits; otherwise the caller stacks the two halves. */
-static bool footer_line_text(Layout layout, char *out, size_t size) {
-  char updated[32];
-  format_updated(updated, sizeof(updated));
-  if (status_is_alert()) return false;  // drawn as a highlighted bar with the age above
+static bool footer_try_line(Layout layout, char *out, size_t size, const char *updated) {
   GFont font = small_font(layout.big);
   GRect measure = GRect(0, 0, 2000, layout.line_small);
   snprintf(out, size, "%s \xC2\xB7 %s", updated, status_line_text(layout));
   GSize fit = graphics_text_layout_get_content_size(
       out, font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
-  if (fit.w <= layout.inner.size.w) return true;
+  return fit.w <= layout.inner.size.w;
+}
+
+static bool footer_line_text(Layout layout, char *out, size_t size) {
+  char updated[32];
+  format_updated(updated, sizeof(updated));
+  if (status_is_alert()) return false;  // drawn as a highlighted bar with the age above
+  if (footer_try_line(layout, out, size, updated)) return true;
   // A second line costs a grid row, so the age is the first thing to go on narrow screens.
   format_updated_ex(updated, sizeof(updated), false);
-  snprintf(out, size, "%s \xC2\xB7 %s", updated, status_line_text(layout));
-  fit = graphics_text_layout_get_content_size(out, font, measure, GTextOverflowModeTrailingEllipsis,
-                                              GTextAlignmentCenter);
-  if (fit.w <= layout.inner.size.w) return true;
+  if (footer_try_line(layout, out, size, updated)) return true;
   // Still too wide: drop the word, keep the clock and the status.
-  snprintf(out, size, "%s \xC2\xB7 %s", updated + 8, status_line_text(layout));
-  fit = graphics_text_layout_get_content_size(out, font, measure, GTextOverflowModeTrailingEllipsis,
-                                              GTextAlignmentCenter);
-  return fit.w <= layout.inner.size.w;
+  return footer_try_line(layout, out, size, updated + 8);
 }
 
 static void draw_header(GContext *ctx, Layout layout) {
@@ -489,13 +495,7 @@ static void draw_header(GContext *ctx, Layout layout) {
   GFont font = small_font(layout.big);
   if (show_time()) {
     char clock[8];
-    time_t now = time(NULL);
-    struct tm *local = localtime(&now);
-    if (local) {
-      strftime(clock, sizeof(clock), clock_is_24h_style() ? "%H:%M" : "%I:%M", local);
-    } else {
-      snprintf(clock, sizeof(clock), "--:--");
-    }
+    format_clock(clock, sizeof(clock), time(NULL));
     graphics_context_set_text_color(ctx, s_ink);
     graphics_draw_text(ctx, clock, font, GRect(inner.origin.x, inner.origin.y, inner.size.w / 2, height),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
@@ -767,14 +767,18 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
     GRect measure = GRect(0, 0, 2000, row_h);
     GFont label_font = font;
     GFont value_font = font;
+#if !PBL_PLATFORM_APLITE
     int label_size = size;
     int value_size = size;
+#endif
     GSize label = graphics_text_layout_get_content_size(
         cells[i].label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
     GSize value = graphics_text_layout_get_content_size(
         cells[i].value, value_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
     // Shrink before dropping the label: a value alone loses the context. The size only steps
-    // down from the row's, so neither half widens what it already measured.
+    // down from the row's, so neither half widens what it already measured. Aplite keeps the
+    // base size and lets long text ellipsis instead; the segment has no room for the re-measure.
+#if !PBL_PLATFORM_APLITE
     if (label.w + value.w + 4 > cell_w && label_size > 14) {
       label_size = 14;
       label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
@@ -788,6 +792,7 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
           cells[i].value, value_font, measure, GTextOverflowModeTrailingEllipsis,
           GTextAlignmentRight);
     }
+#endif
     if (label.w + value.w + 4 <= cell_w) {
       graphics_context_set_text_color(ctx, s_muted);
       graphics_draw_text(ctx, cells[i].label, label_font, box, GTextOverflowModeTrailingEllipsis,
@@ -915,6 +920,7 @@ static int heart_cells(MetricCell *cells, bool big) {
 
 /** One overview row: muted label left, value right, shrunk a step before anything is dropped. */
 /** Icon types for an overview row: none, footprint, moon, or heart. */
+typedef void (*IconFn)(GContext *ctx, GPoint origin, int size, GColor colour, GColor background);
 #define ROW_ICON_NONE 0
 #define ROW_ICON_STEPS 1
 #define ROW_ICON_SLEEP 2
@@ -928,18 +934,10 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   int icon_size = 16;
   int icon_gap = icon == ROW_ICON_NONE ? 0 : icon_size + 4;
   if (icon_gap) {
-    GPoint at = GPoint(x, y + (row_h - icon_size) / 2);
-    if (icon == ROW_ICON_STEPS) {
-      icons_draw_steps(ctx, at, icon_size, s_muted, s_background);
-    } else if (icon == ROW_ICON_SLEEP) {
-      icons_draw_sleep(ctx, at, icon_size, s_muted, s_background);
-    } else if (icon == ROW_ICON_ACTIVE) {
-      icons_draw_active(ctx, at, icon_size, s_muted, s_background);
-    } else if (icon == ROW_ICON_CLOCK) {
-      icons_draw_clock(ctx, at, icon_size, s_muted, s_background);
-    } else {
-      icons_draw_heart(ctx, at, icon_size, s_muted, s_background);
-    }
+    static const IconFn icons[] = {icons_draw_steps, icons_draw_sleep, icons_draw_heart,
+                                   icons_draw_active, icons_draw_clock};
+    icons[icon - 1](ctx, GPoint(x, y + (row_h - icon_size) / 2), icon_size, s_muted,
+                    s_background);
   }
   x += icon_gap;
   w -= icon_gap;
@@ -957,11 +955,15 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   GSize number = graphics_text_layout_get_content_size(
       value, value_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
   // Drop the secondary half of a value before the label, which carries the meaning.
+  // Aplite keeps the full value and drops the label instead (the size guards below stay out too).
+#if !PBL_PLATFORM_APLITE
   if (name.w + number.w + 8 > w && compact) {
     value = compact;
     number = graphics_text_layout_get_content_size(
         value, value_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
   }
+#endif
+#if !PBL_PLATFORM_APLITE
   if (name.w + number.w + 8 > w) {
     value_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
     number = graphics_text_layout_get_content_size(
@@ -972,6 +974,7 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
     name = graphics_text_layout_get_content_size(
         label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
   }
+#endif
   if (name.w + number.w + 8 <= w) {
     graphics_context_set_text_color(ctx, s_muted);
     graphics_draw_text(ctx, label, label_font, GRect(x, y, w - number.w - 4, row_h),
@@ -1070,19 +1073,17 @@ static void draw_overview(GContext *ctx, Layout layout) {
         if (summary->step_goal > 0) {
           format_number(goal, sizeof(goal), summary->step_goal, summary->step_goal >= 10000);
         }
-        if (goal[0]) {
-          snprintf(value, sizeof(value), "%s / %s", steps, goal);
-        } else {
-          snprintf(value, sizeof(value), "%s", steps);
-        }
+        join2(value, sizeof(value), steps, " / ", goal);
         snprintf(compact, sizeof(compact), "%s", steps);
         if (metric_on(METRIC_DISTANCE) && summary->distance_m >= 0) {
           char distance[16];
           // The unit stays even on small screens: "8234 · 3.2" does not say the unit.
           format_distance(distance, sizeof(distance), (int)summary->distance_m, true);
-          snprintf(compact, sizeof(compact), "%s \xC2\xB7 %s", steps, distance);
+          join2(compact, sizeof(compact), steps, " \xC2\xB7 ", distance);
           if (goal[0]) {
-            snprintf(value, sizeof(value), "%s / %s \xC2\xB7 %s", steps, goal, distance);
+            char joined[40];
+            join2(joined, sizeof(joined), steps, " / ", goal);
+            join2(value, sizeof(value), joined, " \xC2\xB7 ", distance);
           } else {
             snprintf(value, sizeof(value), "%s", compact);
           }
@@ -1102,28 +1103,26 @@ static void draw_overview(GContext *ctx, Layout layout) {
         } else {
           snprintf(sleep, sizeof(sleep), "--");
         }
+        char efficiency[8] = "";
         if (summary->sleep_efficiency >= 0) {
-          snprintf(value, sizeof(value), "%s \xC2\xB7 %d%%", sleep, summary->sleep_efficiency);
-        } else {
-          snprintf(value, sizeof(value), "%s", sleep);
+          snprintf(efficiency, sizeof(efficiency), "%d%%", summary->sleep_efficiency);
         }
+        join2(value, sizeof(value), sleep, " \xC2\xB7 ", efficiency);
         y = overview_row(ctx, layout, x, w, y, "Sleep", value, sleep, ROW_ICON_SLEEP, row_h);
         break;
       }
       case 'H': {
         char heart[16];
+        char resting[16] = "";
         if (summary->latest_heart_rate > 0) {
           snprintf(heart, sizeof(heart), "%d bpm", summary->latest_heart_rate);
           if (summary->resting_heart_rate > 0) {
-            snprintf(value, sizeof(value), "%s \xC2\xB7 %d rest", heart,
-                     summary->resting_heart_rate);
-          } else {
-            snprintf(value, sizeof(value), "%s", heart);
+            snprintf(resting, sizeof(resting), "%d rest", summary->resting_heart_rate);
           }
         } else {
           snprintf(heart, sizeof(heart), "--");
-          snprintf(value, sizeof(value), "%s", heart);
         }
+        join2(value, sizeof(value), heart, " \xC2\xB7 ", resting);
         y = overview_row(ctx, layout, x, w, y, "Heart", value, heart, ROW_ICON_HEART, row_h);
         break;
       }
@@ -1135,19 +1134,17 @@ static void draw_overview(GContext *ctx, Layout layout) {
       }
       case 'U': {
         char hours[8];
-        snprintf(hours, sizeof(hours), "%d", (int)summary->active_hours);
-        if (summary->active_hours >= 0 && summary->active_hours_goal > 0) {
-          snprintf(value, sizeof(value), "%d / %d", (int)summary->active_hours,
-                   (int)summary->active_hours_goal);
-          snprintf(compact, sizeof(compact), "%d/%d", (int)summary->active_hours,
-                   (int)summary->active_hours_goal);
-        } else if (summary->active_hours >= 0) {
-          snprintf(value, sizeof(value), "%s", hours);
-          snprintf(compact, sizeof(compact), "%s", hours);
+        char goal[8] = "";
+        if (summary->active_hours >= 0) {
+          snprintf(hours, sizeof(hours), "%d", (int)summary->active_hours);
+          if (summary->active_hours_goal > 0) {
+            snprintf(goal, sizeof(goal), "%d", (int)summary->active_hours_goal);
+          }
         } else {
-          snprintf(value, sizeof(value), "--");
-          snprintf(compact, sizeof(compact), "--");
+          snprintf(hours, sizeof(hours), "--");
         }
+        join2(value, sizeof(value), hours, " / ", goal);
+        join2(compact, sizeof(compact), hours, "/", goal);
         y = overview_row(ctx, layout, x, w, y, "Active hrs", value, compact, ROW_ICON_CLOCK,
                          row_h);
         break;
@@ -1919,6 +1916,7 @@ static void transition_advance(void *data) {
   if (!s_transition_timer) transition_finish();
 }
 
+#if PAGE_ANIMATION
 static bool transition_start(bool horizontal, int delta) {
   int dir = delta > 0 ? 1 : -1;
   if (!s_canvas) return false;  // canvas alloc failed at load; advance would deref NULL
@@ -1946,6 +1944,13 @@ static bool transition_start(bool horizontal, int delta) {
   s_transition_active = true;
   return true;
 }
+#else
+static bool transition_start(bool horizontal, int delta) {
+  (void)horizontal;
+  (void)delta;
+  return false;
+}
+#endif
 
 // ---------------------------------------------------------------- input
 
@@ -2162,6 +2167,7 @@ static void window_unload(Window *window) {
 void ui_init(void) {
   theme_colors();
   s_window = window_create();
+  if (!s_window) return;
   window_set_background_color(s_window, s_background);
   s_background_applied = s_background;
   s_background_set = true;

@@ -3,11 +3,11 @@
 #include <pebble.h>
 
 /**
- * Aplite fits code plus heap in one 24 KiB segment. The appearance settings and the
- * Battery page compile out there; Overview row choice, the heartbeat animation, the
- * workout session browser and the weekly forecast fit (LTO on Aplite made the room).
- * The segment is nearly full. The phone settings page reads the same gates from the
- * watch model so it hides the controls that would do nothing.
+ * Aplite fits code plus heap in one 24 KiB segment. The appearance settings, the
+ * Battery page and sliding page transitions compile out there; Overview row choice,
+ * the heartbeat animation, the workout session browser and the weekly forecast fit
+ * (LTO on Aplite made the room). The segment is nearly full. The phone settings page
+ * reads the same gates from the watch model so it hides the controls that would do nothing.
  */
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 #define CAP_BATTERY 0
@@ -15,12 +15,14 @@
 #define CAP_OVERVIEW_ROWS 1
 #define CAP_WORKOUT_OVERLAY 1
 #define CAP_HEARTBEAT 1
+#define PAGE_ANIMATION 0
 #else
 #define CAP_BATTERY 1
 #define CAP_LOOK 1
 #define CAP_OVERVIEW_ROWS 1
 #define CAP_WORKOUT_OVERLAY 1
 #define CAP_HEARTBEAT 1
+#define PAGE_ANIMATION 1
 #endif
 
 // The page order a watch starts with, before it has a stored one.
