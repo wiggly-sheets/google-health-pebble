@@ -17,7 +17,7 @@ a connection.
 ## Full description
 
 Pebble Health Connect brings the readings your devices and apps save to Google Health onto your Pebble.
-Six pages, all reorderable: Overview with the rows you choose, Today's steps and goal plus
+Six pages: Overview first, the rest reorderable: Overview with the rows you choose, Today's steps and goal plus
 active zone minutes, last night's sleep and efficiency, your latest and resting heart rate, the
 paired tracker's battery level and last sync, and a Workouts page with the week's total time and
 latest session. Select opens the session browser, and holding Select shows a seven-day forecast

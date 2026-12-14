@@ -16,7 +16,7 @@ Target devices are the modern PebbleOS watches first, with all seven known Pebbl
 | Best effort | `chalk` | Pebble Time Round | 180x180, 64-colour, round | Buttons | No heart-rate sensor |
 | Best effort | `diorite` | Pebble 2 | 144x168, black and white, rectangular | Buttons | Heart-rate sensor (Pebble 2 SE has none) |
 
-The three committed platforms are the only platforms packaged by the current PebbleOS SDK. The four older platforms still run apps but no longer receive new firmware.
+The current SDK packages seven platforms (flint, gabbro, emery, diorite, basalt, chalk, aplite); the four older ones no longer receive new firmware.
 
 The watchapp must not depend on the watch having a heart-rate sensor. Fitbit Air is the data source. A watch with its own heart-rate sensor may expose a separate local value, but that is not the primary path and should not be mixed into Google Health data without a clear label.
 
@@ -60,7 +60,7 @@ The watchapp and its plugin ship in the same PBW. The watchapp forces its own pl
 1. User opens the watchapp.
 2. PKJS subscribes to `googlehealth/summary` with the app's own plugin UUID.
 3. The plugin checks secure storage for an access token.
-4. If no token exists, the plugin returns `AUTH_REQUIRED`. The watch shows "Connect in settings". The user opens the configuration page, taps Connect, and completes Google sign-in through the broker.
+4. If no token exists, the plugin returns `AUTH_REQUIRED`. The watch shows "Reconnect in settings". The user opens the configuration page, taps Connect, and completes Google sign-in through the broker.
 5. If a token exists, the plugin checks the cache. A cache hit within its TTL returns immediately. Otherwise the plugin calls the Google Health API.
 6. The plugin responds with a data envelope containing one instance and the approved metrics.
 7. PKJS maps the envelope to AppMessage keys and sends it to the watch.
@@ -324,7 +324,7 @@ Expose one action:
 - Purpose: force a fresh Google Health fetch and invalidate the cache
 - Caller permission: the same Internet permission and source access needed to read the summary
 
-After the fetch, call `Pebble.refreshSources([{ category: "googlehealth", item: "summary" }])` so subscribers receive the updated data. Return a small result with the status and timestamp.
+After the fetch, call `Pebble.refreshSources([SOURCE])` so subscribers receive the updated data. Return a small result with the status and timestamp.
 
 ### Token storage
 
@@ -715,7 +715,7 @@ Gate: no crashes, no runaway battery drain, and all controls usable without touc
 
 ### Milestone 5 — Legacy platforms and release
 
-Status: 1.1.1 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186), recovered under zebulonmikula@gmail.com after the local login and mapping were wiped by pebble wipe --everything during development. The listing already has 1.0.0 and 1.1.0 releases; 1.1.1 went live 2026-12-13 (one basalt screenshot rejected for wrong dimensions, 148x172 vs 144x168; other six platforms uploaded). Recovery facts: the app UUID is 35824d8f-34cc-4aec-baba-dbda9c043abc, and the oauth_firebase folder under ~/Library/Application Support/Pebble SDK/ holds the login token plus the uuids mapping (app UUID to store app ID) — back that folder up privately, never commit it, and never run pebble wipe --everything. 1.1.0 adds last-7-day workout history in settings, with workout type, duration, distance, calories, steps, average heart rate, pace, heart-rate zones, splits, and notes, grouped by day, plus a Workouts watch page, a session list and detail browser, and a seven-day forecast on hold Select. The app has six pages with Overview fixed first and Today, Sleep, Heart, Battery, and Workouts individually toggleable and reorderable, configurable Overview rows, a heartbeat animation toggle, the Heart BPM figure and its unit on one line, a unit audit across every page, and stock-style sliding page changes. Storage is at version 17, with the workout records in their own key. Aplite ships the Workouts page with the full session browser and weekly forecast; the Battery page and appearance settings are compiled out there. The app is renamed Pebble Health Connect, has a linked-profile check and in-app disclosure, and supports a custom Google OAuth client with a token helper and guide. The public homepage and privacy policy are live at https://wiggly-sheets.github.io/google-health-pebble/ with the same URLs in Google Cloud branding. The Google app is In production (unverified personal use): the 100-user cap and unverified warning remain, but weekly refresh-token expiry is gone. A second-account sign-in test is still pending.
+Status: 1.1.1 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186), recovered under zebulonmikula@gmail.com after the local login and mapping were wiped by pebble wipe --everything during development. The listing already has 1.0.0 and 1.1.0 releases; 1.1.1 went live 2026-12-13 (one basalt screenshot rejected for wrong dimensions, 148x172 vs 144x168; other six platforms uploaded). Recovery facts: the app UUID is 35824d8f-34cc-4aec-baba-dbda9c043abc, and the oauth_firebase folder under ~/Library/Application Support/Pebble SDK/ holds the login token plus the uuids mapping (app UUID to store app ID) — back that folder up privately, never commit it, and never run pebble wipe --everything. 1.1.0 adds last-7-day workout history in settings, with workout type, duration, distance, calories, steps, average heart rate, pace, heart-rate zones, splits, and notes, grouped by day, plus a Workouts watch page, a session list and detail browser, and a seven-day forecast on hold Select. The app has six pages with Overview fixed first and Today, Sleep, Heart, Battery, and Workouts individually toggleable and reorderable, configurable Overview rows, a heartbeat animation toggle, the Heart BPM figure and its unit on one line, a unit audit across every page, and stock-style sliding page changes. Storage is at version 17, with the workout records in their own key. Aplite ships the Workouts page with the session browser and weekly forecast (no average heart rate there); the Battery page and appearance settings are compiled out there. The app is renamed Pebble Health Connect, has a linked-profile check and in-app disclosure, and supports a custom Google OAuth client with a token helper and guide. The public homepage and privacy policy are live at https://wiggly-sheets.github.io/google-health-pebble/ with the same URLs in Google Cloud branding. The Google app is In production (unverified personal use): the 100-user cap and unverified warning remain, but weekly refresh-token expiry is gone. A second-account sign-in test is still pending.
 
 - Add aplite, basalt, chalk, and diorite only if the build and plugin path work.
 - Run layout checks at 144x168 and 180x180.
