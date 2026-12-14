@@ -1018,15 +1018,15 @@ test('watch blob: header, session bytes, and seven forecast rows', () => {
 
   const blob = health.packWatchBlob(workouts, forecast, now);
   const bytes = blob.match(/../g).map((pair) => parseInt(pair, 16));
-  assert.strictEqual(bytes[0], 2); // WORKOUT_VERSION in src/c/storage.h
+  assert.strictEqual(bytes[0], 3); // WORKOUT_VERSION in src/c/storage.h
   assert.strictEqual(bytes[1], 1);
   assert.deepStrictEqual(bytes.slice(2, 12),
     [1, 1, 1110 & 0xff, 1110 >> 8, 9, 506 & 0xff, 506 >> 8, 118 & 0xff, 118 >> 8, 107]);
-  assert.strictEqual(bytes.length, 2 + 10 + 7 * 4);
-  assert.deepStrictEqual(bytes.slice(-4), [5000 & 0xff, 5000 >> 8, 20, 64]);
+  assert.strictEqual(bytes.length, 2 + 10 + 7 * 6);
+  assert.deepStrictEqual(bytes.slice(-6), [5000 & 0xff, 5000 >> 8, 20, 0, 64, 0]);
 });
 
-test('watch blob: sessions cap at 21 and fill the 240-byte maximum', () => {
+test('watch blob: sessions cap at 19 and fill 234 of the 240-byte maximum', () => {
   const now = new Date(2026, 11, 10, 12, 0, 0);
   const workouts = Array.from({ length: 25 }, (_, i) => ({
     type: 'WALKING',
@@ -1036,13 +1036,13 @@ test('watch blob: sessions cap at 21 and fill the 240-byte maximum', () => {
   const forecast = health.parseForecast([null, null, null], now);
   const bytes = health.packWatchBlob(workouts, forecast, now).match(/../g)
     .map((pair) => parseInt(pair, 16));
-  assert.strictEqual(bytes.length, 240);
-  assert.strictEqual(bytes[1], 21);
+  assert.strictEqual(bytes.length, 234);
+  assert.strictEqual(bytes[1], 19);
 });
 
 test('watch blob: a failed exercise fetch keeps the stored sessions', async () => {
   global.localStorage = fakeStorage();
-  const before = '0200' + '00'.repeat(28);
+  const before = '0300' + '00'.repeat(42);
   global.localStorage.setItem('gh.watchBlob', before);
   mockApi(false, null);
   const inner = global.fetch;
@@ -1067,7 +1067,7 @@ test('watch blob: sessions outside the window are dropped and counted honestly',
   const blob = health.packWatchBlob([session(10), session(1)], health.parseForecast([null, null, null], now), now);
   const bytes = blob.match(/../g).map((pair) => parseInt(pair, 16));
   assert.strictEqual(bytes[1], 1);
-  assert.strictEqual(bytes.length, 2 + 10 + 28);
+  assert.strictEqual(bytes.length, 2 + 10 + 42);
 });
 
 test('watch types: common kinds map to the watch table, the rest to Workout', () => {
@@ -1113,12 +1113,12 @@ test('forecast: the week rollup fills values.forecast and the watch blob', async
     assert.strictEqual(today.avgHr, 55);
 
     const bytes = Buffer.from(global.localStorage.getItem('gh.watchBlob'), 'hex');
-    assert.strictEqual(bytes[0], 2); // WORKOUT_VERSION in src/c/storage.h
+    assert.strictEqual(bytes[0], 3); // WORKOUT_VERSION in src/c/storage.h
     assert.strictEqual(bytes[1], 0);  // the mock returns no workouts this fetch
-    const at = 26;  // header 2 + zero sessions + forecast row 6 at +24
+    const at = 38;  // header 2 + zero sessions + forecast row 6 at +36
     assert.strictEqual(bytes.readUInt16LE(at), 1234);
     assert.strictEqual(bytes[at + 2], 30);
-    assert.strictEqual(bytes[at + 3], 55);
+    assert.strictEqual(bytes[at + 4], 55);
   } finally {
     clearApi();
   }

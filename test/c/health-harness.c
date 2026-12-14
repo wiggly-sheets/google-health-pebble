@@ -85,6 +85,8 @@ void app_message_deregister_callbacks(void) {}
 static bool g_fail_outbox_begin;
 static bool g_fail_outbox_send;
 
+static bool g_fail_outbox_begin;
+static bool g_fail_outbox_send;
 AppMessageResult app_message_outbox_begin(DictionaryIterator **iterator) {
   static DictionaryIterator outbox;
   if (g_fail_outbox_begin) return APP_MSG_BUSY;
@@ -93,8 +95,7 @@ AppMessageResult app_message_outbox_begin(DictionaryIterator **iterator) {
 }
 
 AppMessageResult app_message_outbox_send(void) {
-  if (g_fail_outbox_send) return APP_MSG_BUSY;
-  return APP_MSG_OK;
+  return g_fail_outbox_send ? APP_MSG_BUSY : APP_MSG_OK;
 }
 
 Tuple *dict_find(const DictionaryIterator *iter, const uint32_t key) {
@@ -218,6 +219,11 @@ static void fm_str_raw(const uint32_t key, char *value, const uint16_t length) {
   tuple_count++;
 }
 
+static AppMessageInboxDroppedCallback g_inbox_dropped;
+void app_message_register_inbox_dropped(AppMessageInboxDroppedCallback callback) {
+  g_inbox_dropped = callback;
+}
+
 static void deliver(void) {
   DictionaryIterator iter = {tuples, (uint16_t)tuple_count, 0};
   g_inbox(&iter, g_inbox_context);
@@ -310,6 +316,21 @@ int main(void) {
   fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
   deliver();
   CHECK(s_summary.series_day == stamped);
+
+    /* S4b: a series claims its day on any status; without UpdatedAt it never does. */
+  fm_reset();
+  fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
+  fm_int(MESSAGE_KEY_UpdatedAt, day1);
+  fm_str(MESSAGE_KEY_Status, "stale");
+  deliver();
+  CHECK(health_summary()->series_day == storage_day_index(day1));
+  {
+    int stamped = health_summary()->series_day;
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
+    deliver();
+    CHECK(health_summary()->series_day == stamped);
+  }
 
   /* S5: error detail shows, then a healthy status clears it. */
   fm_reset();
@@ -431,17 +452,33 @@ int main(void) {
 
   /* S8: the manual inbox branches the field table does not cover. */
   fm_reset();
-  fm_int(MESSAGE_KEY_SkinTempDelta, INT16_MIN);
+  fm_int(MESSAGE_KEY_SkinTempDelta, 100);
   deliver();
-  CHECK(health_summary()->skin_temp_delta == INT16_MIN);
+  CHECK(health_summary()->skin_temp_delta == 100);
   fm_reset();
   fm_int(MESSAGE_KEY_SkinTempDelta, -201);
+  deliver();
+  CHECK(health_summary()->skin_temp_delta == 100);
+  fm_reset();
+  fm_int(MESSAGE_KEY_SkinTempDelta, INT16_MIN);
   deliver();
   CHECK(health_summary()->skin_temp_delta == INT16_MIN);
   fm_reset();
   fm_int(MESSAGE_KEY_SkinTempDelta, 200);
   deliver();
   CHECK(health_summary()->skin_temp_delta == 200);
+  fm_reset();
+  fm_int(MESSAGE_KEY_SkinTempDelta, 201);
+  deliver();
+  CHECK(health_summary()->skin_temp_delta == 200);
+  fm_reset();
+  fm_int(MESSAGE_KEY_SkinTemp, -400);
+  deliver();
+  CHECK(health_summary()->skin_temp == -400);
+  fm_reset();
+  fm_int(MESSAGE_KEY_SkinTemp, -401);
+  deliver();
+  CHECK(health_summary()->skin_temp == -400);
 
   fm_reset();
   fm_int(MESSAGE_KEY_EnabledMask, 0x1FFFF);
@@ -524,7 +561,7 @@ int main(void) {
   CHECK(strcmp(health_summary()->page_order, "OT") == 0);
 
   {
-    uint8_t blob[40] = {2, 1, 1, 0, 30, 0, 6, 10, 1, 118, 0, 107};
+    uint8_t blob[54] = {3, 1, 1, 0, 30, 0, 6, 10, 1, 118, 0, 107};
     uint8_t garbage[3] = {9, 9, 9};
     fm_reset();
     fm_bytes(MESSAGE_KEY_WatchBlob, blob, sizeof(blob));
@@ -552,6 +589,14 @@ int main(void) {
   fm_str(MESSAGE_KEY_BatteryStatus, "Reconnect");
   deliver();
   CHECK(health_summary()->battery_status == BATTERY_STATUS_RECONNECT);
+  fm_reset();
+  fm_str(MESSAGE_KEY_BatteryStatus, "Low");
+  deliver();
+  CHECK(health_summary()->battery_status == BATTERY_STATUS_LOW);
+  fm_reset();
+  fm_str(MESSAGE_KEY_BatteryStatus, "Empty");
+  deliver();
+  CHECK(health_summary()->battery_status == BATTERY_STATUS_EMPTY);
   fm_reset();
   fm_str(MESSAGE_KEY_BatteryStatus, "Low");
   deliver();
@@ -650,6 +695,130 @@ int main(void) {
   fm_str(MESSAGE_KEY_Status, "ok");
   deliver();
   CHECK(health_status() == HEALTH_OK);
+
+  /* Persistence: look/overview fields save through the snapshot compare. */
+  fm_reset();
+#if CAP_LOOK
+  fm_int(MESSAGE_KEY_TextSize, 2);
+  fm_int(MESSAGE_KEY_Font, 0);
+  fm_int(MESSAGE_KEY_Theme, 1);
+  fm_int(MESSAGE_KEY_Accent, 2);
+#endif
+  fm_str(MESSAGE_KEY_OverviewRows, "SH");
+  deliver();
+  {
+    Summary stored;
+    CHECK(storage_load(&stored));
+#if CAP_LOOK
+    CHECK(stored.text_size == 2);
+    CHECK(stored.font == 0);
+    CHECK(stored.theme == 1);
+    CHECK(stored.accent == 2);
+#endif
+    CHECK(strcmp(stored.overview_rows, "SH") == 0);
+  }
+  /* Unknown status words fall back to HEALTH_OK. */
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "weird");
+  deliver();
+  CHECK(health_status() == HEALTH_OK);
+  /* Updating must not mask an error detail. */
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "error");
+  fm_str(MESSAGE_KEY_StatusDetail, "Boom");
+  deliver();
+  health_refresh();
+  CHECK(strcmp(health_status_text(), "Error Boom") == 0);
+#if !CAP_BATTERY
+  /* Aplite compiles the battery fields out entirely. */
+  fm_reset();
+  fm_int(MESSAGE_KEY_BatteryLevel, 55);
+  fm_str(MESSAGE_KEY_BatteryStatus, "High");
+  fm_str(MESSAGE_KEY_BatteryName, "Watch");
+  deliver();
+  CHECK(health_summary()->battery_level == -1);
+  CHECK(health_summary()->battery_status == BATTERY_STATUS_UNKNOWN);
+  CHECK(health_summary()->battery_name[0] == '\0');
+#endif
+  /* Outbox failures clear the updating flag. */
+  g_fail_outbox_begin = true;
+  health_refresh();
+  CHECK(!health_is_updating());
+  g_fail_outbox_begin = false;
+  g_fail_outbox_send = true;
+  health_refresh();
+  CHECK(!health_is_updating());
+  g_fail_outbox_send = false;
+  health_refresh();
+  CHECK(health_is_updating());
+  CHECK(g_outbox_failed != NULL);
+  g_outbox_failed(NULL, APP_MSG_OK, NULL);
+  CHECK(!health_is_updating());
+  /* Numeric tuple type/length gates. */
+  fm_reset();
+  fm_uint(MESSAGE_KEY_Steps, 777);
+  deliver();
+  CHECK(health_summary()->steps == 777);
+  fm_reset();
+  fm_raw(MESSAGE_KEY_Steps, TUPLE_INT, 2, 888);
+  deliver();
+  CHECK(health_summary()->steps == 777);
+  fm_reset();
+  fm_str(MESSAGE_KEY_Steps, "x");
+  deliver();
+  CHECK(health_summary()->steps == 777);
+  /* Unterminated strings are rejected. */
+  fm_reset();
+  fm_str(MESSAGE_KEY_Source, "Fitbit");
+  deliver();
+  {
+    char garbage[7] = { 'G', 'a', 'r', 'b', 'a', 'g', 'e' };
+    fm_reset();
+    fm_str_raw(MESSAGE_KEY_Source, garbage, 7);
+    deliver();
+    CHECK(strcmp(health_summary()->source, "Fitbit") == 0);
+  }
+  /* A split multi-byte character is dropped, not stored half. */
+  {
+    char split_src[23];
+    memset(split_src, 'A', 19);
+    split_src[19] = (char)0xC3;
+    split_src[20] = (char)0xA9;
+    split_src[21] = 'B';
+    split_src[22] = '\0';
+    fm_reset();
+    fm_str(MESSAGE_KEY_Source, split_src);
+    deliver();
+    CHECK(strlen(health_summary()->source) == 19);
+  }
+  /* HeartSeries keeps the first 24 bytes of an over-long array. */
+  {
+    uint8_t big_series[30];
+    int si;
+    for (si = 0; si < 30; si++) big_series[si] = (uint8_t)(100 + si);
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_HeartSeries, big_series, 30);
+    deliver();
+    CHECK(health_summary()->heart_series[0] == 100);
+    CHECK(health_summary()->heart_series[23] == 123);
+  }
+  /* Stale by age, then fresh again. */
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL) - 3600);
+  fm_str(MESSAGE_KEY_Status, "ok");
+  deliver();
+  CHECK(health_status() == HEALTH_STALE);
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "ok");
+  deliver();
+  CHECK(health_status() == HEALTH_OK);
+  /* A dropped inbox message surfaces as an error, never silently. */
+  CHECK(g_inbox_dropped != NULL);
+  g_inbox_dropped(APP_MSG_OK, NULL);
+  CHECK(health_status() == HEALTH_ERROR);
 
   if (failures) {
     printf("health harness: %d failure(s)\n", failures);

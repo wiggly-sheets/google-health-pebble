@@ -50,6 +50,8 @@ AppMessageResult app_message_open(uint32_t inbound_size, uint32_t outbound_size)
 void app_message_close(void);
 void app_message_register_inbox_received(AppMessageInboxReceivedCallback callback);
 void app_message_register_outbox_failed(AppMessageOutboxFailedCallback callback);
+typedef void (*AppMessageInboxDroppedCallback)(AppMessageResult reason, void *context);
+void app_message_register_inbox_dropped(AppMessageInboxDroppedCallback callback);
 void app_message_deregister_callbacks(void);
 AppMessageResult app_message_outbox_begin(DictionaryIterator **iterator);
 AppMessageResult app_message_outbox_send(void);

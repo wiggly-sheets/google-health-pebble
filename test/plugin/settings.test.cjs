@@ -590,6 +590,8 @@ test('properties: units encode as 0 auto, 1 metric, 2 imperial', () => {
 function loadPlugin(handlers) {
   const file = require.resolve('../../src/plugin/index.js');
   delete require.cache[file];
+  handlers.oauthCalls = [];
+  const oauthStub = handlers.oauth || {};
   global.Pebble = {
     secureStorage: handlers.storage || {
       getItem: async (key) => (handlers.items.has(key) ? handlers.items.get(key) : null),
@@ -600,9 +602,12 @@ function loadPlugin(handlers) {
     registerSourceHandler: (fn) => { handlers.source = fn; },
     registerActionHandler: (fn) => { handlers.action = fn; },
     registerConfigHandler: (fn) => { handlers.config = fn; },
-    refreshSources: () => { handlers.refreshes += 1; },
+    refreshSources: (sources) => { handlers.refreshes += 1; (handlers.refreshSourcesArgs = handlers.refreshSourcesArgs || []).push(sources); },
     sendConfigMessage: () => {},
-    oauth: handlers.oauth || {},
+    oauth: {
+      authorize: function () { var args = Array.prototype.slice.call(arguments); handlers.oauthCalls.push(['authorize'].concat(args)); return oauthStub.authorize ? oauthStub.authorize.apply(null, args) : Promise.resolve({}); },
+      refresh: function () { var args = Array.prototype.slice.call(arguments); handlers.oauthCalls.push(['refresh'].concat(args)); return oauthStub.refresh ? oauthStub.refresh.apply(null, args) : Promise.resolve({}); },
+    },
   };
   require('../../src/plugin/index.js');
   delete require.cache[file];
@@ -905,6 +910,7 @@ test('settings: a display-only save refreshes subscribers but keeps the cache', 
 
     assert.strictEqual(reply.ok, true);
     assert.strictEqual(handlers.refreshes, 1);
+    assert.deepStrictEqual(handlers.refreshSourcesArgs, [['googlehealth/summary']]);
     assert.notStrictEqual(health.getCached(health.cacheKey(now), now, false), null);
     assert.strictEqual(health.readSettings().theme, 'light');
   } finally {
@@ -1557,6 +1563,7 @@ test('settings: a storage failure while clearing account state still replies and
     assert.strictEqual(reply.connected, true);
     assert.strictEqual(storedTokens(items).accessToken, 'new-token');
     assert.strictEqual(handlers.refreshes, 1);
+    assert.deepStrictEqual(handlers.oauthCalls, [['authorize', 'google-health']]);
     assert.deepStrictEqual(health.readDevices(), [], 'devices are cleared before the bad write');
     const settings = health.readSettings();
     assert.strictEqual(settings.metrics, undefined, 'a failed write cannot keep old metrics');
