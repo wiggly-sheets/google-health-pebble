@@ -170,7 +170,7 @@ table lists what must stay covered:
 | Group | Fields |
 | --- | --- |
 | Counts and time | `steps`, `step_goal`, `updated_at`, `series_day` |
-| Readings | sleep minutes, stages, heart rates, SpO2, skin temperature and delta, floors, active minutes, calories, respiratory rate, HRV, VO2 max, weight, distance, exercise days, active hours and goal |
+| Readings | sleep minutes, stages, sleep efficiency, active zone minutes, fat-burn/cardio/peak zones, heart rates, SpO2, skin temperature and delta, floors, active minutes, calories, respiratory rate, HRV, VO2 max, weight, distance, exercise days, active hours and goal |
 | Battery | `battery_level`, `battery_status`, `battery_sync`, `battery_name` |
 | Layout | `page_order`, `overview_rows`, `heart_series`, `enabled_mask` |
 | Display | `flags`, `theme`, `accent`, `text_size`, `font`, `swipe`, `tap`, `units` |
@@ -186,7 +186,7 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    Aplite variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
 3. `pebble doctor` — manifest and resource checks. Seven unignored flexible-binary advisories
-   are expected (4× `PBL_COLOR`, 3× `PBL_TOUCH` in `src/c/ui.c`). The seven
+   are expected (4× `PBL_COLOR`, 3× `PBL_TOUCH` in `src/c/ui.c`). The eight
    `PBL_PLATFORM_APLITE` sites (one in `src/c/caps.h`, one in `src/c/health.c`, six in `src/c/icons.c`) carry
    `pebble-doctor: ignore` comments and stay silent.
    Do not chase the eight: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no

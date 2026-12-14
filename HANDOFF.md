@@ -108,7 +108,7 @@ google-health-pebble/
       icon.png
   test/
     plugin/  (*.test.cjs)
-    c/       (host harnesses: storage-harness.c, health-harness.c)
+    c/       (host harnesses: storage-harness.c, health-harness.c, run-storage-tests.cjs, stub/pebble.h)
   README.md
 ```
 
