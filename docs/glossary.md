@@ -27,7 +27,8 @@ only inside that window; a manual refresh ignores it.
 filters, for example `sleep.interval.civil_end_time >= "2026-12-03"`.
 
 **config handler** — The plugin's settings-page entry point, `Pebble.registerConfigHandler`. It
-answers `connect`, `disconnect`, `setGoal`, `setSettings` and `status`.
+answers `connect`, `connectCustom`, `disconnect`, `setGoal`, `setSettings`, `status` and
+`workouts`.
 
 **config page** — `src/config/index.html`, the Pebble app settings WebView. It sends config
 messages to the plugin and never loads Google's consent page.

@@ -92,32 +92,24 @@ google-health-pebble/
       storage.h
       health.c
       health.h
+      icons.c
+      icons.h
+      workouts.c
+      workouts.h
+      caps.h
     pkjs/
       index.js
-      appmessage.js
-      format.js
     plugin/
       index.js
-      google-health.js
-      token.js
-      cache.js
     config/
       index.html
-      config.js
-      config.css
   resources/
     icons/
       icon.png
     fonts/
   test/
-    plugin/
-      google-health.test.js
-    fixtures/
-      steps.json
-      sleep.json
-      heart-rate.json
-  tools/
-    fetch-fixture.sh
+    plugin/  (*.test.cjs)
+    c/       (host harnesses: storage-harness.c, health-harness.c)
   README.md
 ```
 
@@ -127,7 +119,7 @@ This is a starting layout, not a hard rule. Keep the C watchapp, PKJS, plugin, a
 
 ### Screens
 
-Use Overview plus four optional pages with wrap-around navigation: Today, Sleep, Heart, and Battery. Overview is always the first page; the others can be turned off and ordered. Every watch must work with buttons alone. Touch is an optional shortcut on Round 2 and Time 2.
+Use Overview plus five optional pages with wrap-around navigation: Today, Sleep, Heart, Workouts, and Battery. Overview is always the first page; the others can be turned off and ordered. Every watch must work with buttons alone. Touch is an optional shortcut on Round 2 and Time 2.
 
 **Today**
 
@@ -211,7 +203,7 @@ The combined app and plugin `package.json` should follow the current `plugin-tes
     {
       "name": "Internet",
       "parameters": {
-        "domains": ["health.googleapis.com"]
+        "domains": ["health.googleapis.com", "oauth2.googleapis.com", "openidconnect.googleapis.com"]
       },
       "reason": "Fetch steps, sleep, and heart-rate data from Google Health.",
       "required": true

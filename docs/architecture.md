@@ -226,9 +226,10 @@ timestamp reads as up to date.
 
 ## Known limits
 
-- One refresh can issue up to 19 Google Health requests through `Promise.allSettled`: 5 core
-  and up to 14 optional enabled metrics; disabled optional metrics are skipped. Partial results
-  are kept; nothing is retried automatically.
+- One refresh can issue up to 22 Google Health requests through `Promise.allSettled`: 5 core,
+  14 optional enabled metrics and 3 forecast calls; disabled optional metrics are skipped
+  (on Aplite the battery request is skipped too). Partial results are kept; nothing is
+  retried automatically.
 - No background sync. Data moves only while the watchapp is open or when the user refreshes.
 - The Google app is In production, unverified, for personal use. The 100-user cap and the
   unverified warning remain, and broker refresh tokens no longer expire after 7 days. A public
