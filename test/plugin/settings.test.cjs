@@ -764,6 +764,13 @@ test('tokens: an authorize without broker_refresh replaces the old broker', asyn
       { accessToken: 'new-token', brokerRefresh: '', expiresAt: 0 });
     assert.strictEqual('accountEmail' in bundle, false, 'an authorize never inherits the prior account line');
 
+    // Same rule when the response itself rotates the broker: still no inheritance.
+    const rotated = health.bundleFromResponse(
+      { access_token: 'new-token-2', broker_refresh: 'rotated-broker' }, storedTokens(items),
+      { replaceBroker: true });
+    assert.strictEqual(rotated.brokerRefresh, 'rotated-broker');
+    assert.strictEqual('accountEmail' in rotated, false, 'a rotated authorize never inherits either');
+
     await health.writeTokenBundle(epoch, bundle);
     assert.deepStrictEqual(await health.readTokenBundle(epoch), bundle);
 

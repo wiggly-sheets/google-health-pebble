@@ -28,8 +28,9 @@ happens to publish the same source.
 
 1. `main()` runs `health_init()` then `ui_init()`, subscribes a minute tick, and calls
    `health_request()`.
-2. `health_init()` resets the summary, loads the stored record, opens AppMessage with a
-   1024-byte inbox and 128-byte outbox, and registers the inbox and outbox-failed handlers.
+2. `health_init()` resets the summary, loads the stored record, and registers the inbox and
+   outbox-failed handlers; `health_open_messages()` then opens AppMessage (1024-byte inbox,
+   128-byte outbox; 256/636 on Aplite) before the window is created.
 3. `health_request()` sends `{Request: 1}`.
 4. PKJS on `ready` sends its last payload and subscribes to source `googlehealth/summary` for
    the app's own plugin UUID, listing every property it wants.
@@ -117,13 +118,14 @@ Rules:
   three from its own error mapping.
 - Settings keys ride with every payload, so a watch restart restores the layout before any
   reading arrives. PKJS sends them alone when it has no cached data.
-- Size budget: `health_init()` opens a 1024-byte inbox, but `app_message_open()`'s result is
-  unchecked and no `inbox_dropped` handler is registered. Guaranteed minimums are 124 bytes
-  inbox / 636 bytes outbox; larger asks can fail with `APP_MSG_OUT_OF_MEMORY`. The worst
-  payload (52 declared keys; ~50 in the worst inbound message, plus a 240-byte
-  `WatchBlob`) is ~910 bytes on the error-replay path (~863 bytes on the data path), inside the 1024 ask. Check
-  `app_message_inbox_size_maximum()` and `heap_bytes_free()` on the Aplite emulator before
-  shrinking the inbox to 512 bytes.
+- Size budget: `health_open_messages()` opens AppMessage before the window is created
+  (opening after the window push hangs on Aplite). Other watches ask for a 1024-byte inbox
+  and 128-byte outbox; Aplite asks for 256 bytes inbox and 636 bytes outbox (the guaranteed
+  minima are 124/636), and PKJS splits Aplite payloads into thirds plus the `WatchBlob` as
+  its own message so each fits 256 bytes. `app_message_open()`'s result is unchecked and no
+  `inbox_dropped` handler is registered. The worst single payload (52 declared keys; ~50 in
+  the worst inbound message, plus a 240-byte `WatchBlob`) is ~910 bytes on the error-replay
+  path (~863 bytes on the data path), inside the 1024 ask.
 - `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Aplite compiles the Battery page out, so `B` is dropped for it. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
@@ -166,8 +168,9 @@ RAM for it in the summary record.
   per day for seven days (steps, active minutes, average heart rate). `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
-  fixed appearance and no Battery page; Overview rows, the heartbeat animation, the
-  session browser and the weekly forecast fit beside the rest (LTO on Aplite made the room).
+  fixed appearance, no Battery page, no sliding page transitions and no heartbeat
+  animation; Overview rows, the session browser and the weekly forecast fit beside the
+  rest (LTO on Aplite made the room).
   The
   Workouts page and its data stay. Every other platform has the full set. The settings page
   reads the watch model from the status reply and hides the controls that model cannot use.

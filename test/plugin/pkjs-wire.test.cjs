@@ -659,7 +659,12 @@ test('pkjs: on Aplite the PageOrder sent never carries Battery', () => {
   const h = harness({ watchPlatform: 'aplite' });
   h.start();
   h.data(FULL);
-  assert.strictEqual(h.lastSent().PageOrder, 'OTSHW');
+  assert.ok(h.sent.length >= 2, 'the payload splits into several messages on Aplite');
+  const merged = Object.assign({}, ...h.sent);
+  assert.strictEqual(merged.PageOrder, 'OTSHW');
+  for (const part of h.sent) {
+    assert.ok(!String(part.PageOrder || '').includes('B'), 'no part carries Battery');
+  }
 });
 
 test('pkjs: a lost clear message is repaired by the next Request', () => {

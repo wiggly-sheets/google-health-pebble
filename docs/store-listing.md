@@ -49,9 +49,9 @@ all with read-only scopes.
 
 - OAuth tokens are stored in the Pebble phone app's secure storage. The Pebble OAuth broker at
   appstore-api.repebble.com exchanges them with Google; health readings go directly to
-  health.googleapis.com. In custom mode, token refreshes go directly to oauth2.googleapis.com,
-  a one-time lookup at openidconnect.googleapis.com reads the signed-in account's email
-  address (shown in settings), and no broker is used.
+  health.googleapis.com. In custom mode, token refreshes go directly to oauth2.googleapis.com
+  and no broker is used. At connect time, one lookup to openidconnect.googleapis.com reads
+  the signed-in account's email address (shown in settings).
 - The latest summary is cached on the phone and on the watch so it can be shown offline.
   Older cached days are removed automatically.
 - The only third party involved is the Pebble OAuth broker, used for sign-in. No health data is
