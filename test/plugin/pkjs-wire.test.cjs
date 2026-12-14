@@ -26,6 +26,7 @@ function harness(options = {}) {
   const held = [];
   const listeners = {};
   const store = new Map();
+  if (options.seedStore) for (const [key, value] of Object.entries(options.seedStore)) store.set(key, value);
   const timers = new Map();
   let clock = 100000;
   let timerId = 0;
@@ -481,7 +482,8 @@ test('pkjs: an error payload keeps the cached series and the last numbers', () =
 
 test('pkjs: a refused permission is an error, not an offline watch', () => {
   const h = harness();
-  h.start().error({ code: 'PERMISSION_DENIED' });
+  h.start().data(FULL);
+  h.error({ code: 'PERMISSION_DENIED' });
   const payload = h.lastSent();
   assert.strictEqual(payload.Status, 'error');
   assert.strictEqual(payload.StatusDetail, 'Allow Internet for Google Health');
@@ -498,7 +500,8 @@ test('pkjs: every status detail fits the watch buffer', () => {
   ];
   for (const [err, status, detail] of cases) {
     const h = harness();
-    h.start().error(err);
+    h.start().data(FULL);
+    h.error(err);
     const payload = h.lastSent();
     assert.strictEqual(payload.Status, status, err.code);
     assert.strictEqual(payload.StatusDetail, detail, err.code);
@@ -507,7 +510,7 @@ test('pkjs: every status detail fits the watch buffer', () => {
 });
 
 test('pkjs: an older phone app reports UNSUPPORTED rather than throwing', () => {
-  const h = harness({ noSubscribe: true });
+  const h = harness({ noSubscribe: true, seedStore: { [CACHE_KEY]: JSON.stringify({ Steps: 500, UpdatedAt: 10, Status: 'ok' }) } });
   h.ready();
   const payload = h.lastSent();
   assert.strictEqual(payload.Status, 'error');
@@ -606,7 +609,8 @@ test('pkjs: a disconnect detail and the fallback slice fit the watch buffer', ()
   assert.strictEqual(h.lastSent().StatusDetail.length, 39);
 
   const long = harness();
-  long.start().error({ code: 'X'.repeat(80) });
+  long.start().data(FULL);
+  long.error({ code: 'X'.repeat(80) });
   assert.strictEqual(long.lastSent().StatusDetail.length, 39, 'the fallback slice is 39');
 });
 
@@ -689,10 +693,11 @@ test('pkjs: on Aplite coupled keys share one part and the blob rides last alone'
   assert.ok(errPart >= 0 && 'StatusDetail' in h.sent[errPart], 'the error detail shares the status part');
 });
 
-/** Modeled AppMessage wire size: 7-byte tuple header (key, type, length) plus the value. */
+/** Modeled AppMessage wire size: per tuple, a 7-byte header (key, type, length) plus the value. */
 function wireBytes(part) {
-  let total = 7;
+  let total = 0;
   for (const value of Object.values(part)) {
+    total += 7;
     if (typeof value === 'number') total += 4;
     else if (typeof value === 'string') total += Buffer.byteLength(value) + 1;
     else total += value.length; // byte arrays
@@ -702,7 +707,7 @@ function wireBytes(part) {
 
 test('pkjs: every Aplite part fits the 256-byte inbox (data and error payloads)', () => {
   const h = harness({ watchPlatform: 'aplite' });
-  h.store.set('gh.watchBlob', blobHex([2, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(28).fill(0)]));
+  h.store.set('gh.watchBlob', blobHex([2, 21, ...new Array(210).fill(0), ...new Array(28).fill(0)]));
   h.start();
   h.data(FULL);
   assert.ok(h.sent.length >= 4, 'the payload splits into quarters plus the blob');
@@ -711,6 +716,18 @@ test('pkjs: every Aplite part fits the 256-byte inbox (data and error payloads)'
   h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
   assert.ok(h.sent.length >= 2, 'the error payload splits on Aplite');
   for (const part of h.sent) assert.ok(wireBytes(part) <= 256, 'error part fits: ' + wireBytes(part));
+});
+
+test('pkjs: Aplite parts fit with longest names and a full-size blob', () => {
+  const h = harness({ watchPlatform: 'aplite' });
+  h.store.set('gh.watchBlob', blobHex([2, 21, ...new Array(210).fill(0), ...new Array(28).fill(0)]));
+  h.start();
+  h.data({ ...FULL, source: { shortText: { text: 'x'.repeat(20) } }, resting_source: { shortText: { text: 'y'.repeat(20) } } });
+  assert.ok(h.sent.length >= 4, 'the payload splits into quarters plus the blob');
+  const blobPart = h.sent[h.sent.length - 1];
+  assert.deepStrictEqual(Object.keys(blobPart), ['WatchBlob']);
+  assert.strictEqual(wireBytes(blobPart), 7 + 240, 'blob part carries the full 240 bytes');
+  for (const part of h.sent) assert.ok(wireBytes(part) <= 256, 'part fits: ' + wireBytes(part));
 });
 
 test('pkjs: an Aplite send stays pending until its last part lands', () => {
@@ -775,6 +792,27 @@ test('pkjs: a connect clear drops only the phone copy and tells the watch nothin
   assert.strictEqual(
     h.config({ type: 'clearCache', mode: 'connect', seq: 2, before: 40000 }).ok, true);
 });
+test('storage.h metric order matches the PKJS metric keys', () => {
+  const header = fs.readFileSync(path.join(__dirname, '../../src/c/storage.h'), 'utf8');
+  const nameByKey = {
+    DISTANCE: 'distance', FLOORS: 'floors', ACTIVE_MINUTES: 'active_minutes', CALORIES: 'calories',
+    ACTIVE_ZONE_MINUTES: 'active_zone_minutes', SLEEP_STAGES: 'sleep_stages', SLEEP_AWAKE: 'sleep_awake',
+    RESPIRATORY_RATE: 'respiratory_rate', SPO2: 'spo2', SKIN_TEMP: 'skin_temp',
+    RESTING_HEART_RATE: 'resting_heart_rate', HRV: 'hrv', WEIGHT: 'weight', VO2_MAX: 'vo2_max',
+    ACTIVE_HOURS: 'active_hours', EXERCISE_DAYS: 'exercise_days',
+  };
+  const defines = [...header.matchAll(/#define\s+METRIC_([A-Z0-9_]+)\s+(\d+)/g)]
+    .filter((m) => nameByKey[m[1]])
+    .sort((a, b) => Number(a[2]) - Number(b[2]))
+    .map((m) => nameByKey[m[1]]);
+  const keysLiteral = SOURCE.match(/METRIC_KEYS\s*=\s*\[([^\]]+)\]/)[1];
+  const keys = [...keysLiteral.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepStrictEqual(keys, defines);
+  const version = Number(header.match(/#define\s+WORKOUT_VERSION\s+(\d+)/)[1]);
+  assert.strictEqual(version, 2);
+  assert.ok(new RegExp('\\[\\s*' + version + '\\s*,\\s*0\\s*\\]').test(SOURCE), 'PKJS blob header version matches storage.h');
+});
+
 function blobHex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
@@ -1081,9 +1119,8 @@ test('pkjs: a failed sign-in after a connect clear does not revive the old numbe
 
   h.error({ code: 'AUTH_REQUIRED' });
   const payload = h.lastSent();
-  assert.strictEqual(payload.Status, 'auth');
-  assert.strictEqual(payload.Steps, -1);
-  assert.strictEqual(payload.UpdatedAt, 0);
+  assert.strictEqual(payload.Status, undefined, 'no invented payload: the watch keeps its stored numbers');
+  assert.strictEqual(payload.Steps, undefined);
 });
 
 test('pkjs: the gap payload keeps the layout and the stored mask', () => {
@@ -1197,23 +1234,25 @@ test('pkjs: a synchronous throw from invokeAction becomes an error payload', () 
   h.api.invokeAction = () => {
     throw new Error('no plugin');
   };
-  h.start();
+  h.start().data(FULL);
+  h.sent.length = 0;
   h.refresh();
   const payload = h.lastSent();
   assert.strictEqual(payload.Status, 'error');
   assert.ok(payload.StatusDetail.includes('no plugin'));
 });
 
-test('pkjs: a refresh that never answers times out after twenty seconds', () => {
+test('pkjs: a refresh that never answers times out after forty-five seconds', () => {
   let calls = 0;
   const h = harness();
   h.api.invokeAction = () => {
     calls += 1;
     return new Promise(() => {});
   };
-  h.start();
+  h.start().data(FULL);
+  h.sent.length = 0;
   h.refresh();
-  h.advance(19999);
+  h.advance(44999);
   assert.strictEqual(h.sent.length, 0);
 
   h.advance(1);

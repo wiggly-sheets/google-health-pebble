@@ -528,12 +528,79 @@ static void check_blob(void) {
   CHECK(workout_count() == 0);
 }
 
+static void check_rejections(void) {
+  Summary out;
+  Summary raw = base_record();
+  storage_save(&raw);
+
+  /* Wrong stored size. */
+  slots[0].size = (int)sizeof(Summary) - 1;
+  CHECK(!storage_load(&out));
+
+  /* Wrong version with an honest checksum. */
+  raw = base_record();
+  raw.version = STORE_VERSION + 1;
+  raw.checksum = checksum_of(&raw);
+  memcpy(slots[0].data, &raw, sizeof(raw));
+  slots[0].size = (int)sizeof(raw);
+  slots[0].exists = true;
+  CHECK(!storage_load(&out));
+
+  /* Corrupted checksum field. */
+  raw = base_record();
+  storage_save(&raw);
+  slots[0].data[offsetof(Summary, checksum)] ^= 0xFF;
+  CHECK(!storage_load(&out));
+
+  /* Unterminated strings, one per guarded field. */
+  raw = base_record();
+  raw.version = STORE_VERSION;
+  memset(raw.source, 'A', sizeof(raw.source));
+  raw.checksum = checksum_of(&raw);
+  memcpy(slots[0].data, &raw, sizeof(raw));
+  slots[0].size = (int)sizeof(raw);
+  slots[0].exists = true;
+  CHECK(!storage_load(&out));
+
+  raw = base_record();
+  raw.version = STORE_VERSION;
+  memset(raw.resting_source, 'A', sizeof(raw.resting_source));
+  raw.checksum = checksum_of(&raw);
+  memcpy(slots[0].data, &raw, sizeof(raw));
+  CHECK(!storage_load(&out));
+
+  raw = base_record();
+  raw.version = STORE_VERSION;
+  memset(raw.page_order, 'A', sizeof(raw.page_order));
+  raw.checksum = checksum_of(&raw);
+  memcpy(slots[0].data, &raw, sizeof(raw));
+  CHECK(!storage_load(&out));
+
+  raw = base_record();
+  raw.version = STORE_VERSION;
+  memset(raw.battery_name, 'A', sizeof(raw.battery_name));
+  raw.checksum = checksum_of(&raw);
+  memcpy(slots[0].data, &raw, sizeof(raw));
+  CHECK(!storage_load(&out));
+
+  raw = base_record();
+  raw.version = STORE_VERSION;
+  memset(raw.overview_rows, 'A', sizeof(raw.overview_rows));
+  raw.checksum = checksum_of(&raw);
+  memcpy(slots[0].data, &raw, sizeof(raw));
+  CHECK(!storage_load(&out));
+
+  raw = base_record();
+  storage_save(&raw);
+}
+
 int main(void) {
   check_fields_cover_summary();
   check_load_and_checksum();
   check_sanitize();
   check_validators();
   check_blob();
+  check_rejections();
   if (failures) {
     printf("storage harness: %d failure(s)\n", failures);
     return 1;
