@@ -9,7 +9,7 @@
 
 // ---------------------------------------------------------------- workouts
 //
-// The phone packs one blob: a count, eight bytes per session, then seven daily rows. The page
+// The phone packs one blob: a count, ten bytes per session, then seven daily rows. The page
 // is a week summary; Select opens the session list and a long Select opens the forecast from any
 // page. Overlays draw into the same layer, so a held key costs no heap.
 

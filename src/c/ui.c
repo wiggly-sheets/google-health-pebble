@@ -1674,12 +1674,13 @@ static void draw_battery(GContext *ctx, Layout layout) {
     if (!local) {
       snprintf(sync, sizeof(sync), "Not synced yet");
     } else {
+      struct tm local_copy = *local;  // storage_day_index calls localtime too; keep our copy
       snprintf(sync, sizeof(sync), "Synced ");
       // An older day's hour alone would read as today, so only today gets the clock.
       if (storage_day_index(when) == storage_day_index(time(NULL))) {
         format_clock(sync + 7, sizeof(sync) - 7, when);
       } else {
-        strftime(sync + 7, sizeof(sync) - 7, "%Y-%m-%d", local);
+        strftime(sync + 7, sizeof(sync) - 7, "%Y-%m-%d", &local_copy);
       }
     }
     text_box(ctx, sync, small, GRect(x, y, w, layout.line_small), s_muted);
@@ -2003,7 +2004,7 @@ static bool transition_start(bool horizontal, int delta) {
 // ---------------------------------------------------------------- input
 
 static bool heart_beat_active(void) {
-  return s_canvas && health_has_data() && show_heartbeat() &&
+  return s_canvas && health_has_data() && show_heartbeat() && !overlay_is_open() &&
          page_type_at(s_page) == PAGE_HEART && health_summary()->latest_heart_rate > 0;
 }
 
@@ -2042,6 +2043,7 @@ static void beat_phase(void *data) {
     ui_redraw();
     beat_schedule(BEAT_FRAME_MS);
   }
+  if (!s_beat_timer) s_beat_bpm = 0;  // register failed; next redraw retries
   s_in_beat_callback = false;
 }
 
@@ -2062,6 +2064,7 @@ static void beat_sync(void) {
     s_beat_bpm = bpm;
     s_beat_big = true;
     beat_schedule(BEAT_FRAME_MS);
+    if (!s_beat_timer) s_beat_bpm = 0;  // register failed; next redraw retries
   }
 #endif
 }
