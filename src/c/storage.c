@@ -272,6 +272,7 @@ void storage_save(const Summary *summary) {
 static union {
   uint8_t blob[WORKOUT_MAX];
   uint8_t scratch[WORKOUT_SCRATCH_BYTES];  // MetricCell grid (ui.c); same size as 10 cells.
+  uint32_t align;  // keeps the union pointer-aligned for MetricCell casts
 } s_store;
 #define s_blob s_store.blob
 static uint16_t s_blob_len = 0;
@@ -333,7 +334,13 @@ bool workout_apply(const uint8_t *bytes, uint16_t length) {
   memcpy(s_blob, bytes, length);
   s_blob_len = length;
   s_blob_loaded = true;
-  persist_write_data(WORKOUT_KEY, s_blob, s_blob_len);
+  if (persist_write_data(WORKOUT_KEY, s_blob, s_blob_len) < 0) {
+    // The RAM copy would vanish at the first scratch use with no error shown; drop it now
+    // so the caller treats the blob as absent, exactly as a reload would.
+    s_blob_len = 0;
+    s_blob_loaded = false;
+    return false;
+  }
   return true;
 }
 

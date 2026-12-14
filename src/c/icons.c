@@ -60,7 +60,6 @@ void icons_draw_steps(GContext *ctx, GPoint origin, int size, GColor colour, GCo
   draw_mask(ctx, origin, size, FOOT_ROWS, rows, size >= rows * 2 ? 2 : 1);
 }
 
-// A barbell reads as activity at 16 px where a walking figure turns to mush: two plates, a bar.
 static const uint16_t CLOCK_ROWS[] = {
     0x03f0,  // ....XXXXXX....
     0x0c0c,  // ..XX......XX..
@@ -117,6 +116,7 @@ void icons_draw_warning(GContext *ctx, GPoint origin, int size, GColor colour, G
 #endif
 }
 
+// A barbell reads as activity at 16 px where a walking figure turns to mush: two plates, a bar.
 static const uint16_t BARBELL_ROWS[] = {
     0x0000,  // ..............
     0x1c0e,  // .XXX......XXX.
@@ -189,9 +189,10 @@ void icons_draw_heart(GContext *ctx, GPoint origin, int size, GColor colour, GCo
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   graphics_context_set_fill_color(ctx, colour);
   int rows = sizeof(HEART_ROWS) / sizeof(HEART_ROWS[0]);
-  // Centre the glyph in the caller's slot: the big pulse slot passes a nominal size over
-  // twice the glyph, so centre in ICON_WIDTH there; smaller slots centre in their own size.
-  draw_mask(ctx, origin, size >= 23 ? size : (size > 16 ? ICON_WIDTH : size), HEART_ROWS, rows,
+  // Centre the glyph in the caller's slot: the big pulse slot passes a nominal size of
+  // 23+ but the glyph draws at 28px, so centre as 28 there; smaller slots centre in
+  // ICON_WIDTH (size 17-22) or their own size.
+  draw_mask(ctx, origin, size >= 23 ? 28 : (size > 16 ? ICON_WIDTH : size), HEART_ROWS, rows,
             size >= 23 ? 2 : 1);
   (void)background;
 #else

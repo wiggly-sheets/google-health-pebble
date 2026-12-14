@@ -27,7 +27,8 @@ static Window *s_window;
 static Layer *s_canvas;
 static int s_page;
 
-// Page transitions slide the whole page, like the stock menu, on every platform.
+// Page transitions slide the whole page, like the stock menu, on every platform except
+// Aplite, which has no room for the second layer and draws the new page at once.
 // One-shot, 240 ms total, only when the user changes page.
 #define TRANSITION_STEP_MS 30
 static AppTimer *s_transition_timer;
@@ -254,7 +255,6 @@ static GRect figure_layout(const char *text, Figure figure, GRect box, int icon_
 }
 
 /** LECO figures shrink by one step for five digits, so 10000 steps still fit 144x168. */
-/** Icons sit beside the headline, but never under it on narrow 5-digit layouts. */
 /** Headline digits. Each family keeps roughly the same apparent size across text settings. */
 static Figure number_figure(int digits, bool big) {
   (void)big;  // the text size setting drives the size, so families stay comparable
