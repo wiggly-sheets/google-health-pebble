@@ -456,6 +456,14 @@ static void check_blob(void) {
   blob[0] = WORKOUT_VERSION;
   blob[1] = 2;
   blob[2] = 2;   // first session record: type, day offset, start minutes LE16,
+  blob[3] = 2;   // day offset 2
+  blob[4] = 30; blob[5] = 2;   // start 542 LE16
+  blob[7] = 100;  // metres low byte
+  blob[9] = 200; blob[10] = 1;  // kcal 456 LE16
+  blob[11] = 152;  // average heart rate
+  blob[58] = 0x34; blob[59] = 0x12;  // forecast row 6: 4660 steps LE16
+  blob[60] = 40; blob[61] = 1;  // forecast row 6: 296 active minutes LE16
+  blob[62] = 61;  // forecast row 6: 61 bpm
   blob[6] = 30;  // record byte 4 (duration in 5-minute units (x5 minutes, x10 metres); decode asserted in check_blob)
   blob[8] = 45;  // record byte 6 (metres high byte (x5 minutes, x10 metres); decode asserted in check_blob)
   blob[22] = 0xD2;  // first forecast row (header 2 + 2 records x 10 bytes): 1234 steps LE16
@@ -464,21 +472,41 @@ static void check_blob(void) {
   CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
   CHECK(workout_count() == 2);
   {
+    uint8_t torn[sizeof(blob)];
+    memcpy(torn, blob, sizeof(blob));
+    torn[WORKOUT_HEADER_BYTES + 1] = WORKOUT_DAYS;
+    CHECK(!workout_apply(torn, (uint16_t)sizeof(torn)));
+    CHECK(workout_count() == 2);
+  }
+  {
     WorkoutSession decoded;
     CHECK(workout_session_decode(0, &decoded));
     CHECK(decoded.type == 2);
-    CHECK(decoded.dayOffset == 0);
-    CHECK(decoded.startMin == 0);
+    CHECK(decoded.dayOffset == 2);
+    CHECK(decoded.startMin == 542);
     CHECK(decoded.durationMin == 150);
-    CHECK(decoded.metres == 115200);
-    CHECK(decoded.kcal == 0);
-    CHECK(decoded.avgHr == 0);
+    CHECK(decoded.metres == 116200);
+    CHECK(decoded.kcal == 456);
+    CHECK(decoded.avgHr == 152);
     CHECK(!workout_session_decode(9, &decoded));
     uint16_t steps, active;
     uint8_t hr;
     CHECK(workout_forecast_row(0, &steps, &active, &hr));
     CHECK(steps == 1234 && active == 0 && hr == 0);
+    CHECK(workout_forecast_row(6, &steps, &active, &hr));
+    CHECK(steps == 4660 && active == 296 && hr == 61);
     CHECK(!workout_forecast_row(7, &steps, &active, &hr));
+    {
+      uint8_t maxb[234];
+      memset(maxb, 0, sizeof(maxb));
+      maxb[0] = WORKOUT_VERSION;
+      maxb[1] = 19;
+      CHECK(workout_apply(maxb, (uint16_t)sizeof(maxb)));
+      CHECK(workout_count() == 19);
+      CHECK(workout_forecast_row(6, &steps, &active, &hr));
+      CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
+      CHECK(workout_count() == 2);
+    }
   }
   // The grid cells share the blob's bytes: clobbering must not lose it.
   storage_scratch()[0] = 0xFF;
@@ -510,7 +538,7 @@ static void check_blob(void) {
   uint8_t short_blob[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES];
   memset(short_blob, 0, sizeof(short_blob));
   short_blob[0] = WORKOUT_VERSION;
-  short_blob[1] = 10;  // ten sessions need 2 + 10*10 + 28 = 130 bytes
+  short_blob[1] = 10;  // ten sessions need 2 + 10*10 + 42 = 144 bytes
   CHECK(!workout_apply(short_blob, (uint16_t)sizeof(short_blob)));
   CHECK(!workout_apply(NULL, 0));
   CHECK(!workout_apply(blob, 0));

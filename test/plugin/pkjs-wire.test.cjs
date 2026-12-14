@@ -731,7 +731,7 @@ test('pkjs: Aplite parts fit with longest names and a full-size blob', () => {
   assert.ok(h.sent.length >= 4, 'the payload splits into quarters plus the blob');
   const blobPart = h.sent[h.sent.length - 1];
   assert.deepStrictEqual(Object.keys(blobPart), ['WatchBlob']);
-  assert.strictEqual(wireBytes(blobPart), 1 + 7 + 234, 'blob part carries the full 240 bytes');
+  assert.strictEqual(wireBytes(blobPart), 1 + 7 + 234, 'blob part carries the full 234 bytes');
   for (const part of h.sent) assert.ok(wireBytes(part) <= 256, 'part fits: ' + wireBytes(part));
 });
 
@@ -810,6 +810,10 @@ test('storage.h metric order matches the PKJS metric keys', () => {
     .filter((m) => nameByKey[m[1]]);
   const metricCount = Number(header.match(/#define\s+METRIC_COUNT\s+(\d+)/)[1]);
   assert.strictEqual(rawDefines.length, metricCount, 'every METRIC_* define is a known metric');
+  const allNames = [...header.matchAll(/#define\s+METRIC_([A-Z0-9_]+)\s+\d+/g)]
+    .map((m) => m[1]).filter((n) => n !== 'COUNT');
+  assert.strictEqual(allNames.length, metricCount, 'no unknown METRIC_* defines');
+  for (const name of allNames) assert.ok(nameByKey[name], 'unknown metric define ' + name);
   assert.deepStrictEqual(rawDefines.map((m) => Number(m[2])).sort((a, b) => a - b),
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     'METRIC_* values are a permutation of 0..15');
@@ -1297,7 +1301,7 @@ test('pkjs: a refresh that never answers times out after forty-five seconds', ()
   assert.strictEqual(h.invokes[0].plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
   assert.strictEqual(h.invokes[0].action, 'refresh');
   assert.strictEqual(Object.keys(h.invokes[0].args).length, 0);
-  h.advance(44999);
+  h.advance(119999);
   assert.strictEqual(h.sent.length, 0);
 
   h.advance(1);
@@ -1311,7 +1315,7 @@ test('pkjs: a refresh that never answers times out after forty-five seconds', ()
 
 // ------------------------------------------------------------------ pages and heartbeat
 
-test('pkjs: five page letters reach the watch, and a four-letter order upgrades', () => {
+test('pkjs: six page letters reach the watch, and a four-letter order upgrades', () => {
   const legacy = harness();
   legacy.store.set(SETTINGS_KEY, JSON.stringify(settings({
     pages: ['sleep', 'heart', 'overview', 'today'],
@@ -1535,4 +1539,28 @@ test('aplite payloads omit the battery keys the watch compiles out', () => {
       assert.ok(!(key in part), key + ' must not be sent to Aplite');
     }
   }
+});
+
+test('enums: plugin index arrays match the C meaning order', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../../src/plugin/index.js'), 'utf8');
+  const grab = (name) => {
+    const line = src.split('\n').find((l) => l.startsWith('var ' + name + ' = ['));
+    assert.ok(line, name + ' is defined');
+    return [...line.matchAll(/'([^']+)'/g)].map((x) => x[1]);
+  };
+  assert.deepStrictEqual(grab('THEMES'), ['auto', 'dark', 'light']);
+  assert.deepStrictEqual(grab('ACCENTS'), ['auto', 'white', 'green', 'orange', 'blue', 'pink']);
+  assert.deepStrictEqual(grab('SWIPES'), ['horizontal', 'vertical', 'both']);
+  assert.deepStrictEqual(grab('TAPS'), ['bottom', 'anywhere', 'off']);
+  assert.deepStrictEqual(grab('TEXTS'), ['compact', 'regular', 'large']);
+  assert.deepStrictEqual(grab('FONTS'), ['leco', 'bitham', 'roboto']);
+});
+
+test('wire: the whole payload fits the 1024-byte inbox on other watches', () => {
+  const h = harness({ watchPlatform: 'flint' });
+  h.store.set('gh.watchBlob', blobHex([3, 19, ...new Array(190).fill(0), ...new Array(42).fill(0)]));
+  h.start();
+  h.data(FULL);
+  assert.strictEqual(h.sent.length, 1);
+  assert.ok(wireBytes(h.sent[0]) <= 1024, 'single message fits: ' + wireBytes(h.sent[0]));
 });

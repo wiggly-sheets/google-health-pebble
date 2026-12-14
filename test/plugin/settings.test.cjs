@@ -120,7 +120,7 @@ test('settings: each invalid field falls back without resetting the others', () 
   assert.strictEqual(settings.heartDevice, 'Fitbit Air');
 });
 
-test('settings: pages must be exactly the five ids, each once', () => {
+test('settings: pages must be exactly the six ids, each once', () => {
   assert.deepStrictEqual(health.normalizeSettings({}).pages, DEFAULTS.pages);
   assert.deepStrictEqual(
     health.normalizeSettings({ pages: ['battery', 'heart', 'today', 'overview', 'sleep', 'workouts'] }).pages,

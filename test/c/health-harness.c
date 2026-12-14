@@ -42,9 +42,11 @@ int persist_read_data(const uint32_t key, void *buffer, const size_t buffer_size
   return slot->size;
 }
 
+static int g_store_writes;
 int persist_write_data(const uint32_t key, const void *data, const size_t data_size) {
   Slot *slot = slot_for(key);
   if (!slot || data_size > sizeof(slot->data)) return -1;
+  if (key == STORE_KEY) g_store_writes += 1;
   memcpy(slot->data, data, data_size);
   slot->size = (int)data_size;
   slot->exists = true;
@@ -63,7 +65,9 @@ static uint8_t g_written_size;
 static AppTimerCallback g_timer_callback;
 static void *g_timer_context;
 
+static bool g_fail_open;
 AppMessageResult app_message_open(const uint32_t inbound_size, const uint32_t outbound_size) {
+  if (g_fail_open) return APP_MSG_BUSY;
   g_open_inbound = inbound_size;
   g_open_outbound = outbound_size;
   return APP_MSG_OK;
@@ -113,19 +117,25 @@ bool dict_write_int(DictionaryIterator *iter, const uint32_t key, const void *va
   return true;
 }
 
+static uint32_t g_timer_timeout;
+static int g_timer_registers;
+static int g_timer_cancels;
 AppTimer *app_timer_register(const uint32_t timeout_ms, AppTimerCallback callback, void *context) {
   static int token;
-  (void)timeout_ms;
+  g_timer_timeout = timeout_ms;
+  g_timer_registers += 1;
   g_timer_callback = callback;
   g_timer_context = context;
   return (AppTimer *)&token;
 }
 
 void app_timer_cancel(AppTimer *timer) {
+  g_timer_cancels += 1;
   (void)timer;
 }
 
-void ui_redraw(void) {}
+static int g_redraws;
+void ui_redraw(void) { g_redraws += 1; }
 
 #include "../../src/c/storage.c"
 #include "../../src/c/health.c"
@@ -801,6 +811,64 @@ int main(void) {
     CHECK(health_summary()->updated_at == before);
   }
   CHECK(health_has_data());
+
+  /* Stub outcomes are observable: untouched messages neither save nor redraw. */
+  {
+    int writes_before = g_store_writes;
+    int redraws_before = g_redraws;
+    fm_reset();
+    deliver();
+    CHECK(g_store_writes == writes_before);
+    CHECK(g_redraws == redraws_before);
+    fm_reset();
+    fm_int(MESSAGE_KEY_Steps, 4242);
+    deliver();
+    CHECK(g_store_writes == writes_before + 1);
+    CHECK(g_redraws == redraws_before + 1);
+    health_refresh();
+    CHECK(g_timer_timeout == 30000);
+    CHECK(g_timer_registers >= 1);
+    fm_reset();
+    fm_int(MESSAGE_KEY_Steps, 4243);
+    deliver();
+    CHECK(g_timer_cancels >= 1);
+    uint8_t wblob[54];
+    memset(wblob, 0, sizeof(wblob));
+    wblob[0] = WORKOUT_VERSION;
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_WatchBlob, wblob, sizeof(wblob));
+    redraws_before = g_redraws;
+    deliver();
+    CHECK(g_redraws == redraws_before + 1);
+    g_fail_open = true;
+    health_open_messages();
+    CHECK(health_status() == HEALTH_ERROR);
+    g_fail_open = false;
+  }
+
+  /* The status words the watch shows for each state. */
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "ok");
+  deliver();
+  CHECK(strcmp(health_status_text(), "Up to date") == 0);
+  health_refresh();
+  CHECK(strcmp(health_status_text(), "Updating") == 0);
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "stale");
+  deliver();
+  CHECK(strcmp(health_status_text(), "Stale") == 0);
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "auth");
+  deliver();
+  CHECK(strcmp(health_status_text(), "Reconnect in settings") == 0);
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "offline");
+  deliver();
+  CHECK(strcmp(health_status_text(), "Offline") == 0);
 
   /* A dropped inbox message surfaces as an error, never silently. */
   CHECK(g_inbox_dropped != NULL);

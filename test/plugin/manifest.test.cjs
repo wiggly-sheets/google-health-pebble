@@ -148,6 +148,8 @@ test('manifest: message key IDs stay where the watch expects them', () => {
     assert.ok(m, 'stub defines MESSAGE_KEY_' + name);
     assert.strictEqual(Number(m[1]), 10000 + index, 'stub MESSAGE_KEY_' + name + ' == 10000 + index');
   });
+  assert.strictEqual((stub.match(/#define MESSAGE_KEY_/g) || []).length, 52,
+    'stub defines no extra message keys');
 });
 test('manifest: routing identity agrees across package, plugin and PKJS', () => {
   const uuid = '35824d8f-34cc-4aec-baba-dbda9c043abc';
