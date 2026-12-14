@@ -284,11 +284,19 @@ static uint16_t blob_minimum(void) {
 
 /** One layout check for both the live message and the stored copy. */
 static bool blob_valid(const uint8_t *bytes, uint16_t length) {
-  return bytes && length >= blob_minimum() && length <= WORKOUT_MAX &&
-         bytes[0] == WORKOUT_VERSION &&
-         WORKOUT_HEADER_BYTES + (uint16_t)bytes[1] * WORKOUT_RECORD_BYTES +
-                 WORKOUT_FORECAST_BYTES <=
-             length;
+  if (!bytes || length < blob_minimum() || length > WORKOUT_MAX ||
+      bytes[0] != WORKOUT_VERSION ||
+      WORKOUT_HEADER_BYTES + (uint16_t)bytes[1] * WORKOUT_RECORD_BYTES +
+              WORKOUT_FORECAST_BYTES >
+          length) {
+    return false;
+  }
+  // A torn write can pass the structural checks with a garbage day byte; reject the
+  // whole blob rather than show that session on the wrong day.
+  for (uint8_t i = 0; i < bytes[1]; i++) {
+    if (bytes[WORKOUT_HEADER_BYTES + (uint16_t)i * WORKOUT_RECORD_BYTES + 1] >= WORKOUT_DAYS) return false;
+  }
+  return true;
 }
 
 static void blob_ensure(void) {
@@ -357,7 +365,7 @@ bool workout_apply(const uint8_t *bytes, uint16_t length) {
   memcpy(s_blob, bytes, length);
   s_blob_len = length;
   s_blob_loaded = true;
-  if (persist_write_data(WORKOUT_KEY, s_blob, s_blob_len) < 0) {
+  if (persist_write_data(WORKOUT_KEY, s_blob, s_blob_len) != (int)s_blob_len) {
     // The RAM copy would vanish at the first scratch use with no error shown; drop it now
     // so the caller treats the blob as absent, exactly as a reload would.
     s_blob_len = 0;

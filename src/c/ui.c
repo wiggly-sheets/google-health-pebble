@@ -463,6 +463,10 @@ static const char *status_line_text(Layout layout) {
   return text;
 }
 
+bool ui_status_is_alert(void) { return status_is_alert(); }
+
+const char *ui_status_line_text(Layout layout) { return status_line_text(layout); }
+
 /** "a<sep>b" written to dst, or just "a" when b is empty (a reading with no second half). */
 static void join2(char *dst, size_t size, const char *a, const char *sep, const char *b) {
   if (b && b[0]) {

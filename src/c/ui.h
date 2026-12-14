@@ -29,3 +29,7 @@ GColor accent_reading(void);
 GColor ui_ink(void);
 GColor ui_muted(void);
 GColor ui_background_color(void);
+
+// Status line shared with the workouts page footer slot.
+bool ui_status_is_alert(void);
+const char *ui_status_line_text(Layout layout);

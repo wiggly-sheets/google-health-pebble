@@ -158,6 +158,11 @@ void workouts_draw(GContext *ctx, Layout layout) {
              GRect(x, y + inner.size.h / 4, w, layout.line_body + 6), ui_ink());
     text_box(ctx, "in the last 7 days", small,
              GRect(x, y + inner.size.h / 4 + layout.line_body + 8, w, layout.line_small), ui_muted());
+    if (ui_status_is_alert()) {
+      int hint_top = inner.origin.y + inner.size.h - layout.line_small;
+      text_box(ctx, ui_status_line_text(layout), small,
+               GRect(x, hint_top, w, layout.line_small), ui_ink());
+    }
     return;
   }
 
@@ -187,8 +192,13 @@ void workouts_draw(GContext *ctx, Layout layout) {
 
   int hint_top = inner.origin.y + inner.size.h - layout.line_small;
   if (y < hint_top) {
-    text_box(ctx, "Hold Select for the week", small,
-             GRect(x, hint_top, w, layout.line_small), ui_muted());
+    if (ui_status_is_alert()) {
+      text_box(ctx, ui_status_line_text(layout), small,
+               GRect(x, hint_top, w, layout.line_small), ui_ink());
+    } else {
+      text_box(ctx, "Hold Select for the week", small,
+               GRect(x, hint_top, w, layout.line_small), ui_muted());
+    }
   }
 }
 
