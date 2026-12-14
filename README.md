@@ -144,7 +144,7 @@ npm test
 
 ## Status
 
-Version 1.1.0 is published unlisted on the RePebble store; 1.1.1 is the current candidate and adds a clearer sign-in error when an account has no Google Health profile yet. The build is green.
+Version 1.0.0 launches on the RePebble store as a fresh listing under the current developer account. The earlier unlisted listing (app ID febd31ab5138472c91c3f186, published under a since-lost login) is abandoned and invisible; only its owner or RePebble support can delete it. The build is green.
 
 Known limits:
 
