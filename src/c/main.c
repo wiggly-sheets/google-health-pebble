@@ -8,6 +8,7 @@
 // wires them together.
 int main(void) {
   health_init();
+  health_open_messages();
   ui_init();
   health_request();
 

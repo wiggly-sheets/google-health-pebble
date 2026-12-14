@@ -497,10 +497,12 @@ function settle(ticket, key, ok) {
   }
 }
 
-function deliver(payload, ticket, retry, key) {
+function deliver(payload, ticket, retry, key, after) {
   try {
     Pebble.sendAppMessage(payload, function () {
       settle(ticket, key, true);
+      // Follow-ups (the Aplite payload halves and workout blob) go only once the last send landed.
+      if (after && after.length && ticket === seq) deliver(after.shift(), ticket, true, key, after);
     }, function () {
       // The watch is often still starting up on launch. One retry covers that; a fixed number
       // of attempts keeps a dead watch from turning into a retry loop.
@@ -509,7 +511,7 @@ function deliver(payload, ticket, retry, key) {
         return;
       }
       setTimeout(function () {
-        if (ticket === seq) deliver(payload, ticket, false, key);
+        if (ticket === seq) deliver(payload, ticket, false, key, after);
       }, RETRY_MS);
     });
   } catch (error) {
@@ -534,7 +536,25 @@ function send(payload, force) {
   }
   pendingSend = key;
   seq += 1;
-  deliver(payload, seq, true, key);
+  // Aplite's inbox is small: the payload rides as three alternating thirds, then the
+  // workout blob alone. The watch applies each part as it arrives.
+  var after = null;
+  if (watchPlatform() === 'aplite' && Object.keys(payload).length > 12) {
+    var keys = Object.keys(payload);
+    var parts = [{}, {}, {}];
+    keys.forEach(function (name, index) {
+      if (name !== 'WatchBlob') parts[index % 3][name] = payload[name];
+    });
+    var first = parts[0];
+    after = [parts[1], parts[2]];
+    if (Array.isArray(payload.WatchBlob)) after.push({ WatchBlob: payload.WatchBlob });
+    payload = first;
+  } else if (watchPlatform() === 'aplite' && Array.isArray(payload.WatchBlob)) {
+    after = [{ WatchBlob: payload.WatchBlob }];
+    payload = Object.assign({}, payload);
+    delete payload.WatchBlob;
+  }
+  deliver(payload, seq, true, key, after);
 }
 
 /** Settings ride along with every payload; with no cached data they still reach the watch. */

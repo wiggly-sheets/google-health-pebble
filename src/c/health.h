@@ -14,6 +14,7 @@ typedef enum {
 
 // Loads the stored summary, opens AppMessage, and registers the inbox handler.
 void health_init(void);
+void health_open_messages(void);
 void health_deinit(void);
 
 // {Request:1} asks the phone for its last known summary; {Refresh:1} forces a fetch.
