@@ -791,9 +791,15 @@
     // Nothing can be edited before the first status reply, or a blank form would be saved
     // over the stored settings.
     Array.prototype.forEach.call(document.querySelectorAll('.settings-input'), function (input) {
+      // The Overview toggle stays locked; renderPageList owns its state.
+      if (input.dataset && input.dataset.pageToggle === 'overview') return;
       input.disabled = !settingsReady;
     });
     Array.prototype.forEach.call(pageList.querySelectorAll('button'), function (button) {
+      // Move buttons for pages that are off stay locked; renderPageList owns them.
+      var item = button.closest ? button.closest('.page-item') : null;
+      var page = item && item.dataset ? item.dataset.page : null;
+      if (page && page !== 'overview' && settings.hiddenPages.indexOf(page) >= 0) return;
       button.disabled = !settingsReady;
     });
     // A goal saved from the HTML default would overwrite a stored one, so the button waits,

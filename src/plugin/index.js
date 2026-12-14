@@ -694,7 +694,8 @@ async function readTokenBundle(epoch) {
   return migrated;
 }
 
-/** Put [bundle] at [epoch], or clear that key when it holds no credential. */
+/** Put [bundle] at [epoch], or clear that key when it holds no credential.
+ *  Resolves true only when the write (or clear) completed. */
 async function holdTokenBundle(epoch, bundle) {
   try {
     if (bundle && (bundle.accessToken || bundle.brokerRefresh)) {
@@ -702,7 +703,10 @@ async function holdTokenBundle(epoch, bundle) {
     } else {
       await removeTokenBundle(epoch);
     }
-  } catch (e) {}
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 /**
@@ -2604,8 +2608,7 @@ if (typeof Pebble !== 'undefined') {
               var liveOk = rotatedAtClaim;
               if (!rotatedAtClaim && owner &&
                 await lockStillHeld(restoreEpoch, owner)) {
-                await holdTokenBundle(restoreEpoch, restoreBundle);
-                liveOk = true;
+                liveOk = await holdTokenBundle(restoreEpoch, restoreBundle);
               }
               // The live epoch now holds the restored bundle (or its newer rotation). The
               // old key is a dead copy of the same credentials, so remove it instead of
