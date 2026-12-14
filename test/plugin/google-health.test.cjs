@@ -37,15 +37,6 @@ test('steps: an int64 beyond the safe integer range is no reading', () => {
   assert.strictEqual(health.parseSteps(huge), null);
 });
 
-test('active zone minutes: the three zones add up', () => {
-  assert.strictEqual(health.parseActiveZoneMinutes(zoneFixture), 42);
-});
-
-test('active zone minutes: missing zones count as zero', () => {
-  const partial = { rollupDataPoints: [{ activeZoneMinutes: { sumInCardioHeartZone: '10' } }] };
-  assert.strictEqual(health.parseActiveZoneMinutes(partial), 10);
-});
-
 test('active zone minutes: the split keeps each intensity, not the weighted total', () => {
   assert.deepStrictEqual(health.parseActiveZoneParts(zoneFixture), {
     total: 42, fatBurn: 18, cardio: 16, peak: 8, found: true,
@@ -58,8 +49,8 @@ test('active zone minutes: the split keeps each intensity, not the weighted tota
 });
 
 test('active zone minutes: no zones at all is no reading', () => {
-  assert.strictEqual(health.parseActiveZoneMinutes({ rollupDataPoints: [{}] }), null);
-  assert.strictEqual(health.parseActiveZoneMinutes({ rollupDataPoints: [] }), null);
+  assert.strictEqual(health.parseActiveZoneParts({ rollupDataPoints: [{}] }), null);
+  assert.strictEqual(health.parseActiveZoneParts({ rollupDataPoints: [] }), null);
 });
 
 test('sleep: without a main sleep flag the longest period gives the reading', () => {
@@ -1033,6 +1024,20 @@ test('watch blob: header, session bytes, and seven forecast rows', () => {
     [1, 1, 1110 & 0xff, 1110 >> 8, 9, 506 & 0xff, 506 >> 8, 118 & 0xff, 118 >> 8, 107]);
   assert.strictEqual(bytes.length, 2 + 10 + 7 * 4);
   assert.deepStrictEqual(bytes.slice(-4), [5000 & 0xff, 5000 >> 8, 20, 64]);
+});
+
+test('watch blob: sessions cap at 21 and fill the 240-byte maximum', () => {
+  const now = new Date(2026, 11, 10, 12, 0, 0);
+  const workouts = Array.from({ length: 25 }, (_, i) => ({
+    type: 'WALKING',
+    start: Math.round(new Date(2026, 11, 10 - (i % 7), 8, 0, 0).getTime() / 1000),
+    durationMin: 30, distanceM: 5000, calories: 100, avgHr: 100,
+  }));
+  const forecast = health.parseForecast([null, null, null], now);
+  const bytes = health.packWatchBlob(workouts, forecast, now).match(/../g)
+    .map((pair) => parseInt(pair, 16));
+  assert.strictEqual(bytes.length, 240);
+  assert.strictEqual(bytes[1], 21);
 });
 
 test('watch blob: a failed exercise fetch keeps the stored sessions', async () => {

@@ -149,3 +149,23 @@ test('manifest: message key IDs stay where the watch expects them', () => {
     assert.strictEqual(Number(m[1]), 10000 + index, 'stub MESSAGE_KEY_' + name + ' == 10000 + index');
   });
 });
+test('manifest: routing identity agrees across package, plugin and PKJS', () => {
+  const uuid = '35824d8f-34cc-4aec-baba-dbda9c043abc';
+  assert.strictEqual(manifest.pebble.uuid, uuid);
+  assert.strictEqual(manifest.pebble.plugin.uuid, uuid);
+  const plugin = fs.readFileSync(path.join(__dirname, '../../src/plugin/index.js'), 'utf8');
+  const pkjs = fs.readFileSync(path.join(__dirname, '../../src/pkjs/index.js'), 'utf8');
+  assert.match(plugin, new RegExp("PLUGIN_UUID = '" + uuid + "'"));
+  assert.match(pkjs, new RegExp("APP_UUID = '" + uuid + "'"));
+  assert.strictEqual(source.category, 'googlehealth');
+  assert.deepStrictEqual(source.items, ['summary']);
+  assert.match(pkjs, /category: 'googlehealth'/);
+  assert.match(pkjs, /item: 'summary'/);
+  assert.match(plugin, /SOURCE = 'googlehealth\/summary'/);
+  const action = manifest.pebble.plugin.actions[0];
+  assert.strictEqual(action.name, 'refresh');
+  assert.deepStrictEqual(action.targets, ['googlehealth/summary']);
+  assert.match(pkjs, /invokeAction\(\{ plugin: APP_UUID, action: 'refresh'/);
+  assert.deepStrictEqual(Object.keys(manifest.pebble.plugin.oauth), ['google-health']);
+  assert.match(plugin, /OAUTH_SLUG = 'google-health'/);
+});

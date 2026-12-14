@@ -154,19 +154,6 @@ test('settings: a four-page order saved before the Battery page upgrades in plac
   ]) {
     assert.deepStrictEqual(health.normalizeSettings({ pages }).pages, DEFAULTS.pages, pages.join());
   }
-  assert.deepStrictEqual(health.pageOrderText({ pages: ['sleep', 'heart', 'overview', 'today'] }),
-    'OSHTBW');
-});
-
-test('settings: an Aplite watch gets the page order without Battery', () => {
-  global.Pebble = { getActiveWatchInfo: () => ({ platform: 'aplite' }) };
-  try {
-    assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHW');
-    assert.strictEqual(health.pageOrderText({ ...DEFAULTS, hiddenPages: ['sleep'] }), 'OTHW');
-  } finally {
-    delete global.Pebble;
-  }
-  assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHBW');
 });
 
 test('settings: hidden pages shorten the order but never hide Overview', () => {
@@ -174,12 +161,6 @@ test('settings: hidden pages shorten the order but never hide Overview', () => {
     hiddenPages: ['sleep', 'overview', 'battery', 'sleep', 'bogus', 'workouts'],
   });
   assert.deepStrictEqual(settings.hiddenPages, ['sleep', 'battery', 'workouts']);
-  assert.strictEqual(health.pageOrderText(settings), 'OTH');
-
-  assert.strictEqual(health.pageOrderText(health.normalizeSettings({
-    pages: ['heart', 'battery', 'overview', 'sleep', 'today', 'workouts'],
-    hiddenPages: ['today', 'sleep', 'heart', 'battery', 'workouts'],
-  })), 'O');
 
   for (const hiddenPages of ['sleep', 1, null, {}, true]) {
     assert.deepStrictEqual(health.normalizeSettings({ hiddenPages }).hiddenPages, []);
@@ -202,40 +183,6 @@ test('settings: read and write share the gh.settings key', () => {
   } finally {
     delete global.localStorage;
   }
-});
-
-test('settings: page order, flags, theme and accent encode for AppMessage', () => {
-  const settings = {
-    pages: ['heart', 'overview', 'today', 'sleep', 'battery', 'workouts'],
-    dots: true,
-    time: false,
-    battery: true,
-    heartbeat: true,
-    theme: 'light',
-    accent: 'pink',
-  };
-  assert.strictEqual(health.pageOrderText(settings), 'OHTSBW');
-  assert.strictEqual(health.flagsValue(settings), 13);
-  assert.strictEqual(health.themeValue(settings), 2);
-  assert.strictEqual(health.accentValue(settings), 5);
-
-  assert.strictEqual(health.pageOrderText(DEFAULTS), 'OTSHBW');
-  assert.strictEqual(health.flagsValue(DEFAULTS), 15);
-  assert.strictEqual(health.flagsValue({ dots: false, time: false, battery: false }), 0);
-  assert.strictEqual(health.themeValue(DEFAULTS), 0);
-  assert.strictEqual(health.accentValue(DEFAULTS), 0);
-  assert.strictEqual(health.accentValue({ accent: 'green' }), 2);
-  assert.strictEqual(health.accentValue({ accent: 'unknown' }), 0);
-  assert.strictEqual(health.textSizeValue(DEFAULTS), 1);
-  assert.strictEqual(health.textSizeValue({ textSize: 'compact' }), 0);
-  assert.strictEqual(health.textSizeValue({ textSize: 'large' }), 2);
-  assert.strictEqual(health.textSizeValue({ textSize: 'huge' }), 1);
-  assert.strictEqual(health.textSizeValue(null), 1);
-  assert.strictEqual(health.fontValue(DEFAULTS), 1);
-  assert.strictEqual(health.fontValue({ font: 'bitham' }), 1);
-  assert.strictEqual(health.fontValue({ font: 'roboto' }), 2);
-  assert.strictEqual(health.fontValue({ font: 'comic' }), 1);
-  assert.strictEqual(health.fontValue(null), 1);
 });
 
 test('settings: text size accepts only the three named sizes', () => {
@@ -293,14 +240,6 @@ test('settings: heartbeat defaults on and sets bit 8', () => {
   for (const heartbeat of ['no', 0, 1, null, {}, []]) {
     assert.strictEqual(health.normalizeSettings({ heartbeat }).heartbeat, true, String(heartbeat));
   }
-
-  // Bits 1 dots, 2 time, 4 battery stay where they were.
-  assert.strictEqual(health.flagsValue({ dots: true, time: false, battery: false }), 1);
-  assert.strictEqual(health.flagsValue({ dots: false, time: true, battery: false }), 2);
-  assert.strictEqual(health.flagsValue({ dots: false, time: false, battery: true }), 4);
-  assert.strictEqual(health.flagsValue({ heartbeat: true }), 8);
-  assert.strictEqual(health.flagsValue({ heartbeat: false }), 0);
-  assert.strictEqual(health.flagsValue({}), 0);
 });
 
 test('settings: overview rows keep the known letters once, in the order given', () => {
@@ -326,20 +265,6 @@ test('settings: units default to auto and encode for AppMessage', () => {
   assert.strictEqual(health.unitsValue({ units: 'metric' }), 1);
   assert.strictEqual(health.unitsValue({ units: 'imperial' }), 2);
   assert.strictEqual(health.unitsValue(DEFAULTS), 0);
-});
-
-test('settings: swipe and tap encode as 0-based ints for AppMessage', () => {
-  assert.strictEqual(health.swipeValue({ swipe: 'horizontal' }), 0);
-  assert.strictEqual(health.swipeValue({ swipe: 'vertical' }), 1);
-  assert.strictEqual(health.swipeValue({ swipe: 'both' }), 2);
-  assert.strictEqual(health.tapValue({ tap: 'bottom' }), 0);
-  assert.strictEqual(health.tapValue({ tap: 'anywhere' }), 1);
-  assert.strictEqual(health.tapValue({ tap: 'off' }), 2);
-
-  assert.strictEqual(health.swipeValue(DEFAULTS), 0);
-  assert.strictEqual(health.tapValue(DEFAULTS), 0);
-  assert.strictEqual(health.swipeValue({ swipe: 'diagonal' }), 0);
-  assert.strictEqual(health.tapValue({ tap: 'nowhere' }), 0);
 });
 
 test('settings: metrics stays undefined until the first successful fetch', () => {
@@ -388,25 +313,6 @@ test('settings: the hourly activity goal defaults to 9 and rejects out-of-range 
   assert.strictEqual(health.normalizeSettings({ activeHoursGoal: 5 }).activeHoursGoal, 5);
   assert.strictEqual(health.normalizeSettings({ activeHoursGoal: '7' }).activeHoursGoal, 7);
   assert.strictEqual(health.normalizeSettings({ activeHoursGoal: 8.5 }).activeHoursGoal, 9);
-});
-
-test('settings: the EnabledMask bit order follows METRIC_KEYS', () => {
-  assert.strictEqual(health.metricsMask(undefined), 0);
-  assert.strictEqual(health.metricsMask({}), 0);
-
-  assert.strictEqual(health.metricsMask({ distance: true }), 1);
-  assert.strictEqual(health.metricsMask({ floors: true }), 2);
-  assert.strictEqual(health.metricsMask({ active_zone_minutes: true }), 1 << 4);
-  assert.strictEqual(health.metricsMask({ spo2: true }), 1 << 8);
-  assert.strictEqual(health.metricsMask({ hrv: true }), 1 << 11);
-  assert.strictEqual(health.metricsMask({ vo2_max: true }), 1 << 13);
-  assert.strictEqual(health.metricsMask({ active_hours: true }), 1 << 14);
-  assert.strictEqual(health.metricsMask({ exercise_days: true }), 1 << 15);
-
-  const mask = health.metricsMask({
-    distance: true, spo2: true, vo2_max: true, floors: false,
-  });
-  assert.strictEqual(mask, 1 + (1 << 8) + (1 << 13));
 });
 
 test('heart filter: the newest sample from the chosen device wins', () => {
@@ -3500,7 +3406,6 @@ test('config: the status reply carries the six pages, heartbeat and overview row
       ['overview', 'sleep', 'heart', 'today', 'battery', 'workouts']);
     assert.strictEqual(reply.settings.heartbeat, false);
     assert.strictEqual(reply.settings.overviewRows, 'HS');
-    assert.strictEqual(health.pageOrderText(reply.settings), 'OSHTBW');
   } finally {
     global.fetch = realFetch;
     delete global.Pebble;

@@ -407,7 +407,6 @@ static void check_sanitize(void) {
   CHECK(record.theme == 0 && record.text_size == 1 && record.font == 1 && record.accent == 0);
 #endif
 
-#if CAP_OVERVIEW_ROWS
   record = base_record();
   strcpy(record.overview_rows, "SL");
   storage_sanitize(&record);
@@ -416,12 +415,6 @@ static void check_sanitize(void) {
   strcpy(record.overview_rows, "SS");
   storage_sanitize(&record);
   CHECK(strcmp(record.overview_rows, STORE_DEFAULT_OVERVIEW) == 0);
-#else
-  record = base_record();
-  strcpy(record.overview_rows, "SL");
-  storage_sanitize(&record);
-  CHECK(strcmp(record.overview_rows, STORE_DEFAULT_OVERVIEW) == 0);
-#endif
 }
 
 static void check_validators(void) {
@@ -499,6 +492,7 @@ static void check_blob(void) {
   CHECK(!workout_apply(NULL, 0));
   CHECK(!workout_apply(blob, 0));
   CHECK(workout_count() == 2);
+  storage_scratch();  // force the reload below to come from persist, not RAM
   workout_load();  // rejects above were not persisted either
   CHECK(workout_count() == 2);
 
@@ -524,6 +518,7 @@ static void check_blob(void) {
   CHECK(workout_apply(empty, (uint16_t)sizeof(empty)));
   CHECK(workout_count() == 0);
   CHECK(workout_forecast() != NULL);
+  storage_scratch();
   workout_load();
   CHECK(workout_count() == 0);
 }

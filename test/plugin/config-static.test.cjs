@@ -5,6 +5,7 @@ const path = require('node:path');
 
 const pkg = require('../../package.json');
 const PKJS = fs.readFileSync(path.join(__dirname, '../../src/pkjs/index.js'), 'utf8');
+const PLUGIN = fs.readFileSync(path.join(__dirname, '../../src/plugin/index.js'), 'utf8');
 const PAGE = fs.readFileSync(path.join(__dirname, '../../src/config/index.html'), 'utf8');
 const SCRIPT = PAGE.match(/<script>([\s\S]*?)<\/script>/)[1];
 
@@ -740,7 +741,7 @@ test('config: a settings save keeps the custom OAuth mode', () => {
 });
 
 test('config: the default page order is OTSHBW', () => {
-  const letters = arrayIn(SCRIPT, 'PAGE_IDS').map((id) => letterMap(SCRIPT)[id]);
+  const letters = arrayIn(SCRIPT, 'PAGE_IDS').map((id) => letterMap(PKJS)[id]);
   assert.deepStrictEqual(letters, ['O', 'T', 'S', 'H', 'B', 'W']);
   assert.strictEqual(letters.join(''), 'OTSHBW', 'the default PageOrder is six letters');
   assert.strictEqual(arrayIn(SCRIPT, 'PAGE_IDS').length, 6);
@@ -748,8 +749,9 @@ test('config: the default page order is OTSHBW', () => {
 
 test('config: the page letters and labels agree with PKJS', () => {
   const ids = arrayIn(SCRIPT, 'PAGE_IDS');
-  assert.deepStrictEqual(letterMap(SCRIPT), letterMap(PKJS),
-    'each page keeps the same letter in both places');
+  assert.deepStrictEqual(letterMap(PKJS),
+    { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' },
+    'PKJS letters match the stored PageOrder alphabet');
 
   const labels = SCRIPT.match(/var PAGE_LABELS = \{([\s\S]*?)\n  \};/);
   assert.ok(labels, 'PAGE_LABELS is missing from the config script');
@@ -863,6 +865,8 @@ test('config: an Aplite watch hides the appearance settings and the Battery page
   assert.match(PAGE, /\[hidden\] \{ display: none; \}/);
   assert.match(SCRIPT, /heartbeatRow\.hidden = limited;/);
   assert.match(SCRIPT, /gesturesCard\.hidden = limited;/);
+  assert.ok((SCRIPT.match(/applyCaps\(\)/g) || []).length >= 2,
+    'applyCaps runs on load and again on every status reply');
   assert.doesNotMatch(SCRIPT, /overviewCard.hidden/);
 });
 

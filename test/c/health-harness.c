@@ -54,10 +54,18 @@ int persist_write_data(const uint32_t key, const void *data, const size_t data_s
 /* AppMessage fakes against test/c/stub/pebble.h. */
 static AppMessageInboxReceivedCallback g_inbox;
 static void *g_inbox_context;
+static AppMessageOutboxFailedCallback g_outbox_failed;
+static uint32_t g_open_inbound;
+static uint32_t g_open_outbound;
+static uint32_t g_written_key;
+static uint8_t g_written[4];
+static uint8_t g_written_size;
+static AppTimerCallback g_timer_callback;
+static void *g_timer_context;
 
 AppMessageResult app_message_open(const uint32_t inbound_size, const uint32_t outbound_size) {
-  (void)inbound_size;
-  (void)outbound_size;
+  g_open_inbound = inbound_size;
+  g_open_outbound = outbound_size;
   return APP_MSG_OK;
 }
 
@@ -69,7 +77,7 @@ void app_message_register_inbox_received(AppMessageInboxReceivedCallback callbac
 }
 
 void app_message_register_outbox_failed(AppMessageOutboxFailedCallback callback) {
-  (void)callback;
+  g_outbox_failed = callback;
 }
 
 void app_message_deregister_callbacks(void) {}
@@ -95,18 +103,18 @@ Tuple *dict_find(const DictionaryIterator *iter, const uint32_t key) {
 bool dict_write_int(DictionaryIterator *iter, const uint32_t key, const void *value,
                     const uint8_t size, const bool truncate) {
   (void)iter;
-  (void)key;
-  (void)value;
-  (void)size;
   (void)truncate;
+  g_written_key = key;
+  g_written_size = size;
+  memcpy(g_written, value, size < sizeof(g_written) ? size : sizeof(g_written));
   return true;
 }
 
 AppTimer *app_timer_register(const uint32_t timeout_ms, AppTimerCallback callback, void *context) {
   static int token;
   (void)timeout_ms;
-  (void)callback;
-  (void)context;
+  g_timer_callback = callback;
+  g_timer_context = context;
   return (AppTimer *)&token;
 }
 
@@ -196,6 +204,22 @@ int main(void) {
 
   health_init();
   CHECK(g_inbox != NULL);
+  CHECK(g_outbox_failed != NULL);
+
+  /* M2: buffer sizes, outbound keys and the updating timer. */
+  health_open_messages();
+#if defined(PBL_PLATFORM_APLITE)
+  CHECK(g_open_inbound == 256 && g_open_outbound == 636);
+#else
+  CHECK(g_open_inbound == 1024 && g_open_outbound == 128);
+#endif
+  health_request();
+  CHECK(g_written_key == MESSAGE_KEY_Request && g_written_size == 4 && g_written[0] == 1);
+  health_refresh();
+  CHECK(g_written_key == MESSAGE_KEY_Refresh && health_is_updating());
+  CHECK(g_timer_callback != NULL);
+  if (g_timer_callback) g_timer_callback(g_timer_context);
+  CHECK(!health_is_updating());
 
   /* S1: fresh curve stamped with its own day. */
   fm_reset();
@@ -353,6 +377,152 @@ int main(void) {
       CHECK(health_status() == words[i].want);
     }
   }
+
+  /* S8: the manual inbox branches the field table does not cover. */
+  fm_reset();
+  fm_int(MESSAGE_KEY_SkinTempDelta, INT16_MIN);
+  deliver();
+  CHECK(health_summary()->skin_temp_delta == INT16_MIN);
+  fm_reset();
+  fm_int(MESSAGE_KEY_SkinTempDelta, -201);
+  deliver();
+  CHECK(health_summary()->skin_temp_delta == INT16_MIN);
+  fm_reset();
+  fm_int(MESSAGE_KEY_SkinTempDelta, 200);
+  deliver();
+  CHECK(health_summary()->skin_temp_delta == 200);
+
+  fm_reset();
+  fm_int(MESSAGE_KEY_EnabledMask, 0x1FFFF);
+  deliver();
+  CHECK(health_summary()->enabled_mask == (uint32_t)((1u << METRIC_COUNT) - 1u));
+
+  fm_reset();
+  fm_int(MESSAGE_KEY_TextSize, 2);
+  deliver();
+  CHECK(health_summary()->text_size == (CAP_LOOK ? 2 : 1));
+  fm_reset();
+  fm_int(MESSAGE_KEY_TextSize, 3);
+  deliver();
+  CHECK(health_summary()->text_size == (CAP_LOOK ? 2 : 1));
+  fm_reset();
+  fm_int(MESSAGE_KEY_Font, 2);
+  deliver();
+  CHECK(health_summary()->font == (CAP_LOOK ? 2 : 1));
+  fm_reset();
+  fm_int(MESSAGE_KEY_Font, 3);
+  deliver();
+  CHECK(health_summary()->font == (CAP_LOOK ? 2 : 1));
+  fm_reset();
+  fm_int(MESSAGE_KEY_Theme, 2);
+  deliver();
+  CHECK(health_summary()->theme == (CAP_LOOK ? 2 : 0));
+  fm_reset();
+  fm_int(MESSAGE_KEY_Theme, 3);
+  deliver();
+  CHECK(health_summary()->theme == (CAP_LOOK ? 2 : 0));
+  fm_reset();
+  fm_int(MESSAGE_KEY_Accent, 5);
+  deliver();
+  CHECK(health_summary()->accent == (CAP_LOOK ? 5 : 0));
+  fm_reset();
+  fm_int(MESSAGE_KEY_Accent, 6);
+  deliver();
+  CHECK(health_summary()->accent == (CAP_LOOK ? 5 : 0));
+
+  fm_reset();
+  fm_int(MESSAGE_KEY_Flags, 5);
+  deliver();
+  CHECK(health_summary()->flags == 5);
+  fm_reset();
+  fm_int(MESSAGE_KEY_Flags, 0x1F);
+  deliver();
+  CHECK(health_summary()->flags == 5);
+  fm_reset();
+  fm_int(MESSAGE_KEY_Swipe, 1);
+  fm_int(MESSAGE_KEY_Tap, 2);
+  fm_int(MESSAGE_KEY_Units, 1);
+  deliver();
+  CHECK(health_summary()->swipe == 1 && health_summary()->tap == 2 && health_summary()->units == 1);
+  fm_reset();
+  fm_int(MESSAGE_KEY_Swipe, 3);
+  fm_int(MESSAGE_KEY_Tap, 3);
+  fm_int(MESSAGE_KEY_Units, 3);
+  deliver();
+  CHECK(health_summary()->swipe == 1 && health_summary()->tap == 2 && health_summary()->units == 1);
+
+  fm_reset();
+  fm_str(MESSAGE_KEY_OverviewRows, "SL");
+  deliver();
+  CHECK(strcmp(health_summary()->overview_rows, "SL") == 0);
+  fm_reset();
+  fm_str(MESSAGE_KEY_OverviewRows, "SS");
+  deliver();
+  CHECK(strcmp(health_summary()->overview_rows, "SL") == 0);
+  fm_reset();
+  fm_str(MESSAGE_KEY_OverviewRows, "SLHAUFXX");
+  deliver();
+  CHECK(strcmp(health_summary()->overview_rows, "SL") == 0);
+  fm_reset();
+  fm_str(MESSAGE_KEY_PageOrder, "OT");
+  deliver();
+  CHECK(strcmp(health_summary()->page_order, "OT") == 0);
+  fm_reset();
+  fm_str(MESSAGE_KEY_PageOrder, "OX");
+  deliver();
+  CHECK(strcmp(health_summary()->page_order, "OT") == 0);
+
+  {
+    uint8_t blob[40] = {2, 1, 1, 0, 30, 0, 6, 10, 1, 118, 0, 107};
+    uint8_t garbage[3] = {9, 9, 9};
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_WatchBlob, blob, sizeof(blob));
+    deliver();
+    CHECK(workout_count() == 1);
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_WatchBlob, garbage, sizeof(garbage));
+    deliver();
+    CHECK(workout_count() == 1);
+  }
+
+  fm_reset();
+  fm_str(MESSAGE_KEY_Source, "Fitbit Air");
+  fm_str(MESSAGE_KEY_RestingSource, "Band");
+  deliver();
+  CHECK(strcmp(health_summary()->source, "Fitbit Air") == 0);
+  CHECK(strcmp(health_summary()->resting_source, "Band") == 0);
+
+#if CAP_BATTERY
+  fm_reset();
+  fm_str(MESSAGE_KEY_BatteryStatus, "Medium");
+  deliver();
+  CHECK(health_summary()->battery_status == BATTERY_STATUS_MEDIUM);
+  fm_reset();
+  fm_str(MESSAGE_KEY_BatteryStatus, "Reconnect");
+  deliver();
+  CHECK(health_summary()->battery_status == BATTERY_STATUS_RECONNECT);
+  fm_reset();
+  fm_str(MESSAGE_KEY_BatteryName, "12345678901234567890");
+  deliver();
+  CHECK(strcmp(health_summary()->battery_name, "12345678901234567890") == 0);
+  fm_reset();
+  fm_str(MESSAGE_KEY_BatteryName, "123456789012345678901");
+  deliver();
+  CHECK(strcmp(health_summary()->battery_name, "12345678901234567890") == 0);
+#endif
+
+  /* M3: a bare error status carries no detail from the previous error. */
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "error");
+  fm_str(MESSAGE_KEY_StatusDetail, "Boom");
+  deliver();
+  CHECK(strcmp(health_status_text(), "Error Boom") == 0);
+  fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
+  fm_str(MESSAGE_KEY_Status, "error");
+  deliver();
+  CHECK(strcmp(health_status_text(), "Error") == 0);
 
   if (failures) {
     printf("health harness: %d failure(s)\n", failures);

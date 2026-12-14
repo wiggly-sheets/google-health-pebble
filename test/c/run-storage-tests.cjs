@@ -13,7 +13,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pebble-storage-test-'));
 
 function buildAndRun(name, extra, srcFile) {
   const bin = path.join(tmp, name);
-  const args = ['-std=c11', '-Wall', '-Wextra', '-I', stub].concat(extra, [srcFile || src, '-o', bin]);
+  const args = ['-std=c11', '-Wall', '-Wextra', '-Werror', '-I', stub].concat(extra, [srcFile || src, '-o', bin]);
   process.stdout.write(name + ': cc ' + extra.join(' ') + '\n');
   execFileSync('cc', args, { stdio: 'inherit' });
   execFileSync(bin, { stdio: 'inherit' });
