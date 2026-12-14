@@ -541,12 +541,12 @@ function send(payload, force) {
   }
   pendingSend = key;
   seq += 1;
-  // Aplite's inbox is small: the payload rides as three alternating thirds, then the
+  // Aplite's inbox is small: the payload rides as four alternating quarters, then the
   // workout blob alone. The watch applies each part as it arrives.
   var after = null;
   if (watchPlatform() === 'aplite' && Object.keys(payload).length > 12) {
     var keys = Object.keys(payload);
-    var parts = [{}, {}, {}];
+    var parts = [{}, {}, {}, {}];
     // The watch couples HeartSeries with UpdatedAt (a newer day with no series clears the
     // curve) and Status with StatusDetail (a status clears the detail), per message. Keep
     // each coupled set in one part so no part can apply half a pair.
@@ -555,10 +555,10 @@ function send(payload, force) {
     keys.forEach(function (name) {
       if (name === 'WatchBlob') return;
       if (pinned[name]) parts[0][name] = payload[name];
-      else parts[slot++ % 3][name] = payload[name];
+      else parts[slot++ % 4][name] = payload[name];
     });
     var first = parts[0];
-    after = [parts[1], parts[2]];
+    after = [parts[1], parts[2], parts[3]];
     if (Array.isArray(payload.WatchBlob)) after.push({ WatchBlob: payload.WatchBlob });
     payload = first;
   } else if (watchPlatform() === 'aplite' && Array.isArray(payload.WatchBlob)) {

@@ -91,6 +91,7 @@
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     margin: 0 0 8px;
   }
+  [hidden] { display: none; }
   .row label { margin: 0; }
   .row input[type=checkbox] { width: 22px; height: 22px; flex: none; }
   @media (prefers-reduced-motion: no-preference) {
@@ -376,6 +377,7 @@
   var clockEl = $('clock');
   var batteryEl = $('battery');
   var heartbeatEl = $('heartbeat');
+  var heartbeatRow = $('heartbeatRow');
   var overviewRowsEl = $('overviewRows');
   var lookFields = $('lookFields');
   var capsNote = $('capsNote');

@@ -121,8 +121,8 @@ Rules:
 - Size budget: `health_open_messages()` opens AppMessage before the window is created
   (opening after the window push hangs on Aplite). Other watches ask for a 1024-byte inbox
   and 128-byte outbox; Aplite asks for 256 bytes inbox and 636 bytes outbox (the guaranteed
-  minima are 124/636), and PKJS splits Aplite payloads into thirds plus the `WatchBlob` as
-  its own message so each fits 256 bytes. `app_message_open()`'s result is unchecked and no
+  minima are 124/636), and PKJS splits Aplite payloads into quarters plus the `WatchBlob` as
+  its own message (a plugin test asserts every part fits 256 bytes). `app_message_open()`'s result is unchecked and no
   `inbox_dropped` handler is registered. The worst single payload (52 declared keys; ~50 in
   the worst inbound message, plus a 240-byte `WatchBlob`) is ~910 bytes on the error-replay
   path (~863 bytes on the data path), inside the 1024 ask.

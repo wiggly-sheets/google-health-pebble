@@ -689,6 +689,30 @@ test('pkjs: on Aplite coupled keys share one part and the blob rides last alone'
   assert.ok(errPart >= 0 && 'StatusDetail' in h.sent[errPart], 'the error detail shares the status part');
 });
 
+/** Modeled AppMessage wire size: 7-byte tuple header (key, type, length) plus the value. */
+function wireBytes(part) {
+  let total = 7;
+  for (const value of Object.values(part)) {
+    if (typeof value === 'number') total += 4;
+    else if (typeof value === 'string') total += Buffer.byteLength(value) + 1;
+    else total += value.length; // byte arrays
+  }
+  return total;
+}
+
+test('pkjs: every Aplite part fits the 256-byte inbox (data and error payloads)', () => {
+  const h = harness({ watchPlatform: 'aplite' });
+  h.store.set('gh.watchBlob', blobHex([2, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(28).fill(0)]));
+  h.start();
+  h.data(FULL);
+  assert.ok(h.sent.length >= 4, 'the payload splits into quarters plus the blob');
+  for (const part of h.sent) assert.ok(wireBytes(part) <= 256, 'data part fits: ' + wireBytes(part));
+  h.sent.length = 0;
+  h.config({ type: 'clearCache', mode: 'disconnect', seq: 1 });
+  assert.ok(h.sent.length >= 2, 'the error payload splits on Aplite');
+  for (const part of h.sent) assert.ok(wireBytes(part) <= 256, 'error part fits: ' + wireBytes(part));
+});
+
 test('pkjs: an Aplite send stays pending until its last part lands', () => {
   const h = harness({ watchPlatform: 'aplite' });
   h.api.hold = true;
