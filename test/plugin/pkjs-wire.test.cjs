@@ -678,7 +678,7 @@ test('pkjs: on Aplite the PageOrder sent never carries Battery', () => {
 
 test('pkjs: on Aplite coupled keys share one part and the blob rides last alone', () => {
   const h = harness({ watchPlatform: 'aplite' });
-  h.store.set('gh.watchBlob', blobHex([3, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(42).fill(0)]));
+  h.store.set('gh.watchBlob', blobHex(withCrc([4, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(42).fill(0)])));
   h.start();
   h.data(FULL);
   assert.ok(h.sent.length >= 3, 'the payload splits on Aplite');
@@ -712,7 +712,7 @@ function wireBytes(part) {
 
 test('pkjs: every Aplite part fits the 256-byte inbox (data and error payloads)', () => {
   const h = harness({ watchPlatform: 'aplite' });
-  h.store.set('gh.watchBlob', blobHex([3, 19, ...new Array(190).fill(0), ...new Array(42).fill(0)]));
+  h.store.set('gh.watchBlob', blobHex(withCrc([4, 19, ...new Array(190).fill(0), ...new Array(42).fill(0)])));
   h.start();
   h.data(FULL);
   assert.ok(h.sent.length >= 4, 'the payload splits into quarters plus the blob');
@@ -725,13 +725,13 @@ test('pkjs: every Aplite part fits the 256-byte inbox (data and error payloads)'
 
 test('pkjs: Aplite parts fit with longest names and a full-size blob', () => {
   const h = harness({ watchPlatform: 'aplite' });
-  h.store.set('gh.watchBlob', blobHex([3, 19, ...new Array(190).fill(0), ...new Array(42).fill(0)]));
+  h.store.set('gh.watchBlob', blobHex(withCrc([4, 19, ...new Array(190).fill(0), ...new Array(42).fill(0)])));
   h.start();
   h.data({ ...FULL, source: { shortText: { text: 'x'.repeat(20) } }, resting_source: { shortText: { text: 'y'.repeat(20) } } });
   assert.ok(h.sent.length >= 4, 'the payload splits into quarters plus the blob');
   const blobPart = h.sent[h.sent.length - 1];
   assert.deepStrictEqual(Object.keys(blobPart), ['WatchBlob']);
-  assert.strictEqual(wireBytes(blobPart), 1 + 7 + 234, 'blob part carries the full 234 bytes');
+  assert.strictEqual(wireBytes(blobPart), 1 + 7 + 236, 'blob part carries the full 236 bytes');
   for (const part of h.sent) assert.ok(wireBytes(part) <= 256, 'part fits: ' + wireBytes(part));
 });
 
@@ -824,7 +824,7 @@ test('storage.h metric order matches the PKJS metric keys', () => {
   const keys = [...keysLiteral.matchAll(/'([^']+)'/g)].map((m) => m[1]);
   assert.deepStrictEqual(keys, defines);
   const version = Number(header.match(/#define\s+WORKOUT_VERSION\s+(\d+)/)[1]);
-  assert.strictEqual(version, 3);
+  assert.strictEqual(version, 4);
   assert.ok(new RegExp('\\[\\s*' + version + '\\s*,\\s*0\\s*\\]').test(SOURCE), 'PKJS blob header version matches storage.h');
 });
 
@@ -850,13 +850,24 @@ test('enum arrays and the app UUID match across plugin, PKJS, config and package
   assert.strictEqual(pkg.pebble && pkg.pebble.uuid, uuid, 'package.json pebble.uuid matches');
 });
 
+function withCrc(bytes) {
+  var crc = 0xFFFF;
+  for (var i = 0; i < bytes.length; i += 1) {
+    crc ^= bytes[i] << 8;
+    for (var bit = 0; bit < 8; bit += 1) {
+      crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+  }
+  return bytes.concat([crc & 0xff, (crc >> 8) & 0xff]);
+}
+
 function blobHex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 test('pkjs: the watch blob from the plugin cache rides along on data', () => {
   const h = harness();
-  const blob = [3, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(42).fill(0)]; // v3: 10-byte record
+  const blob = withCrc([4, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(42).fill(0)]); // v4: 10-byte record + CRC16
   h.store.set('gh.watchBlob', blobHex(blob));
   h.start().data(FULL);
   assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), blob);
@@ -864,19 +875,19 @@ test('pkjs: the watch blob from the plugin cache rides along on data', () => {
 
 test('pkjs: an error reply replays the cached watch blob', () => {
   const h = harness();
-  const blob = [3, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(42).fill(0)]; // v3: 10-byte record
+  const blob = withCrc([4, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(42).fill(0)]); // v4: 10-byte record + CRC16
   h.store.set('gh.watchBlob', blobHex(blob));
   h.start().data(FULL);
   // The cache, not a fresh localStorage read, answers the error path.
-  h.store.set('gh.watchBlob', blobHex([3, 0, ...new Array(42).fill(0)]));
+  h.store.set('gh.watchBlob', blobHex(withCrc([4, 0, ...new Array(42).fill(0)])));
   h.error({ code: 'NETWORK' });
   assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), blob);
 });
 
 test('pkjs: disconnect replaces the watch blob with an empty one', () => {
   const h = harness();
-  const real = [3, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(42).fill(0)]; // v3: 10-byte record
-  const empty = [3, 0, ...new Array(42).fill(0)]; // WORKOUT_VERSION in src/c/storage.h
+  const real = withCrc([4, 1, 2, 0, 30, 0, 9, 250, 1, 118, 0, 107, ...new Array(42).fill(0)]); // v4: 10-byte record + CRC16
+  const empty = withCrc([4, 0, ...new Array(42).fill(0)]); // WORKOUT_VERSION in src/c/storage.h
   h.store.set('gh.watchBlob', blobHex(real));
   h.start().data(FULL);
   assert.deepStrictEqual(Array.from(h.lastSent().WatchBlob), real);
@@ -1600,7 +1611,7 @@ test('enums: plugin index arrays match the C meaning order', () => {
 
 test('wire: the whole payload fits the 1024-byte inbox on other watches', () => {
   const h = harness({ watchPlatform: 'flint' });
-  h.store.set('gh.watchBlob', blobHex([3, 19, ...new Array(190).fill(0), ...new Array(42).fill(0)]));
+  h.store.set('gh.watchBlob', blobHex(withCrc([4, 19, ...new Array(190).fill(0), ...new Array(42).fill(0)])));
   h.start();
   h.data(FULL);
   assert.strictEqual(h.sent.length, 1);

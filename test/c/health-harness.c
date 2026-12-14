@@ -556,7 +556,7 @@ int main(void) {
   CHECK(strcmp(health_summary()->page_order, "OT") == 0);
 
   {
-    uint8_t blob[54] = {3, 1, 1, 0, 30, 0, 6, 10, 1, 118, 0, 107};
+    uint8_t blob[56] = {4, 1, 1, 0, 30, 0, 6, 10, 1, 118, 0, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 173, 32};
     uint8_t garbage[3] = {9, 9, 9};
     fm_reset();
     fm_bytes(MESSAGE_KEY_WatchBlob, blob, sizeof(blob));
@@ -773,9 +773,10 @@ int main(void) {
     fm_int(MESSAGE_KEY_Steps, 4243);
     deliver();
     CHECK(g_timer_cancels >= 1);
-    uint8_t wblob[54];
+    uint8_t wblob[56];
     memset(wblob, 0, sizeof(wblob));
     wblob[0] = WORKOUT_VERSION;
+    wblob[44] = 233; wblob[45] = 149;  // CRC16 over the 44 preceding bytes
     fm_reset();
     fm_bytes(MESSAGE_KEY_WatchBlob, wblob, sizeof(wblob));
     redraws_before = g_redraws;

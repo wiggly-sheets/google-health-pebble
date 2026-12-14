@@ -464,7 +464,8 @@ static void check_validators(void) {
 }
 
 static void check_blob(void) {
-  uint8_t blob[WORKOUT_HEADER_BYTES + 2 * WORKOUT_RECORD_BYTES + WORKOUT_FORECAST_BYTES];
+  uint8_t blob[WORKOUT_HEADER_BYTES + 2 * WORKOUT_RECORD_BYTES + WORKOUT_FORECAST_BYTES +
+                  WORKOUT_CHECKSUM_BYTES];
   memset(blob, 0, sizeof(blob));
   blob[0] = WORKOUT_VERSION;
   blob[1] = 2;
@@ -479,6 +480,7 @@ static void check_blob(void) {
   blob[62] = 61;  // forecast row 6: 61 bpm
   blob[6] = 30;  // record byte 4 (duration in 5-minute units (x5 minutes, x10 metres); decode asserted in check_blob)
   blob[8] = 45;  // record byte 6 (metres high byte (x5 minutes, x10 metres); decode asserted in check_blob)
+  blob[64] = 221; blob[65] = 174;  // CRC16-CCITT over the 64 preceding bytes, little-endian
   blob[22] = 0xD2;  // first forecast row (header 2 + 2 records x 10 bytes): 1234 steps LE16
   blob[23] = 0x04;
 
@@ -522,10 +524,11 @@ static void check_blob(void) {
   blob[3] = 2;
   CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
     {
-      uint8_t maxb[234];
+      uint8_t maxb[236];
       memset(maxb, 0, sizeof(maxb));
       maxb[0] = WORKOUT_VERSION;
       maxb[1] = 19;
+      maxb[234] = 168; maxb[235] = 253;  // CRC16 over the 234 preceding bytes
       CHECK(workout_apply(maxb, (uint16_t)sizeof(maxb)));
       CHECK(workout_count() == 19);
       CHECK(workout_forecast_row(6, &steps, &active, &hr));
@@ -588,9 +591,10 @@ static void check_blob(void) {
   CHECK(workout_forecast() == NULL);
 
   // The disconnect clear: version, zero sessions, zeroed forecast rows.
-  uint8_t empty[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES];
+  uint8_t empty[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES + WORKOUT_CHECKSUM_BYTES];
   memset(empty, 0, sizeof(empty));
   empty[0] = WORKOUT_VERSION;
+  empty[44] = 233; empty[45] = 149;  // CRC16 over the 44 preceding bytes
   CHECK(workout_apply(empty, (uint16_t)sizeof(empty)));
   CHECK(workout_count() == 0);
   CHECK(workout_forecast() != NULL);
