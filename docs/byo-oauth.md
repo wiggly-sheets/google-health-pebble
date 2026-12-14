@@ -188,7 +188,9 @@ directly into the settings page, or use a secret card if the agent tool provides
 ## What leaves the phone
 
 Readings are fetched from `https://health.googleapis.com` with your access token. Token
-refreshes go to `https://oauth2.googleapis.com/token`. The Pebble OAuth broker is **not**
+refreshes go to `https://oauth2.googleapis.com/token`. At connect time only, one lookup to
+`https://openidconnect.googleapis.com/v1/userinfo` reads your signed-in account's email
+address for the settings display. The Pebble OAuth broker is **not**
 used in custom mode. Health data is written only to the phone cache and the watch summary;
 nothing is sent to this project, the app developer, or any analytics service.
 

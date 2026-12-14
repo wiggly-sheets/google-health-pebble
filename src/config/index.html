@@ -1597,7 +1597,9 @@
       if (disconnectNeedsClear(reply)) requestCacheClear('disconnect');
       disconnectBtn.disabled = false;
     }, function (error) {
-      setState('Error', 'Disconnect failed. ' + reason(error));
+      connectError = 'Disconnect failed. ' + reason(error);
+      lastDetail = connectError;
+      setState('Error', connectError);
       disconnectBtn.disabled = false;
     });
   });

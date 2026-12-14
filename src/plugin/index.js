@@ -714,8 +714,8 @@ function bundleFromResponse(response, prior, options) {
   var accessToken = String((response && response.access_token) || '').trim();
   if (!accessToken) throw new Error('No access token returned.');
   var brokerRefresh = String((response && response.broker_refresh) || '').trim();
+  var replaceBroker = !!(options && options.replaceBroker);
   if (!brokerRefresh) {
-    var replaceBroker = !!(options && options.replaceBroker);
     brokerRefresh = replaceBroker ? '' : (prior && prior.brokerRefresh) || '';
   }
   var expiresIn = Number((response && response.expires_in) || 0);
