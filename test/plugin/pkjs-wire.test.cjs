@@ -31,6 +31,7 @@ function harness(options = {}) {
   let clock = 100000;
   let timerId = 0;
   let subscription = null;
+  const invokes = [];
 
   function advance(ms) {
     const target = clock + ms;
@@ -88,6 +89,7 @@ function harness(options = {}) {
       if (onSuccess) onSuccess();
     },
     invokeAction(config) {
+      invokes.push(config);
       return api.invokeAction(config);
     },
     getActiveWatchInfo() {
@@ -125,6 +127,7 @@ function harness(options = {}) {
 
   const h = {
     get subscription() { return subscription; },
+    invokes,
     api,
     sent,
     delivered,
@@ -805,6 +808,8 @@ test('storage.h metric order matches the PKJS metric keys', () => {
   };
   const rawDefines = [...header.matchAll(/#define\s+METRIC_([A-Z0-9_]+)\s+(\d+)/g)]
     .filter((m) => nameByKey[m[1]]);
+  const metricCount = Number(header.match(/#define\s+METRIC_COUNT\s+(\d+)/)[1]);
+  assert.strictEqual(rawDefines.length, metricCount, 'every METRIC_* define is a known metric');
   assert.deepStrictEqual(rawDefines.map((m) => Number(m[2])).sort((a, b) => a - b),
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     'METRIC_* values are a permutation of 0..15');
@@ -1251,6 +1256,10 @@ test('pkjs: a synchronously answered refresh does not throw', async () => {
   h.refresh();
   await new Promise((resolve) => setImmediate(resolve));
   assert.strictEqual(calls, 1);
+  assert.strictEqual(h.invokes.length, 1);
+  assert.strictEqual(h.invokes[0].plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
+  assert.strictEqual(h.invokes[0].action, 'refresh');
+  assert.strictEqual(Object.keys(h.invokes[0].args).length, 0);
   h.refresh();
   await new Promise((resolve) => setImmediate(resolve));
   assert.strictEqual(calls, 2, 'the in-flight flag was cleared');
@@ -1265,6 +1274,10 @@ test('pkjs: a synchronous throw from invokeAction becomes an error payload', () 
   h.start().data(FULL);
   h.sent.length = 0;
   h.refresh();
+  assert.strictEqual(h.invokes.length, 1);
+  assert.strictEqual(h.invokes[0].plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
+  assert.strictEqual(h.invokes[0].action, 'refresh');
+  assert.strictEqual(Object.keys(h.invokes[0].args).length, 0);
   const payload = h.lastSent();
   assert.strictEqual(payload.Status, 'error');
   assert.ok(payload.StatusDetail.includes('no plugin'));
@@ -1280,6 +1293,10 @@ test('pkjs: a refresh that never answers times out after forty-five seconds', ()
   h.start().data(FULL);
   h.sent.length = 0;
   h.refresh();
+  assert.strictEqual(h.invokes.length, 1);
+  assert.strictEqual(h.invokes[0].plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
+  assert.strictEqual(h.invokes[0].action, 'refresh');
+  assert.strictEqual(Object.keys(h.invokes[0].args).length, 0);
   h.advance(44999);
   assert.strictEqual(h.sent.length, 0);
 

@@ -32,7 +32,7 @@ bool persist_exists(const uint32_t key) {
 
 int persist_get_size(const uint32_t key) {
   Slot *slot = slot_for(key);
-  return slot && slot->exists ? slot->size : 0;
+  return slot && slot->exists ? slot->size : -1;
 }
 
 int persist_read_data(const uint32_t key, void *buffer, const size_t buffer_size) {
@@ -81,9 +81,6 @@ void app_message_register_outbox_failed(AppMessageOutboxFailedCallback callback)
 }
 
 void app_message_deregister_callbacks(void) {}
-
-static bool g_fail_outbox_begin;
-static bool g_fail_outbox_send;
 
 static bool g_fail_outbox_begin;
 static bool g_fail_outbox_send;
@@ -247,6 +244,7 @@ int main(void) {
   const time_t day2 = noon_2026_01(6);
 
   health_init();
+  CHECK(!health_has_data());
   CHECK(g_inbox != NULL);
   CHECK(g_outbox_failed != NULL);
 
@@ -298,39 +296,17 @@ int main(void) {
   deliver();
   CHECK(health_summary()->series_day == storage_day_index(day2));
   fm_reset();
+  fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)(day2 + 86400));
+  fm_str(MESSAGE_KEY_Status, "stale");
+  deliver();
+  CHECK(health_summary()->heart_series[0] == curve[0]);
+  CHECK(health_summary()->series_day == storage_day_index(day2));
+  fm_reset();
   fm_bytes(MESSAGE_KEY_HeartSeries, zeros, sizeof(zeros));
   fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)day2);
   fm_str(MESSAGE_KEY_Status, "ok");
   deliver();
   CHECK(health_summary()->series_day == -1);
-
-  /* Stale status still claims the series day; series alone does not. */
-  fm_reset();
-  fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
-  fm_int(MESSAGE_KEY_UpdatedAt, day1);
-  fm_str(MESSAGE_KEY_Status, "stale");
-  deliver();
-  CHECK(s_summary.series_day == storage_day_index(day1));
-  int stamped = s_summary.series_day;
-  fm_reset();
-  fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
-  deliver();
-  CHECK(s_summary.series_day == stamped);
-
-    /* S4b: a series claims its day on any status; without UpdatedAt it never does. */
-  fm_reset();
-  fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
-  fm_int(MESSAGE_KEY_UpdatedAt, day1);
-  fm_str(MESSAGE_KEY_Status, "stale");
-  deliver();
-  CHECK(health_summary()->series_day == storage_day_index(day1));
-  {
-    int stamped = health_summary()->series_day;
-    fm_reset();
-    fm_bytes(MESSAGE_KEY_HeartSeries, curve, sizeof(curve));
-    deliver();
-    CHECK(health_summary()->series_day == stamped);
-  }
 
   /* S5: error detail shows, then a healthy status clears it. */
   fm_reset();
@@ -815,10 +791,23 @@ int main(void) {
   fm_str(MESSAGE_KEY_Status, "ok");
   deliver();
   CHECK(health_status() == HEALTH_OK);
+  /* An out-of-range UpdatedAt is dropped, never adopted. */
+  {
+    const int32_t before = health_summary()->updated_at;
+    fm_reset();
+    fm_int(MESSAGE_KEY_UpdatedAt, LIMIT_UPDATED_AT + 1);
+    fm_str(MESSAGE_KEY_Status, "ok");
+    deliver();
+    CHECK(health_summary()->updated_at == before);
+  }
+  CHECK(health_has_data());
+
   /* A dropped inbox message surfaces as an error, never silently. */
   CHECK(g_inbox_dropped != NULL);
   g_inbox_dropped(APP_MSG_OK, NULL);
   CHECK(health_status() == HEALTH_ERROR);
+
+  health_deinit();
 
   if (failures) {
     printf("health harness: %d failure(s)\n", failures);

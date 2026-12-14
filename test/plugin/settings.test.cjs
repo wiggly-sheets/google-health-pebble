@@ -1865,7 +1865,7 @@ test('tokens: a refresh handed off after a connect bump is adopted by a cancelle
   }
 });
 
-test('tokens: a refresh landing after a disconnect sweep only litters the dead epoch', async () => {
+test('tokens: a refresh landing after a disconnect sweep does not resurrect the dead epoch', async () => {
   const items = new Map();
   global.localStorage = fakeStorage();
   health.bumpAccountEpoch();
@@ -1899,12 +1899,12 @@ test('tokens: a refresh landing after a disconnect sweep only litters the dead e
     assert.strictEqual(reply.connected, false);
     assert.strictEqual(storedTokens(items, epoch), null, 'the sweep removed the old bundle');
 
-    // The handoff write lands at the captured dead epoch: unreadable litter that the
-    // next sweep cleans, never a live token. The caller still gets ''.
+    // After disconnect+sweep the rotation must not resurrect a bundle at the dead
+    // epoch: the sweep promised the tokens are gone. The caller still gets ''.
     releaseRefresh();
     assert.strictEqual(await pendingSource, '', 'a switched caller gets no token back');
-    assert.strictEqual(storedTokens(items, epoch).accessToken, 'rotated-token',
-      'the handoff sits on the dead epoch only');
+    assert.strictEqual(storedTokens(items, epoch), null,
+      'no bundle is resurrected on the dead epoch');
     assert.strictEqual(storedTokens(items, health.accountEpoch()), null,
       'no bundle is readable under the live epoch');
 
@@ -2018,8 +2018,8 @@ test('tokens: a refresh landing after a cancelled restore adopts at the live epo
     assert.strictEqual(live.accessToken, 'rotated-token',
       'the rotation lands at the live epoch after the restore');
     assert.strictEqual(live.brokerRefresh, 'rotated-broker');
-    assert.strictEqual(storedTokens(items, epoch).accessToken, 'rotated-token',
-      'the captured-epoch handoff remains as dead-epoch litter');
+    assert.strictEqual(storedTokens(items, epoch), null,
+      'no bundle is written back to the dead epoch');
   } finally {
     releaseRefresh();
     releaseAuthorize();
@@ -2108,8 +2108,8 @@ test('tokens: a refresh landing mid-restore still lands live via adoption', asyn
     assert.strictEqual(live.accessToken, 'rotated-token',
       'the rotation is adopted live after the restore releases its locks');
     assert.strictEqual(live.brokerRefresh, 'rotated-broker');
-    assert.strictEqual(storedTokens(items, epoch).accessToken, 'rotated-token',
-      'the captured-epoch handoff remains as dead-epoch litter');
+    assert.strictEqual(storedTokens(items, epoch), null,
+      'no bundle is written back to the dead epoch');
   } finally {
     releaseFence();
     releaseRefresh();

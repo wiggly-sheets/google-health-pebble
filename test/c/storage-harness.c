@@ -33,7 +33,10 @@ int persist_get_size(uint32_t key) {
   return slot && slot->exists ? slot->size : -1;
 }
 
+static bool g_fail_read;
+
 int persist_read_data(uint32_t key, void *buffer, size_t buffer_size) {
+  if (g_fail_read) return -1;
   Slot *slot = slot_for(key);
   if (!slot || !slot->exists || buffer_size < (size_t)slot->size) return -1;
   memcpy(buffer, slot->data, (size_t)slot->size);
@@ -453,13 +456,30 @@ static void check_blob(void) {
   blob[0] = WORKOUT_VERSION;
   blob[1] = 2;
   blob[2] = 2;   // first session record: type, day offset, start minutes LE16,
-  blob[6] = 30;  // record byte 4 (duration in 5-minute units in v2; raw round-trip bytes here)
-  blob[8] = 45;  // record byte 6 (metres high byte in v2; raw round-trip bytes here)
+  blob[6] = 30;  // record byte 4 (duration in 5-minute units (x5 minutes, x10 metres); decode asserted in check_blob)
+  blob[8] = 45;  // record byte 6 (metres high byte (x5 minutes, x10 metres); decode asserted in check_blob)
   blob[22] = 0xD2;  // first forecast row (header 2 + 2 records x 10 bytes): 1234 steps LE16
   blob[23] = 0x04;
 
   CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
   CHECK(workout_count() == 2);
+  {
+    WorkoutSession decoded;
+    CHECK(workout_session_decode(0, &decoded));
+    CHECK(decoded.type == 2);
+    CHECK(decoded.dayOffset == 0);
+    CHECK(decoded.startMin == 0);
+    CHECK(decoded.durationMin == 150);
+    CHECK(decoded.metres == 115200);
+    CHECK(decoded.kcal == 0);
+    CHECK(decoded.avgHr == 0);
+    CHECK(!workout_session_decode(9, &decoded));
+    uint16_t steps, active;
+    uint8_t hr;
+    CHECK(workout_forecast_row(0, &steps, &active, &hr));
+    CHECK(steps == 1234 && active == 0 && hr == 0);
+    CHECK(!workout_forecast_row(7, &steps, &active, &hr));
+  }
   // The grid cells share the blob's bytes: clobbering must not lose it.
   storage_scratch()[0] = 0xFF;
   CHECK(workout_count() == 2);
@@ -597,7 +617,19 @@ static void check_rejections(void) {
   CHECK(!storage_load(&out));
 
   raw = base_record();
-  storage_save(&raw);
+  storage_save(&raw);  g_fail_read = true;
+  CHECK(!storage_load(&out));
+  g_fail_read = false;
+  slots[1].exists = true;
+  slots[1].size = 280;
+  memset(slots[1].data, 0, sizeof(slots[1].data));
+  slots[1].data[0] = WORKOUT_VERSION;
+  slots[1].data[1] = 2;
+  storage_scratch();
+  workout_load();
+  CHECK(workout_count() == 0);
+  slots[1].exists = false;
+
 }
 
 int main(void) {

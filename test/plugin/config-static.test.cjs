@@ -865,7 +865,7 @@ test('config: an Aplite watch hides the appearance settings and the Battery page
   assert.match(PAGE, /\[hidden\] \{ display: none; \}/);
   assert.match(SCRIPT, /heartbeatRow\.hidden = limited;/);
   assert.match(SCRIPT, /gesturesCard\.hidden = limited;/);
-  assert.ok((SCRIPT.match(/applyCaps\(\)/g) || []).length >= 2,
+  assert.ok((SCRIPT.match(/applyCaps\(\)/g) || []).length >= 3,
     'applyCaps runs on load and again on every status reply');
   assert.doesNotMatch(SCRIPT, /overviewCard.hidden/);
 });
