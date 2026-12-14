@@ -807,8 +807,16 @@ function clearPayload() {
   // Disconnect clears the watch's workout copy too: an empty (count 0) blob — version and
   // count bytes plus 7 forecast rows of 6 zero bytes (WORKOUT_VERSION / WORKOUT_FORECAST_BYTES
   // in src/c/storage.h; the sizes must match or the watch rejects it as truncated).
-  payload.WatchBlob = [3, 0]; // WORKOUT_VERSION in src/c/storage.h
+  payload.WatchBlob = [4, 0]; // WORKOUT_VERSION in src/c/storage.h
   for (var i = 0; i < 42; i += 1) payload.WatchBlob.push(0);
+  var crc = 0xFFFF;
+  for (var j = 0; j < payload.WatchBlob.length; j += 1) {
+    crc ^= payload.WatchBlob[j] << 8;
+    for (var bit = 0; bit < 8; bit += 1) {
+      crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+  }
+  payload.WatchBlob.push(crc & 0xff, (crc >> 8) & 0xff);
   return payload;
 }
 

@@ -1613,7 +1613,7 @@ function parseForecast(bodies, now) {
 }
 
 // Blob layout constants, mirroring WORKOUT_* in src/c/storage.h (the phone cannot include it).
-var WATCH_BLOB_VERSION = 3;
+var WATCH_BLOB_VERSION = 4;
 var WATCH_HEADER_BYTES = 2;
 var WATCH_RECORD_BYTES = 10;
 var WATCH_SESSION_MAX = 19;
@@ -1643,6 +1643,19 @@ function clampByte(value) {
  * Compacts the seven day forecast and recent sessions into the bytes the watch stores.
  * Layout: version, count, count * 10 session bytes, 7 * 6 forecast bytes.
  */
+/** CRC16-CCITT (poly 0x1021, init 0xFFFF) over blob bytes; appended little-endian so a
+ * torn persist write fails validation on the watch instead of displaying wrong. */
+function blobCrc16(bytes) {
+  var crc = 0xFFFF;
+  for (var i = 0; i < bytes.length; i += 1) {
+    crc ^= bytes[i] << 8;
+    for (var bit = 0; bit < 8; bit += 1) {
+      crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+  }
+  return crc;
+}
+
 function packWatchBlob(workouts, forecast, now) {
   var at = now instanceof Date ? now : new Date(now);
   var midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
@@ -1675,6 +1688,8 @@ function packWatchBlob(workouts, forecast, now) {
     bytes.push(clampByte(row.avgHr));
     bytes.push(0);
   });
+  var crc = blobCrc16(bytes);
+  bytes.push(crc & 0xff, (crc >> 8) & 0xff);
   var hex = '';
   bytes.forEach(function (byte) {
     hex += (byte < 16 ? '0' : '') + byte.toString(16);
@@ -2097,9 +2112,13 @@ function cachedForecastRows() {
   var dates = null;
   try { dates = JSON.parse(datesRaw); } catch (e) {}
   if (!Array.isArray(dates) || dates.length !== 7 || dates[6] !== localDate(Date.now())) return null;
-  if (typeof raw !== 'string' || raw.length < 88 || raw.length % 2 !== 0) return null;
+  if (typeof raw !== 'string' || raw.length < 92 || raw.length % 2 !== 0) return null;
   if (parseInt(raw.slice(0, 2), 16) !== WATCH_BLOB_VERSION) return null;
-  var tail = raw.slice(-84);
+  var body = [];
+  for (var b = 0; b + 1 < raw.length; b += 2) body.push(parseInt(raw.slice(b, b + 2), 16));
+  var storedCrc = body[body.length - 2] | (body[body.length - 1] << 8);
+  if (blobCrc16(body.slice(0, -2)) !== storedCrc) return null;
+  var tail = raw.slice(-88, -4);
   if (!/^[0-9a-fA-F]+$/.test(tail)) return null;
   var rows = [];
   for (var i = 0; i < 7; i += 1) {
@@ -2779,10 +2798,9 @@ if (typeof Pebble !== 'undefined') {
                 // one that takes over after we lose ownership fences out on its own.
                 var current = await readTokenBundle(epoch);
                 if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return;
-                if (owner && !(await lockStillHeld(epoch, owner))) return;
+                if (!owner || !(await lockStillHeld(epoch, owner))) return;
                 await removeTokenBundle(epoch);
               });
-              try { localStorage.removeItem(bundleLockKey(epoch)); } catch (e) {}
             }
             await removeLegacyTokens();
             // Same second bump as connect: a request that started while the switch was in
