@@ -368,14 +368,15 @@ test('pkjs: an error keeps the units the source resolved', () => {
   assert.strictEqual(cached.Units, 1);
   assert.strictEqual(Object.prototype.hasOwnProperty.call(cached, 'PageOrder'), false);
 
-  // The user flips the local setting to imperial with no new source payload.
+  // The user flips the local setting to imperial with no new source payload. An explicit
+  // (non-auto) setting beats the cached resolved value, so the change lands at once.
   h.store.set(SETTINGS_KEY, JSON.stringify(settings({ units: 'imperial' })));
   h.error({ code: 'NETWORK_DOWN' });
-  assert.strictEqual(h.lastSent().Units, 1, 'the error keeps the resolved units');
+  assert.strictEqual(h.lastSent().Units, 2, 'the error sends the explicit setting');
 
   h.advance(2100);
   h.request();
-  assert.strictEqual(h.lastSent().Units, 1, 'so does a resend of the cache');
+  assert.strictEqual(h.lastSent().Units, 2, 'so does a resend of the cache');
 
   // The next successful payload carries the source answer again.
   h.data({ units: numeric(2), status: { shortText: { text: 'ok' } } });
@@ -801,8 +802,12 @@ test('storage.h metric order matches the PKJS metric keys', () => {
     RESTING_HEART_RATE: 'resting_heart_rate', HRV: 'hrv', WEIGHT: 'weight', VO2_MAX: 'vo2_max',
     ACTIVE_HOURS: 'active_hours', EXERCISE_DAYS: 'exercise_days',
   };
-  const defines = [...header.matchAll(/#define\s+METRIC_([A-Z0-9_]+)\s+(\d+)/g)]
-    .filter((m) => nameByKey[m[1]])
+  const rawDefines = [...header.matchAll(/#define\s+METRIC_([A-Z0-9_]+)\s+(\d+)/g)]
+    .filter((m) => nameByKey[m[1]]);
+  assert.deepStrictEqual(rawDefines.map((m) => Number(m[2])).sort((a, b) => a - b),
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    'METRIC_* values are a permutation of 0..15');
+  const defines = rawDefines
     .sort((a, b) => Number(a[2]) - Number(b[2]))
     .map((m) => nameByKey[m[1]]);
   const keysLiteral = SOURCE.match(/METRIC_KEYS\s*=\s*\[([^\]]+)\]/)[1];
@@ -811,6 +816,28 @@ test('storage.h metric order matches the PKJS metric keys', () => {
   const version = Number(header.match(/#define\s+WORKOUT_VERSION\s+(\d+)/)[1]);
   assert.strictEqual(version, 2);
   assert.ok(new RegExp('\\[\\s*' + version + '\\s*,\\s*0\\s*\\]').test(SOURCE), 'PKJS blob header version matches storage.h');
+});
+
+test('enum arrays and the app UUID match across plugin, PKJS, config and package.json', () => {
+  const read = (rel) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
+  const plugin = read('../../src/plugin/index.js');
+  const config = read('../../src/config/index.html');
+  const pkg = JSON.parse(read('../../package.json'));
+  const oneLineArray = (text, name) => {
+    const m = text.match(new RegExp('var\\s+' + name + '\\s*=\\s*\\[([^\\]]+)\\]'));
+    assert.ok(m, name + ' declared');
+    return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+  };
+  for (const name of ['THEMES', 'ACCENTS', 'SWIPES', 'TAPS', 'UNITS', 'TEXTS', 'FONTS']) {
+    assert.deepStrictEqual(oneLineArray(SOURCE, name), oneLineArray(plugin, name), name + ' PKJS == plugin');
+    assert.deepStrictEqual(oneLineArray(config, name), oneLineArray(plugin, name), name + ' config == plugin');
+  }
+  const metricKeys = (text) => [...text.match(/METRIC_KEYS\s*=\s*\[([^\]]+)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepStrictEqual(metricKeys(plugin), metricKeys(SOURCE), 'METRIC_KEYS plugin == PKJS');
+  const uuidOf = (text, name) => text.match(new RegExp(name + "\\s*=\\s*'([^']+)'"))[1];
+  const uuid = uuidOf(SOURCE, 'APP_UUID');
+  assert.strictEqual(uuidOf(plugin, 'PLUGIN_UUID'), uuid, 'plugin UUID matches PKJS');
+  assert.strictEqual(pkg.pebble && pkg.pebble.uuid, uuid, 'package.json pebble.uuid matches');
 });
 
 function blobHex(bytes) {

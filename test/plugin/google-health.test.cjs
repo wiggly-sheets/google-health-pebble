@@ -1039,17 +1039,17 @@ test('watch blob: a failed exercise fetch keeps the stored sessions', async () =
   global.localStorage = fakeStorage();
   const before = '0200' + '00'.repeat(28);
   global.localStorage.setItem('gh.watchBlob', before);
-  global.fetch = async () => ({ ok: false, status: 500, json: async () => null });
+  mockApi(false, null);
+  const inner = global.fetch;
+  global.fetch = async (url, opts) => String(url).includes('/exercise/dataPoints') ?
+    { ok: false, status: 500, json: async () => null } : inner(url, opts);
   try {
-    try {
-      await health.loadSummary('token', Date.now(), health.normalizeSettings({}));
-    } catch (e) {
-      // A failed fetch may reject; the stored sessions must survive that too.
-    }
+    // Core requests succeed, only the exercise fetch fails, so the summary resolves
+    // and the blob guard (sessions saved only when workouts parsed) is exercised.
+    await health.loadSummary('token', Date.now(), health.normalizeSettings({}));
     assert.strictEqual(global.localStorage.getItem('gh.watchBlob'), before);
   } finally {
-    delete global.fetch;
-    delete global.localStorage;
+    clearApi();
   }
 });
 

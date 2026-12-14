@@ -857,6 +857,7 @@ test('config: an Aplite watch hides the appearance settings and the Battery page
   assert.match(PAGE, /<div id="lookFields">/);
   assert.match(SCRIPT, /function applyCaps\(\)/);
   assert.match(SCRIPT, /platform === 'aplite'/);
+  assert.match(SCRIPT, /var limited = platform === 'aplite';/);
   assert.match(SCRIPT, /platform === 'aplite' && id === 'battery'\) return;/);
   assert.match(SCRIPT, /lookFields.hidden = limited;/);
   assert.match(PAGE, /\[hidden\] \{ display: none; \}/);
