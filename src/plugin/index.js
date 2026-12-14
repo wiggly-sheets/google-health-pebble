@@ -534,7 +534,7 @@ function accountChanged(epoch) {
 // ---------------------------------------------------------------- tokens
 
 async function secureItem(key) {
-  return String((await Pebble.secureStorage.getItem(key)) || '').trim();
+  return String((await withTimeout(Pebble.secureStorage.getItem(key), 5000)) || '').trim();
 }
 
 function shouldRefresh(expiresAt, now) {
@@ -580,7 +580,7 @@ function parseBundle(raw) {
 
 async function readStoredBundle(epoch) {
   try {
-    return parseBundle(await Pebble.secureStorage.getItem(tokenKey(epoch)));
+    return parseBundle(await withTimeout(Pebble.secureStorage.getItem(tokenKey(epoch)), 5000));
   } catch (e) {
     return emptyBundle();
   }
@@ -613,7 +613,7 @@ async function writeTokenBundle(epoch, bundle) {
   ['customClientId', 'customClientSecret', 'customRefreshToken', 'accountEmail'].forEach(function (key) {
     if (bundle[key]) stored[key] = bundle[key];
   });
-  await Pebble.secureStorage.setItem(tokenKey(epoch), JSON.stringify(stored));
+  await withTimeout(Pebble.secureStorage.setItem(tokenKey(epoch), JSON.stringify(stored)), 5000);
 }
 
 /** One epoch's bundle, never another's: a late writer stays on the key it captured. */
@@ -792,7 +792,8 @@ function lockDelay(ms) {
 
 /** The lock at [epoch] as {owner, expiresAt}, or null when absent or unreadable. */
 async function readBundleLock(epoch) {
-  var raw = await Pebble.secureStorage.getItem(bundleLockKey(epoch));
+  var raw;
+  raw = await withTimeout(Pebble.secureStorage.getItem(bundleLockKey(epoch)), 5000);
   if (!raw) return null;
   var parsed = null;
   try { parsed = JSON.parse(raw); } catch (e) { return null; }
@@ -809,8 +810,8 @@ async function acquireBundleLock(epoch) {
     while (Date.now() < deadline) {
       var held = await readBundleLock(epoch);
       if (!held || held.expiresAt <= Date.now()) {
-        await Pebble.secureStorage.setItem(bundleLockKey(epoch),
-          JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS }));
+        await withTimeout(Pebble.secureStorage.setItem(bundleLockKey(epoch),
+          JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS })), 5000);
         var confirm = await readBundleLock(epoch);
         if (confirm && confirm.owner === owner && confirm.expiresAt > Date.now()) return owner;
       }
@@ -1962,8 +1963,8 @@ async function loadSummary(token, now, settings, epoch) {
         // Only a core request may revoke the grant; an optional failure never aborts.
         if (index < CORE && value.status === 401) auth = true;
         if (index < CORE && value.code && !code) code = value.code;
-        // The first core failure that reported a status decides the code: a 5xx and a 4xx
-        // are UNKNOWN, a dead network is OFFLINE. Without this a 500 read as offline.
+        // Code and status are each first-win independently: a 5xx and a 4xx are
+        // UNKNOWN, a dead network is OFFLINE. Without this a 500 read as offline.
         if (index < CORE && value.status && !status) status = value.status;
       }
       return null;
@@ -2780,6 +2781,7 @@ if (typeof Pebble !== 'undefined') {
         var switchedEpoch = accountEpoch();
         try { clearAccountState(); } catch (e) {}
         var bumpedSecond = false;
+        var sweepIncomplete = false;
         try {
           await withTokenLock(async function () {
             // Every epoch up to the switch is dead once the disconnect lands: the epoch only
@@ -2789,26 +2791,29 @@ if (typeof Pebble !== 'undefined') {
             // lost lock skips the delete; the dead epoch is unread), so a refresh gated
             // mid-write lands first and is then swept, while
             // a refresh that has not fenced in yet aborts instead of resurrecting it.
-            for (var epoch = 0; epoch <= switchedEpoch; epoch += 1) {
-              var bundle = await readTokenBundle(epoch);
-              if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) continue;
-              await withBundleLock(epoch, async function (owner) {
+            var sweepEpoch = async function (sweepEpochNo) {
+              var bundle = await readTokenBundle(sweepEpochNo);
+              if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) return;
+              await withBundleLock(sweepEpochNo, async function (owner) {
                 // Re-read under the lock and delete only while it is still ours: a
                 // rotation that fenced in before us has landed by now and is swept;
                 // one that takes over after we lose ownership fences out on its own.
-                var current = await readTokenBundle(epoch);
+                var current = await readTokenBundle(sweepEpochNo);
                 if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return;
-                if (!owner || !(await lockStillHeld(epoch, owner))) return;
-                await removeTokenBundle(epoch);
+                if (!owner || !(await lockStillHeld(sweepEpochNo, owner))) { sweepIncomplete = true; return; }
+                await removeTokenBundle(sweepEpochNo);
+                await Pebble.secureStorage.removeItem(bundleLockKey(sweepEpochNo));
               });
-            }
+            };
+            for (var epoch = 0; epoch <= accountEpoch(); epoch += 1) await sweepEpoch(epoch);
             await removeLegacyTokens();
             // Same second bump as connect: a request that started while the switch was in
             // flight must fail its final check, not answer the old account's readings.
             bumpedSecond = bumpAccountEpoch();
+            for (var extra = switchedEpoch + 1; extra < accountEpoch(); extra += 1) await sweepEpoch(extra);
           });
         } catch (e) {}
-        if (!bumpedFirst && !bumpedSecond) {
+        if ((!bumpedFirst && !bumpedSecond) || sweepIncomplete) {
           respond({ connected: false, stepGoal: stepGoal(), error: 'Disconnect incomplete. Try again.' });
           pushStatus();
           return;
@@ -2862,7 +2867,7 @@ if (typeof Pebble !== 'undefined') {
         // Only a change to what the plugin fetches needs the cache dropped; a display-only
         // setting must not cost a fresh API round.
         if (needsRefetch(before, saved)) clearCache();
-        try { localStorage.setItem(SETTINGS_REV_KEY, String(settingsRevNow() + 1)); } catch (e) {}
+        try { localStorage.setItem(SETTINGS_REV_KEY, String(settingsRevNow() + 1)); } catch (e) { clearCache(); }
         // Display-only changes still have to reach the watch now, not in 300 seconds.
         Pebble.refreshSources([SOURCE]);
         respond({ ok: true, settings: saved });
