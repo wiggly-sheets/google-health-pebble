@@ -666,9 +666,11 @@ int main(void) {
   uint8_t series30[30];
   for (int i = 0; i < 30; i++) series30[i] = (uint8_t)(100 + i);
   fm_reset();
+  int day_before_series = s_summary.series_day;
   fm_bytes(MESSAGE_KEY_HeartSeries, series30, 30);
   deliver();
   CHECK(s_summary.heart_series[0] == 100 && s_summary.heart_series[23] == 123);
+  CHECK(s_summary.series_day == day_before_series);
 
   /* Stale by age, then fresh again. */
   fm_reset();
@@ -877,6 +879,15 @@ int main(void) {
 
   health_deinit();
 
+  {
+    uint8_t curve0 = s_summary.heart_series[0];
+    int day0 = s_summary.series_day;
+    fm_reset();
+    fm_int(MESSAGE_KEY_HeartSeries, 777);
+    deliver();
+    CHECK(s_summary.heart_series[0] == curve0);
+    CHECK(s_summary.series_day == day0);
+  }
   if (failures) {
     printf("health harness: %d failure(s)\n", failures);
     return 1;

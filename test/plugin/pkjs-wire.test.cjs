@@ -1214,15 +1214,15 @@ test('pkjs: an error after the plugin removed the key does not revive old readin
   h.error({ code: 'NETWORK_DOWN' });
 
   const payload = h.lastSent();
-  assert.strictEqual(payload.Status, 'offline');
-  assert.strictEqual(payload.Steps, -1, 'the removed readings are not rebuilt');
-  assert.strictEqual(payload.UpdatedAt, 0);
-  assert.strictEqual(JSON.parse(h.store.get(CACHE_KEY)).Steps, -1, 'and not persisted again');
+  assert.strictEqual(payload.Status, undefined, 'settings only: nothing revives the removed readings');
+  assert.strictEqual(payload.Steps, undefined);
+  assert.strictEqual(payload.UpdatedAt, undefined);
+  assert.strictEqual(h.store.get(CACHE_KEY), undefined, 'and nothing is persisted again');
 
   h.advance(2100);
   h.request();
-  assert.strictEqual(h.lastSent().Steps, -1, 'a later Request replays the empty state');
-  assert.strictEqual(h.lastSent().UpdatedAt, 0);
+  assert.strictEqual(h.lastSent().Steps, undefined, 'a later Request still sends settings only');
+  assert.strictEqual(h.lastSent().UpdatedAt, undefined);
 });
 
 test('pkjs: a refused local write is not a plugin removal', () => {
@@ -1524,6 +1524,13 @@ test('pkjs-wire: C defaults agree with the JS literals', () => {
   assert.strictEqual(num('WORKOUT_DAYS', storageH), 7);
   assert.strictEqual(num('WORKOUT_RECORD_BYTES', storageH), 10);
   assert.strictEqual(num('WORKOUT_FORECAST_ROW_BYTES', storageH), 6);
+  const healthC = fs.readFileSync(path.join(__dirname, '../../src/c/health.c'), 'utf8');
+  assert.match(healthC, /\.theme = 0/);
+  assert.match(healthC, /\.text_size = 1/);
+  assert.match(healthC, /\.font = 1/);
+  assert.match(healthC, /\.accent = 0/);
+  assert.match(healthC, /\.swipe = 0/);
+  assert.match(healthC, /\.tap = 0/);
   const capsOrder = capsH.match(/#define CAP_PAGE_ORDER "([^"]+)"/);
   assert.ok(capsOrder, 'CAP_PAGE_ORDER aplite literal');
   assert.strictEqual(capsOrder[1], 'OTSHW');
@@ -1554,6 +1561,19 @@ test('enums: plugin index arrays match the C meaning order', () => {
   assert.deepStrictEqual(grab('TAPS'), ['bottom', 'anywhere', 'off']);
   assert.deepStrictEqual(grab('TEXTS'), ['compact', 'regular', 'large']);
   assert.deepStrictEqual(grab('FONTS'), ['leco', 'bitham', 'roboto']);
+  assert.deepStrictEqual(grab('UNITS'), ['auto', 'metric', 'imperial']);
+  const storageH = fs.readFileSync(path.join(__dirname, '../../src/c/storage.h'), 'utf8');
+  for (const token of [
+    '0 auto, 1 dark, 2 light',
+    '0 compact, 1 regular, 2 large',
+    '0 LECO, 1 Bitham, 2 Roboto',
+    '0 auto, 1 white, 2 green, 3 orange, 4 blue, 5 pink',
+    '0 horizontal, 1 vertical, 2 both',
+    '0 bottom quarter, 1 anywhere, 2 off',
+    '0 auto (system locale), 1 metric, 2 imperial',
+  ]) {
+    assert.ok(storageH.includes(token), 'C meaning order: ' + token);
+  }
 });
 
 test('wire: the whole payload fits the 1024-byte inbox on other watches', () => {
@@ -1562,5 +1582,6 @@ test('wire: the whole payload fits the 1024-byte inbox on other watches', () => 
   h.start();
   h.data(FULL);
   assert.strictEqual(h.sent.length, 1);
+  assert.ok('WatchBlob' in h.sent[0] && 'Steps' in h.sent[0]);
   assert.ok(wireBytes(h.sent[0]) <= 1024, 'single message fits: ' + wireBytes(h.sent[0]));
 });

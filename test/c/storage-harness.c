@@ -421,6 +421,20 @@ static void check_sanitize(void) {
   strcpy(record.overview_rows, "SS");
   storage_sanitize(&record);
   CHECK(strcmp(record.overview_rows, STORE_DEFAULT_OVERVIEW) == 0);
+  {
+    Summary rec = base_record();
+    rec.series_day = -5;
+    storage_sanitize(&rec);
+    CHECK(rec.series_day == -1);
+    rec = base_record();
+    rec.series_day = LIMIT_SERIES_DAY + 1;
+    storage_sanitize(&rec);
+    CHECK(rec.series_day == -1);
+    rec = base_record();
+    rec.skin_temp_delta = -201;
+    storage_sanitize(&rec);
+    CHECK(rec.skin_temp_delta == INT16_MIN);
+  }
 }
 
 static void check_validators(void) {
@@ -476,6 +490,10 @@ static void check_blob(void) {
     memcpy(torn, blob, sizeof(blob));
     torn[WORKOUT_HEADER_BYTES + 1] = WORKOUT_DAYS;
     CHECK(!workout_apply(torn, (uint16_t)sizeof(torn)));
+    memcpy(torn, blob, sizeof(blob));
+    torn[WORKOUT_HEADER_BYTES + 2] = 0xFF;
+    torn[WORKOUT_HEADER_BYTES + 3] = 0xFF;
+    CHECK(!workout_apply(torn, (uint16_t)sizeof(torn)));
     CHECK(workout_count() == 2);
   }
   {
@@ -496,6 +514,14 @@ static void check_blob(void) {
     CHECK(workout_forecast_row(6, &steps, &active, &hr));
     CHECK(steps == 4660 && active == 296 && hr == 61);
     CHECK(!workout_forecast_row(7, &steps, &active, &hr));
+  CHECK(!workout_session_decode(0, NULL));
+  CHECK(!workout_session_decode(99, &decoded));
+  blob[3] = 9;  // out-of-week day byte: the whole blob is rejected at apply
+  CHECK(!workout_apply(blob, (uint16_t)sizeof(blob)));
+  CHECK(workout_session_decode(0, &decoded));
+  CHECK(decoded.dayOffset == 2);
+  blob[3] = 2;
+  CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
     {
       uint8_t maxb[234];
       memset(maxb, 0, sizeof(maxb));
@@ -580,6 +606,11 @@ static void check_blob(void) {
   storage_scratch();
   workout_load();
   CHECK(workout_count() == 0);
+  g_fail_read = true;
+  storage_scratch();
+  workout_load();
+  CHECK(workout_count() == 0);
+  g_fail_read = false;
 }
 
 static void check_rejections(void) {
