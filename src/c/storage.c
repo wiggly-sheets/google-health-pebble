@@ -279,7 +279,7 @@ static bool s_blob_loaded = false;
 
 /** Header, session records, then the forecast rows: the smallest blob that can be valid. */
 static uint16_t blob_minimum(void) {
-  return WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES;
+  return WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES + WORKOUT_CHECKSUM_BYTES;
 }
 
 /** One layout check for both the live message and the stored copy. */
@@ -287,9 +287,24 @@ static bool blob_valid(const uint8_t *bytes, uint16_t length) {
   if (!bytes || length < blob_minimum() || length > WORKOUT_MAX ||
       bytes[0] != WORKOUT_VERSION ||
       WORKOUT_HEADER_BYTES + (uint16_t)bytes[1] * WORKOUT_RECORD_BYTES +
-              WORKOUT_FORECAST_BYTES >
-          length) {
+                  WORKOUT_FORECAST_BYTES + WORKOUT_CHECKSUM_BYTES >
+              length) {
     return false;
+  }
+  // Trailing CRC16-CCITT over every preceding byte: a torn persist write that
+  // lands wrong anywhere (records or forecast) fails here, not just structurally.
+  {
+    uint16_t needed = (uint16_t)(WORKOUT_HEADER_BYTES +
+                                 (uint16_t)bytes[1] * WORKOUT_RECORD_BYTES +
+                                 WORKOUT_FORECAST_BYTES);
+    uint16_t crc = 0xFFFF;
+    for (uint16_t i = 0; i < needed; i++) {
+      crc ^= (uint16_t)bytes[i] << 8;
+      for (int bit = 0; bit < 8; bit++) {
+        crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+      }
+    }
+    if (crc != (uint16_t)(bytes[needed] | (bytes[needed + 1] << 8))) return false;
   }
   // A torn write can pass the structural checks with a garbage day byte or a start
   // minute no clock shows; reject the whole blob rather than show it wrong.

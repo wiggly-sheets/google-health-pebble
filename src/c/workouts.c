@@ -440,6 +440,8 @@ static bool forecast_has_data(void) {
   const uint8_t *forecast = workout_forecast();
   if (!forecast) return false;
   for (size_t i = 0; i < WORKOUT_FORECAST_BYTES; i++) {
+    // Byte 5 of each row is pad, never decoded: it must not count as data.
+    if (i % WORKOUT_FORECAST_ROW_BYTES == WORKOUT_FORECAST_ROW_BYTES - 1) continue;
     if (forecast[i]) return true;
   }
   return false;

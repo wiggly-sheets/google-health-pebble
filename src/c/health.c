@@ -90,6 +90,11 @@ static void updating_expired(void *data) {
 static void updating_arm(void) {
   if (s_updating_timer) app_timer_cancel(s_updating_timer);
   s_updating_timer = app_timer_register(UPDATING_SECONDS * 1000, updating_expired, NULL);
+  if (!s_updating_timer) {
+    // No expiry scheduled: clear the flag now instead of leaving "Updating" stuck.
+    s_updating = false;
+    ui_redraw();
+  }
 }
 
 static void send_flag(uint32_t key) {
