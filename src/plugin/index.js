@@ -34,7 +34,6 @@ var LAST_MESSAGE_KEY = 'gh.lastAppMessage';
 var WATCH_BLOB_KEY = 'gh.watchBlob';
 
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
-var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' };
 // A stored order saved before the Battery page existed, or one naming an unknown page.
 var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
 // Overview rows, in default order: Steps, Sleep, Heart, Active minutes, Active hours, Floors.
@@ -321,56 +320,6 @@ function watchPlatform() {
   }
 }
 
-/** "O" plus the enabled pages in order. Overview is always first, and never hidden. */
-function pageOrderText(settings) {
-  var hidden = hiddenPageList(settings.hiddenPages);
-  var pages = pageList(settings.pages).filter(function (id) {
-    if (id === 'battery' && watchPlatform() === 'aplite') return false;
-    return id === 'overview' || hidden.indexOf(id) < 0;
-  });
-  return pages.map(function (id) { return PAGE_LETTER[id]; }).join('');
-}
-
-/** Bit 1 dots, bit 2 time, bit 4 battery, bit 8 heartbeat. */
-function flagsValue(settings) {
-  var flags = 0;
-  if (settings.dots) flags |= 1;
-  if (settings.time) flags |= 2;
-  if (settings.battery) flags |= 4;
-  if (settings.heartbeat) flags |= 8;
-  return flags;
-}
-
-function themeValue(settings) {
-  var index = THEMES.indexOf(settings.theme);
-  return index >= 0 ? index : 0;
-}
-
-function accentValue(settings) {
-  var index = ACCENTS.indexOf(settings.accent);
-  return index >= 0 ? index : 0;
-}
-
-function textSizeValue(settings) {
-  var index = TEXTS.indexOf(settings && settings.textSize);
-  return index >= 0 ? index : 1;
-}
-
-function fontValue(settings) {
-  var index = FONTS.indexOf(settings && settings.font);
-  return index >= 0 ? index : 1;
-}
-
-function swipeValue(settings) {
-  var index = SWIPES.indexOf(settings.swipe);
-  return index >= 0 ? index : 0;
-}
-
-function tapValue(settings) {
-  var index = TAPS.indexOf(settings.tap);
-  return index >= 0 ? index : 0;
-}
-
 function unitsValue(settings) {
   var index = UNITS.indexOf(settings && settings.units);
   return index >= 0 ? index : 0;
@@ -431,16 +380,6 @@ function needsRefetch(before, after) {
   if (before.heartDevice !== after.heartDevice) return true;
   if ((before.metrics === undefined) !== (after.metrics === undefined)) return true;
   return requestMask(before.metrics) !== requestMask(after.metrics);
-}
-
-/** A 32-bit mask whose bit order is METRIC_KEYS. */
-function metricsMask(metrics) {
-  var mask = 0;
-  if (!metrics || typeof metrics !== 'object') return 0;
-  METRIC_KEYS.forEach(function (key, index) {
-    if (metrics[key] === true) mask |= 1 << index;
-  });
-  return mask;
 }
 
 function readDevices() {
@@ -1259,11 +1198,6 @@ function parseActiveZoneParts(body) {
   return parts.found ? parts : null;
 }
 
-function parseActiveZoneMinutes(body) {
-  var parts = parseActiveZoneParts(body);
-  return parts ? parts.total : null;
-}
-
 /** Minutes for one stage type in stagesSummary, or null when the type is absent. */
 function stageMinutes(summary, type) {
   var stages = summary.stagesSummary;
@@ -2004,8 +1938,12 @@ async function loadSummary(token, now, settings, epoch) {
   var spo2 = parseDailySpo2(bodies[5]);
   var exercise = parseExerciseDays(bodies[EXERCISE_INDEX], now);
   var workouts = parseWorkouts(bodies[EXERCISE_INDEX]);
-  var forecast = parseForecast(
-      [bodies[FORECAST_INDEX], bodies[FORECAST_INDEX + 1], bodies[FORECAST_INDEX + 2]], now);
+  var forecastBodies = [bodies[FORECAST_INDEX], bodies[FORECAST_INDEX + 1], bodies[FORECAST_INDEX + 2]];
+  var forecast = parseForecast(forecastBodies, now);
+  if (!forecastBodies[0] || !forecastBodies[1] || !forecastBodies[2]) {
+    // A failed rollup must not zero a good forecast already on the watch: reuse its rows.
+    forecast = cachedForecastRows() || forecast;
+  }
   // Only a parsed exercise response may replace the stored sessions: a skipped or failed
   // request must not empty the watch's workout list.
   if (!accountChanged(epoch) && workouts) saveWatchBlob(workouts, forecast, now);
@@ -2104,6 +2042,30 @@ function detectMetrics(values, pending) {
     });
   }
   return detected;
+}
+
+/** Forecast rows from the stored blob (its last 28 bytes), or null when none is usable. */
+function cachedForecastRows() {
+  var raw = null;
+  try {
+    raw = localStorage.getItem(WATCH_BLOB_KEY);
+  } catch (e) {
+    return null;
+  }
+  if (typeof raw !== 'string' || raw.length < 60 || raw.length % 2 !== 0) return null;
+  if (parseInt(raw.slice(0, 2), 16) !== WATCH_BLOB_VERSION) return null;
+  var tail = raw.slice(-56);
+  if (!/^[0-9a-fA-F]+$/.test(tail)) return null;
+  var rows = [];
+  for (var i = 0; i < 7; i += 1) {
+    var at = i * 8;
+    rows.push({
+      steps: parseInt(tail.slice(at, at + 2), 16) | (parseInt(tail.slice(at + 2, at + 4), 16) << 8),
+      activeMinutes: parseInt(tail.slice(at + 4, at + 6), 16),
+      avgHr: parseInt(tail.slice(at + 6, at + 8), 16),
+    });
+  }
+  return rows;
 }
 
 function saveWatchBlob(workouts, forecast, now) {
@@ -2755,7 +2717,16 @@ if (typeof Pebble !== 'undefined') {
           });
           return;
         }
-        localStorage.setItem(GOAL_KEY, String(goal));
+        try {
+          localStorage.setItem(GOAL_KEY, String(goal));
+        } catch (error) {
+          respond({
+            connected: (await statusReply()).connected,
+            stepGoal: stepGoal(),
+            error: 'Could not save the step goal.',
+          });
+          return;
+        }
         Pebble.refreshSources([SOURCE]);
         respond({ connected: (await statusReply()).connected, stepGoal: goal });
         pushStatus();
@@ -2831,20 +2802,11 @@ if (typeof module !== 'undefined' && module.exports) {
     refreshCustomToken: refreshCustomToken,
     readSettings: readSettings,
     writeSettings: writeSettings,
-    pageOrderText: pageOrderText,
     hiddenPageList: hiddenPageList,
     overviewRowsText: overviewRowsText,
-    flagsValue: flagsValue,
-    themeValue: themeValue,
-    textSizeValue: textSizeValue,
-    fontValue: fontValue,
-    accentValue: accentValue,
-    swipeValue: swipeValue,
-    tapValue: tapValue,
     unitsValue: unitsValue,
     METRIC_KEYS: METRIC_KEYS,
     normalizeMetrics: normalizeMetrics,
-    metricsMask: metricsMask,
     needsRefetch: needsRefetch,
     readDevices: readDevices,
     saveDevices: saveDevices,
@@ -2875,7 +2837,6 @@ if (typeof module !== 'undefined' && module.exports) {
     spo2Query: spo2Query,
     sleepTemperatureQuery: sleepTemperatureQuery,
     parseSteps: parseSteps,
-    parseActiveZoneMinutes: parseActiveZoneMinutes,
     parseActiveZoneParts: parseActiveZoneParts,
     parseSleep: parseSleep,
     parseDailySpo2: parseDailySpo2,

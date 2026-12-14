@@ -251,6 +251,17 @@ function watchPlatform() {
   }
 }
 
+/** Aplite has no Battery page (CAP_BATTERY 0), so its battery keys never ride along. */
+function omitBatteryKeys(payload) {
+  if (watchPlatform() === 'aplite') {
+    delete payload.BatteryLevel;
+    delete payload.BatteryStatus;
+    delete payload.BatteryName;
+    delete payload.BatterySync;
+  }
+  return payload;
+}
+
 /** EnabledMask bit order follows METRIC_KEYS. */
 function metricsMask(metrics) {
   var mask = 0;
@@ -422,7 +433,7 @@ function dataPayload(properties) {
   if (series) payload.HeartSeries = series;
   var blob = watchBlobBytes();
   if (blob) payload.WatchBlob = blob;
-  return payload;
+  return omitBatteryKeys(payload);
 }
 
 function statusFor(code) {
@@ -500,7 +511,7 @@ function errorPayload(err) {
   if (series && series.length === SERIES_HOURS) {
     payload.HeartSeries = Array.prototype.slice.call(series);
   }
-  return payload;
+  return omitBatteryKeys(payload);
 }
 
 /** Drops a retry the watch may still be owed, without blocking the next send. */
@@ -776,7 +787,7 @@ function emptyPayload() {
   });
   payload.HeartSeries = [];
   for (var i = 0; i < SERIES_HOURS; i += 1) payload.HeartSeries.push(0);
-  return payload;
+  return omitBatteryKeys(payload);
 }
 
 /** The cached state after a disconnect: it repeats the clear and shows the connect state. */

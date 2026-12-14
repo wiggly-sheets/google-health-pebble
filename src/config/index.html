@@ -270,8 +270,8 @@
       <li>Active zone minutes, sleep stages, and exercise days</li>
       <li>Last sleep duration and efficiency</li>
       <li>Latest and resting heart rate, plus a day heart-rate graph</li>
-      <li>Blood oxygen, skin temperature, respiratory rate, weight, and VO2 max when available</li>
-      <li>Paired-device battery, status, and last sync</li>
+      <li>Blood oxygen, skin temperature, respiratory rate, HRV, weight, and VO2 max when available</li>
+      <li>Paired-device battery, status, and last sync (not on Classic Pebble, which has no Battery page)</li>
       <li>Last-updated time and connection status</li>
     </ul>
     <p class="hint">Data comes from the connected Google Health account, whichever device or app writes to it. It is cached on your phone and watch, and updates about every 5 minutes while the watch app is open.</p>
@@ -301,7 +301,6 @@
   var CONNECT_LABEL = 'Connect with Google';
 
   var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
-  var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' };
   var PAGE_LABELS = {
     overview: 'Overview', today: 'Today', sleep: 'Sleep', heart: 'Heart', battery: 'Battery',
     workouts: 'Workouts'
