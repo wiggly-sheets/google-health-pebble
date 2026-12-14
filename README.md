@@ -144,7 +144,7 @@ npm test
 
 ## Status
 
-Version 1.1.1 is the current candidate for the RePebble store listing (app ID febd31ab5138472c91c3f186, under zebulonmikula@gmail.com). The listing already has 1.0.0 and 1.1.0 releases, so 1.1.1 is next. The build is green.
+Version 1.1.1 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186, under zebulonmikula@gmail.com), which already has 1.0.0 and 1.1.0 releases. The build is green.
 
 Known limits:
 
