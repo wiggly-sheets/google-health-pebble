@@ -475,6 +475,10 @@ void workout_forecast_refresh(void) {
   if (s_overlay != OVERLAY_FORECAST) return;
   const uint8_t *rows = workout_forecast();
   if (!rows) return;
+  if (!forecast_has_data()) {
+    overlay_reset();
+    return;
+  }
   if (s_forecast_day == forecast_day_stamp() &&
       memcmp(rows, s_forecast_cache, WORKOUT_FORECAST_BYTES) == 0) {
     return;

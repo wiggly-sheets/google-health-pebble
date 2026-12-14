@@ -454,12 +454,12 @@ void health_init(void) {
 // The full payload is ~50 keys plus the 240-byte workout blob, ~910 bytes worst case on
 // the error-replay path. Aplite cannot spare a 1024-byte heap buffer next to its 24 KiB
 // segment, so there the phone splits the payload across messages (quarters, then the blob)
-// and this inbox only has to hold one quarter; the outbox keeps the SDK minimum because
+// and this inbox only has to hold one quarter; the outbox stays 128 bytes like every other platform because
 // the watch sends only tiny Request/Refresh flags. Opening runs before ui_init (see
 // main.c): after the window exists the open never returns on the Aplite emulator.
 void health_open_messages(void) {
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-  AppMessageResult rc = app_message_open(256, 636);
+  AppMessageResult rc = app_message_open(256, 128);
 #else
   AppMessageResult rc = app_message_open(1024, 128);
 #endif

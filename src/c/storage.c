@@ -369,7 +369,8 @@ bool workout_apply(const uint8_t *bytes, uint16_t length) {
   s_blob_loaded = true;
   if (persist_write_data(WORKOUT_KEY, s_blob, s_blob_len) != (int)s_blob_len) {
     // The RAM copy would vanish at the first scratch use with no error shown; drop it now
-    // so the caller treats the blob as absent, exactly as a reload would.
+    // so the caller treats the new blob as absent. A later reload returns the previous
+    // persisted blob instead, so old workouts may reappear rather than new ones vanishing.
     s_blob_len = 0;
     s_blob_loaded = false;
     return false;
