@@ -1670,6 +1670,9 @@ static void draw_heart(GContext *ctx, Layout layout) {
     Figure value = number_figure(3, layout.big);
     GFont unit_font = small_font(layout.big);
     int icon = (layout.big ? 24 : 18) + (s_beat_big ? (layout.big ? 6 : 5) : 0);
+    // Layout reserves the full-grown icon width always; the pulse animates inside
+    // that fixed slot, so the figure and unit never shift with the beat.
+    int icon_max = layout.big ? 30 : 23;
     int icon_gap = layout.big ? 6 : 4;
     int unit_gap = 4;
     // The figure and its unit are one group, centred as a whole, with the heart beside it.
@@ -1679,12 +1682,12 @@ static void draw_heart(GContext *ctx, Layout layout) {
     int group_x = x + (w - group_w) / 2;
     GPoint icon_at;
     icon_at.y = y + (value.height - icon) / 2;
-    if (group_x - icon - icon_gap >= x + 2) {
-      icon_at.x = group_x - icon - icon_gap;
+    if (group_x - icon_max - icon_gap >= x + 2) {
+      icon_at.x = group_x - icon_max - icon_gap + (icon_max - icon) / 2;
     } else {
       // A wide figure needs the whole line, so the group centres in what the icon leaves.
-      icon_at.x = x + 2;
-      group_x = x + icon + icon_gap + (w - icon - icon_gap - group_w) / 2;
+      icon_at.x = x + 2 + (icon_max - icon) / 2;
+      group_x = x + icon_max + icon_gap + (w - icon_max - icon_gap - group_w) / 2;
     }
     icons_draw_heart(ctx, icon_at, icon, s_muted, s_background);
     // The accent belongs to the BPM figure alone; the unit and every other line stay muted.
