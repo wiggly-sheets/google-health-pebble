@@ -15,7 +15,7 @@ and which platform constraints shaped the code.
 
 The watchapp never talks to Google. It draws a stored summary and exchanges AppMessages with
 PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart, Battery and Workouts,
-in the order stored in `Summary.page_order`. Each enabled page is a layer; a page change slides the incoming layer over the outgoing one on every model except Aplite (on Aplite the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
+in the order stored in `Summary.page_order`. Each enabled page is a layer; a page change slides the incoming layer over the outgoing one on every model except Aplite (on Aplite, and before the first data arrives on any model, the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
 Google Health calls and the phone cache. The config page sends config messages to the
 plugin, a read-only `workouts` request for its history card, and status or cache-clear messages
 to PKJS.
@@ -164,7 +164,7 @@ RAM for it in the summary record.
   when the record outgrows the small persistent slot.
 - The workout blob is `[version, count]`, then ten bytes per session (type, day offset,
   start minutes, duration in 5-minute units, distance in 10-metre units, calories, average heart rate), then six bytes
-  per day for seven days (steps and active minutes as LE16, average heart rate, one pad byte). `workout_apply()`
+  per day for seven days (steps and active minutes as LE16, average heart rate, one pad byte), then a trailing CRC16-CCITT (2 bytes, little-endian) over every preceding byte. `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
   fixed appearance, no Battery page, no sliding page transitions and no heartbeat

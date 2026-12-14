@@ -106,11 +106,16 @@ google-health-pebble/
   resources/
     icons/
       icon.png
+      icon-large-144.png
+      icon-small-80.png
+      logo.svg
   test/
     plugin/  (*.test.cjs)
     c/       (host harnesses: storage-harness.c, health-harness.c, run-storage-tests.cjs, stub/pebble.h)
     fixtures/ (*.json)
   tools/      (byo-token.mjs, spike.mjs)
+  docs/       (architecture.md, extending.md, glossary.md, byo-oauth.md, store-listing.md,
+               index.html, privacy.html, screenshots/, images/, assets/)
   README.md
 ```
 
