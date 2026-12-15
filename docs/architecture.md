@@ -41,8 +41,7 @@ happens to publish the same source.
 7. The plugin answers with an envelope (below). PKJS maps properties to AppMessage keys, adds
    the settings keys, and sends.
 8. `inbox_received()` validates each value and applies it; a summary change calls
-   `storage_save()` (a blob-only message skips the summary save; a message with no valid metric or Status tuple also saves nothing,
-   but replaying identical readings still saves), then `ui_redraw()`. Out-of-range numbers are dropped,
+   `storage_save()` (a blob-only message skips the summary save; a message carrying no touched field saves nothing, but Source/PageOrder/Flags-only messages still save, and replaying identical readings still saves), then `ui_redraw()`. Out-of-range numbers are dropped,
    so the stored value survives a bad message.
 
 While the watchapp runs, the subscription also refreshes at
