@@ -718,10 +718,10 @@ static void check_blob(void) {
     CHECK(workout_apply(blob1, (uint16_t)sizeof(blob1)));
     (void)storage_scratch();
     CHECK(s_blob_shadowed);
-    CHECK(workout_count() == 1);
     g_fail_workout_write = false;
-    workout_retry_save();
+    workout_retry_save();  /* shadow branch: persist from the shadow buffer */
     CHECK(!s_blob_shadowed && !s_blob_dirty);
+    CHECK(workout_count() == 1);
     storage_scratch();
     workout_load();
     CHECK(workout_count() == 1);

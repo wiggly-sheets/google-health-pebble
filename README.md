@@ -31,7 +31,7 @@ The settings page (Pebble app → Pebble Health Connect) controls:
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
 - **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables only the metrics your account actually returned; after that your choice is kept. *Use detected values* restores that detected set.
 - **Text size** — Compact fits more on screen (small watches), Regular is the default, Large is easier to read and shows less.
-- **Figure font** — Bitham (default), LECO, or Roboto for the big headline numbers. Text size still controls how large they are.
+- **Figure font** — Bitham (default), LECO, or Roboto for the big headline numbers. Text size controls body text; headline figures shrink only with Compact on Bitham and LECO (Roboto stays one size).
 - **Theme** — Auto (the dark look), Always dark, or Always light.
 - **Heart-rate accent** — colour of the heart BPM figure: Auto, white, green, orange, blue, or pink. Monochrome watches draw it as ink.
 - **Swipe to change page** — Horizontal (default), Vertical, or Both. A swipe up or left goes to the next page, down or right to the previous one.
@@ -123,7 +123,7 @@ is `tools/byo-token.mjs`.
 - One summary blob is cached on the phone for 5 minutes, keyed by local date and heart-rate device. There is no per-metric cache.
 - Opening the app or subscribing to the source uses the cache when it is inside the TTL. A manual refresh ignores the cache and always fetches.
 - The watch shows stored data immediately on launch and marks it stale after 15 minutes.
-- Select (on the Workouts page it opens the session list and inside session detail returns to it; an empty Workouts page refreshes instead; inside the overlay it otherwise picks the highlighted row) or a tap on the status line (touch on, not in the overlay, bottom of the screen; anywhere on touch screens when tap is set to anywhere) requests a fresh summary.
+- Select (on the Workouts page it opens the session list and inside session detail returns to it; an empty Workouts page refreshes instead; inside the overlay it otherwise picks the highlighted row) or a tap (touch on, not in the overlay; bottom quarter of the screen, or anywhere when tap is set to anywhere) requests a fresh summary.
 - On failure the watch keeps the last good summary and shows `Offline`, `Reconnect in settings`, or `Error`.
 - Missing readings show `--` or `No recent reading`, never `0`.
 - A failure in an optional request outside the core five never discards a core reading or marks the summary stale. Active zone minutes and resting heart rate are part of the core summary; turning either off stops its request.

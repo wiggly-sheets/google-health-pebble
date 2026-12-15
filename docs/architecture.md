@@ -41,8 +41,8 @@ happens to publish the same source.
 7. The plugin answers with an envelope (below). PKJS maps properties to AppMessage keys, adds
    the settings keys, and sends.
 8. `inbox_received()` validates each value and applies it; a summary change calls
-   `storage_save()` (a blob-only message skips the summary save, and a message that
-   changes nothing saves nothing), then `ui_redraw()`. Out-of-range numbers are dropped,
+   `storage_save()` (a blob-only message skips the summary save; a message with no valid metric or Status tuple also saves nothing,
+   but replaying identical readings still saves), then `ui_redraw()`. Out-of-range numbers are dropped,
    so the stored value survives a bad message.
 
 While the watchapp runs, the subscription also refreshes at
@@ -53,7 +53,7 @@ path.
 
 Select outside the Workouts overlay (the Workouts page opens the session list, session detail returns to the list, an empty Workouts page refreshes, and inside the overlay Select otherwise picks the highlighted row), or a tap when touch is on and enabled (never inside the overlay, and only in the bottom quarter unless tap is set to anywhere), calls `health_refresh()`: it sets the updating
 flag, sends `{Refresh: 1}`, and redraws. PKJS `refresh()` invokes the plugin action
-`refresh` and ignores repeat presses while one is pending. The action handler serves a fresh cached entry under its settings-revision fence when one exists; otherwise it fetches, writes the cache through `cacheWriteUnlessNewer()` (a partial fetch is stored with its stale flag; a revision mismatch or a newer stored entry wins instead), and calls
+`refresh` and ignores repeat presses while one is pending. The action handler always fetches (a manual refresh ignores the cache); it writes through `cacheWriteUnlessNewer()` (a partial fetch is stored with its stale flag; on a revision mismatch or a newer stored entry it answers from the stored cache instead), and calls
 `Pebble.refreshSources([SOURCE])` so subscribers get the new readings immediately. The watch
 shows "Updating" until a message arrives; the flag expires on its own after 30 seconds.
 
