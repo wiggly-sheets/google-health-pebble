@@ -2701,6 +2701,8 @@ if (typeof Pebble !== 'undefined') {
         var priorEpoch = accountEpoch();
         var priorBundle = emptyBundle();
         try { priorBundle = await readTokenBundle(priorEpoch); } catch (e) {}
+        var priorConnection = 'managed';
+        try { var priorSettings = readSettings(); if (CONNECTIONS.indexOf(priorSettings.connection) >= 0) priorConnection = priorSettings.connection; } catch (e) {}
         // The claim epoch is where that bundle is held over during the authorize, and it tells
         // every request that the account is in the middle of changing. A failed bump is
         // tolerated: bundleMoved gates keep old work from overwriting the new bundle.
@@ -2849,6 +2851,7 @@ if (typeof Pebble !== 'undefined') {
                     var restoreSettings = readSettings();
                     restoreSettings.metrics = undefined;
                     restoreSettings.heartDevice = '';
+                  restoreSettings.connection = priorConnection;
                     localStorage.removeItem(SETTINGS_KEY);
                     writeSettings(restoreSettings);
                   } catch (e) {}
