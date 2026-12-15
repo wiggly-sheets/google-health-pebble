@@ -2172,6 +2172,7 @@ static void battery_handler(BatteryChargeState state) {
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units) {
+  health_retry_save();
   ui_redraw();
 }
 

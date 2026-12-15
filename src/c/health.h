@@ -21,6 +21,7 @@ void health_deinit(void);
 // {Request:1} asks the phone for its last known summary; {Refresh:1} forces a fetch.
 void health_request(void);
 void health_refresh(void);
+void health_retry_save(void);
 
 const Summary *health_summary(void);
 // Derived at call time from UpdatedAt, with an AppMessage status override.

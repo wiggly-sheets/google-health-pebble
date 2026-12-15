@@ -109,6 +109,10 @@ static void updating_arm(void) {
   }
 }
 
+void health_retry_save(void) {
+  if (s_save_pending) s_save_pending = !storage_save(&s_summary);
+}
+
 static void send_flag(uint32_t key) {
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) != APP_MSG_OK) {
