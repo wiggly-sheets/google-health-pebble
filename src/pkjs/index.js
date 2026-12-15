@@ -9,7 +9,7 @@ var SETTINGS_KEY = 'gh.settings';
 var DETAIL_MAX = 39;
 var RETRY_MS = 3000;
 var DEDUPE_MS = 2000;
-var ACTION_TIMEOUT_MS = 240000;
+var ACTION_TIMEOUT_MS = 300000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
@@ -99,6 +99,7 @@ var lastSent = { key: '', at: 0 };
 var pendingSend = '';
 // The settings page numbers its clears, so a retried older one cannot undo a newer one.
 var clearSeq = 0;
+var clearedAtMs = 0;
 try {
   var storedClearSeq = parseInt(localStorage.getItem('gh.clearSeq'), 10);
   if (storedClearSeq > 0) clearSeq = storedClearSeq;
@@ -640,9 +641,14 @@ function sendLast(force) {
 }
 
 function onData(envelope) {
+  forgetRemovedCache();
   var instance = instanceOf(envelope);
   if (!instance) return;
   var payload = dataPayload(instance.properties || {});
+  // An envelope generated before a disconnect/connect clear must not resurrect the cleared
+  // readings: after a clear, drops payloads fetched before the clear landed (UpdatedAt is
+  // fetch time in seconds; the disconnect clear payload itself carries 0 and never lands here).
+  if (clearedAtMs && payload.UpdatedAt && payload.UpdatedAt * 1000 < clearedAtMs) return;
   // A late older fetch must not overwrite fresher readings already sent.
   if (last && payload.UpdatedAt && last.UpdatedAt && payload.UpdatedAt < last.UpdatedAt) return;
   persist(payload);
@@ -862,8 +868,11 @@ function clearCache(message) {
   // An equal number is a redelivery of a clear already applied, and a smaller one is older:
   // a reading that arrived since must survive both.
   if (wireSeq <= clearSeq) return { ok: true, applied: false, seq: clearSeq };
-  clearSeq = wireSeq;
-  try { localStorage.setItem('gh.clearSeq', String(clearSeq)); } catch (e) {}
+  var commitClearSeq = function () {
+    clearSeq = wireSeq;
+    clearedAtMs = Date.now();
+    try { localStorage.setItem('gh.clearSeq', String(clearSeq)); } catch (e) {}
+  };
   if (mode === 'connect') {
     // The cached UpdatedAt is fetch time, not account identity: an old token can answer after
     // the sign-in started, so its payload is dropped like any other. message.before is
@@ -871,6 +880,7 @@ function clearCache(message) {
     // account wrote before this clear lands is dropped too, so the phone copy stays empty until
     // the source answers again. The watch keeps its last numbers, so only the copy is lost.
     if (!forgetCache()) return { ok: false, error: 'Could not clear cached readings.' };
+    commitClearSeq();
     last = null;
     cacheHoldsLast = false;
     // The watch may still be owed a retry of an old-account payload: kill the ticket so that
@@ -881,6 +891,7 @@ function clearCache(message) {
   var payload = clearPayload();
   // Storage first: a refused write must not leave memory claiming a clear that never landed.
   if (!writeCache(payload)) return { ok: false, error: 'Could not clear cached readings.' };
+  commitClearSeq();
   last = payload;
   cacheHoldsLast = true;
   sendLast(true);

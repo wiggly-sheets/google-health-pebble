@@ -620,7 +620,11 @@ function bundleMoved(current, bundle) {
   if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return false;
   return current.accessToken !== bundle.accessToken ||
     current.brokerRefresh !== bundle.brokerRefresh ||
-    (current.customRefreshToken || '') !== (bundle.customRefreshToken || '');
+    (current.customRefreshToken || '') !== (bundle.customRefreshToken || '') ||
+    (current.expiresAt || 0) !== (bundle.expiresAt || 0) ||
+    (current.customClientId || '') !== (bundle.customClientId || '') ||
+    (current.customClientSecret || '') !== (bundle.customClientSecret || '') ||
+    (current.accountEmail || '') !== (bundle.accountEmail || '');
 }
 
 /** One key, one write: a failure leaves the previous bundle exactly as it was. */
@@ -2492,7 +2496,7 @@ if (typeof Pebble !== 'undefined') {
   Pebble.registerSourceHandler(async function (request, respond) {
     // Everything below may write account state; the account must still be this one then.
     var startEpoch = accountEpoch();
-    var revAtStart = settingsRevNow();
+    var revAtStart = 0;
     var token = '';
     try {
       token = await ensureAccessToken();
@@ -2507,13 +2511,14 @@ if (typeof Pebble !== 'undefined') {
     var now = Date.now();
     var settings = readSettings();
     var units = await resolveUnits(settings);
+    revAtStart = settingsRevNow();
     if (accountChanged(startEpoch)) {
       switchedReply(respond);
       return;
     }
     var key = cacheKey(now, settings.heartDevice);
     var cached = getCached(key, now, false);
-    if (cached) {
+    if (cached && settingsRevNow() === revAtStart) {
       // The goal and units are rebuilt from their current settings; the readings are cached.
       var cachedStatus = cached.stale ? 'stale' : 'ok';
       respond.data(envelope(buildProperties(cached.value.values, stepGoal(), cachedStatus,
@@ -2531,7 +2536,7 @@ if (typeof Pebble !== 'undefined') {
       }
       // Detection needs only the core requests, so one missing optional metric cannot keep
       // settings.metrics undefined for ever.
-      detectOnCore(settings, summary);
+      if (settingsRevNow() === revAtStart) detectOnCore(settings, summary);
       var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok',
         now, settings.activeHoursGoal, units);
       // Partial summaries are cached too, so a manual refresh is not repeated per cycle.
@@ -2557,7 +2562,7 @@ if (typeof Pebble !== 'undefined') {
       return;
     }
     var startEpoch = accountEpoch();
-    var revAtStart = settingsRevNow();
+    var revAtStart = 0;
     var token = '';
     try {
       token = await ensureAccessToken();
@@ -2576,6 +2581,7 @@ if (typeof Pebble !== 'undefined') {
     var now = Date.now();
     var settings = readSettings();
     var units = await resolveUnits(settings);
+    revAtStart = settingsRevNow();
     if (accountChanged(startEpoch)) {
       switchedReply(respond);
       return;
@@ -2586,7 +2592,7 @@ if (typeof Pebble !== 'undefined') {
         switchedReply(respond);
         return;
       }
-      detectOnCore(settings, summary);
+      if (settingsRevNow() === revAtStart) detectOnCore(settings, summary);
       var wroteAction = cacheWriteUnlessNewer(cacheKey(now, settings.heartDevice),
         { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
       var answerValues = summary.values;
@@ -2672,7 +2678,7 @@ if (typeof Pebble !== 'undefined') {
         try {
           // The authorize waits on the user, so it runs outside the lock (bounded at 600s):
           // a disconnect must never queue behind it. Nothing is replaced until the lock is held.
-          var authorized = await withTimeout(Pebble.oauth.authorize(OAUTH_SLUG), 600000);
+          var authorized = await withTimeout(Pebble.oauth.authorize(OAUTH_SLUG), 540000);
           await withTokenLock(async function () {
             // Another instance may have connected or disconnected while the user decided.
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
@@ -2711,11 +2717,20 @@ if (typeof Pebble !== 'undefined') {
               var managed = readSettings();
               managed.connection = 'managed';
               writeSettings(managed);
+              settingsRevBump();
             } catch (e) {}
             // Best-effort cleanup of the epochs this switch superseded, never of switchEpoch.
             if (priorEpoch !== switchEpoch) await removeTokenBundle(priorEpoch);
             if (claimedEpoch !== switchEpoch) await removeTokenBundle(claimedEpoch);
             await removeLegacyTokens();
+            // A failed delete leaves the old credentials readable at a dead epoch; verify
+            // before replying connected so a leftover fails the connect honestly.
+            var priorLeft = await readStoredBundleRaw(priorEpoch);
+            var claimedLeft = await readStoredBundleRaw(claimedEpoch);
+            if ((priorLeft.accessToken || priorLeft.brokerRefresh || priorLeft.customRefreshToken) ||
+              (claimedLeft.accessToken || claimedLeft.brokerRefresh || claimedLeft.customRefreshToken)) {
+              throw { code: 'CLEANUP_FAILED' };
+            }
           });
         } catch (error) {
           // No epoch rewind: the prior account goes back under the epoch that is current, and
@@ -2730,10 +2745,15 @@ if (typeof Pebble !== 'undefined') {
               // the write and keep the rotation. At the switch epoch the stored bundle is
               // this attempt's own new-account bundle, which a failed attempt replaces
               // with the prior account exactly as before.
-              var currentRestore = await readStoredBundle(restoreEpoch);
+              var restoreReadOk = true;
+              var rawForRestore = async function (restoreReadEpoch) {
+                try { return await readStoredBundleRaw(restoreReadEpoch); }
+                catch (e) { restoreReadOk = false; return emptyBundle(); }
+              };
+              var currentRestore = await rawForRestore(restoreEpoch);
               // Adopt a rotation a source instance handed off at the prior epoch while
               // this authorize was out: [priorBundle] was read before that write landed.
-              var priorCurrent = await readStoredBundle(priorEpoch);
+              var priorCurrent = await rawForRestore(priorEpoch);
               var restoreBundle = bundleMoved(priorCurrent, priorBundle) ?
                 priorCurrent : priorBundle;
               // Switch-path adoption: a source may have captured at the claim epoch and
@@ -2742,7 +2762,7 @@ if (typeof Pebble !== 'undefined') {
               // at the claimed epoch during the authorize serializes with this re-read
               // and with the adopted-bundle delete at the end of restoreTask.
               if (claimedEpoch !== restoreEpoch) {
-                var claimedCurrent = await readStoredBundle(claimedEpoch);
+                var claimedCurrent = await rawForRestore(claimedEpoch);
                 if (bundleMoved(claimedCurrent, priorBundle)) {
                   restoreBundle = claimedCurrent;
                 }
@@ -2750,8 +2770,8 @@ if (typeof Pebble !== 'undefined') {
               var rotatedAtClaim = restoreEpoch === claimedEpoch &&
                 bundleMoved(currentRestore, priorBundle);
               // Fencing: no restore write under a lost or never-taken lock.
-              var liveOk = rotatedAtClaim;
-              if (!rotatedAtClaim && owner &&
+              var liveOk = rotatedAtClaim && restoreReadOk;
+              if (!rotatedAtClaim && restoreReadOk && owner &&
                 await lockStillHeld(restoreEpoch, owner)) {
                 liveOk = await holdTokenBundle(restoreEpoch, restoreBundle);
                 if (liveOk) {
@@ -2772,14 +2792,14 @@ if (typeof Pebble !== 'undefined') {
               // The live epoch now holds the restored bundle (or its newer rotation). The
               // old key is a dead copy of the same credentials, so remove it instead of
               // leaving one more encrypted bundle behind on every cancelled connect.
-              if (liveOk && priorEpoch !== restoreEpoch && restoreOwners[priorEpoch] &&
+              if (liveOk && restoreReadOk && priorEpoch !== restoreEpoch && restoreOwners[priorEpoch] &&
                 await lockStillHeld(priorEpoch, restoreOwners[priorEpoch])) {
                 await removeTokenBundle(priorEpoch);
               }
-              if (liveOk && claimedEpoch !== restoreEpoch) {
+              if (liveOk && restoreReadOk && claimedEpoch !== restoreEpoch) {
                 // Same moved guard: a bundle rotated at the claim epoch during the
                 // authorize is newer credentials, not a dead copy, so it stays.
-                var currentClaimed = await readStoredBundle(claimedEpoch);
+                var currentClaimed = await rawForRestore(claimedEpoch);
                 if (!bundleMoved(currentClaimed, priorBundle) && restoreOwners[claimedEpoch] &&
                   await lockStillHeld(claimedEpoch, restoreOwners[claimedEpoch])) {
                   await removeTokenBundle(claimedEpoch);
@@ -2864,9 +2884,14 @@ if (typeof Pebble !== 'undefined') {
               var saved = readSettings();
               saved.connection = 'custom';
               writeSettings(saved);
+              settingsRevBump();
             } catch (e) {}
             if (claimedEpoch !== customEpoch) { try { await removeTokenBundle(claimedEpoch); } catch (e) {} }
             await removeLegacyTokens();
+            var claimedLeftCustom = await readStoredBundleRaw(claimedEpoch);
+            if (claimedLeftCustom.accessToken || claimedLeftCustom.brokerRefresh || claimedLeftCustom.customRefreshToken) {
+              throw { code: 'CLEANUP_FAILED' };
+            }
           });
         } catch (error) {
           var stillConnected = false;
@@ -2908,7 +2933,10 @@ if (typeof Pebble !== 'undefined') {
             var sweepEpoch = async function (sweepEpochNo) {
               try {
                 var bundle = await readStoredBundleRaw(sweepEpochNo);
-                if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) return;
+                if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) {
+                  try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
+                  return;
+                }
                 await withBundleLock(sweepEpochNo, async function (owner) {
                   // Re-read under the lock and delete only while it is still ours: a
                   // rotation that fenced in before us has landed by now and is swept;
