@@ -539,9 +539,9 @@
     connectionEl.value = connectionMode;
     customFields.hidden = connectionMode !== 'custom';
     connectBtn.hidden = connectionMode !== 'managed';
-    connectCustomBtn.disabled = !hasPebble || connecting;
+    connectCustomBtn.disabled = !hasPebble || !pluginReady || connecting;
     [clientIdEl, clientSecretEl, refreshTokenEl].forEach(function (input) {
-      input.disabled = !hasPebble || connecting;
+      input.disabled = !hasPebble || !pluginReady || connecting;
     });
     syncDropdown(connectionEl, connectionPanel, connectionLabel);
   }
