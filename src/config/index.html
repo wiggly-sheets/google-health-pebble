@@ -43,8 +43,8 @@
   button:disabled { opacity: .55; cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .dropdown { position: relative; margin-bottom: 10px; }
-  .dropdown-btn { width: 100%; text-align: left; background: var(--card); color: var(--fg); border: 1px solid var(--line); padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; }
-  .dropdown-panel { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; background: var(--card); border: 1px solid var(--line); }
+  .dropdown-btn { width: 100%; text-align: left; background: var(--surface); color: var(--fg); border: 1px solid var(--line); padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; }
+  .dropdown-panel { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; background: var(--surface); border: 1px solid var(--line); max-height: 60vh; overflow-y: auto; }
   .dropdown-option { display: block; width: 100%; text-align: left; background: transparent; color: var(--fg); border: 0; padding: 10px 12px; }
   .dropdown-option[aria-selected="true"] { font-weight: bold; }
   .dropdown-option:hover { background: var(--line); }
@@ -118,9 +118,9 @@
     <h2 id="connTitle">Connection</h2>
     <p id="state" class="state" role="status" aria-live="polite">Checking connection...</p>
     <p id="stateDetail" class="detail" hidden></p>
-    <label for="connectionBtn">Connection mode</label>
+    <label>Connection mode</label>
     <div class="dropdown" id="connectionDropdown">
-      <button id="connectionBtn" class="dropdown-btn" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="connectionLabel">Managed (recommended)</span><span aria-hidden="true">▾</span></button>
+      <button id="connectionBtn" class="dropdown-btn settings-input" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="connectionLabel">Managed (recommended)</span><span aria-hidden="true">▾</span></button>
       <div id="connectionPanel" class="dropdown-panel" role="listbox" hidden></div>
     </div>
     <select id="connection" class="native-select-hidden" aria-hidden="true" tabindex="-1">
@@ -250,9 +250,9 @@
 
   <section class="card" aria-labelledby="heartTitle">
     <h2 id="heartTitle">Heart rate</h2>
-    <label for="heartDeviceBtn">Device</label>
+    <label>Device</label>
     <div class="dropdown" id="heartDeviceDropdown">
-      <button id="heartDeviceBtn" class="dropdown-btn" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="heartDeviceLabel">Any device</span><span aria-hidden="true">▾</span></button>
+      <button id="heartDeviceBtn" class="dropdown-btn settings-input" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="heartDeviceLabel">Any device</span><span aria-hidden="true">▾</span></button>
       <div id="heartDevicePanel" class="dropdown-panel" role="listbox" hidden></div>
     </div>
     <select id="heartDevice" class="native-select-hidden" aria-hidden="true" tabindex="-1"></select>
@@ -425,6 +425,7 @@
   }
 
   function syncDropdown(selectEl, panelEl, labelEl) {
+    var hadFocus = panelEl.contains(document.activeElement);
     var selected = selectEl.options[selectEl.selectedIndex];
     labelEl.textContent = selected ? selected.textContent : '';
     panelEl.textContent = '';
@@ -444,6 +445,10 @@
         });
         panelEl.appendChild(item);
       })(selectEl.options[i]);
+    }
+    if (hadFocus && panelEl.parentNode) {
+      var btn = panelEl.parentNode.querySelector('.dropdown-btn');
+      if (btn) btn.focus();
     }
   }
 
@@ -1410,7 +1415,7 @@
     return new Promise(function (resolve, reject) {
       var timer = setTimeout(function () {
         reject(new Error('No reply from the plugin.'));
-      }, timeoutMs || 120000);
+      }, timeoutMs || 240000);
       pending.then(function (reply) {
         clearTimeout(timer);
         resolve(reply);
@@ -1591,7 +1596,7 @@
     connectBtn.textContent = 'Waiting for Google sign-in...';
     setState('Waiting for Google sign-in...', 'Finish signing in with Google in your browser.');
 
-    send({ type: 'connect' }, 300000).then(function (reply) {
+    send({ type: 'connect' }, 600000).then(function (reply) {
       var wasPending = connectPending;
       connectPending = false;
       if (reply && reply.error) {
@@ -1822,6 +1827,9 @@
     saveBtn.disabled = true;
     Array.prototype.forEach.call(document.querySelectorAll('.settings-input'), function (input) {
       input.disabled = true;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.dropdown-btn'), function (button) {
+      button.disabled = true;
     });
     Array.prototype.forEach.call(pageList.querySelectorAll('button'), function (button) {
       button.disabled = true;

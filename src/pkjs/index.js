@@ -9,7 +9,7 @@ var SETTINGS_KEY = 'gh.settings';
 var DETAIL_MAX = 39;
 var RETRY_MS = 3000;
 var DEDUPE_MS = 2000;
-var ACTION_TIMEOUT_MS = 180000;
+var ACTION_TIMEOUT_MS = 240000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];

@@ -821,7 +821,7 @@ function withTokenLock(task) {
 // its write/delete are inside. The residual window is the single storage op between the
 // fencing read and the write landing. When no lock is acquired, the fenced write/delete
 // is skipped entirely and the stored token is handed back as-is.
-var BUNDLE_LOCK_TTL_MS = 10000;
+var BUNDLE_LOCK_TTL_MS = 30000;
 var BUNDLE_LOCK_WAIT_MS = 12000;
 var bundleLockCounter = 0;
 
@@ -2516,7 +2516,7 @@ if (typeof Pebble !== 'undefined') {
         var cached = getCached(key, now, false);
         if (cached) {
           respond.data(envelope(buildProperties(cached.value.values, stepGoal(),
-            cached.stale ? 'stale' : 'ok', now, settings.activeHoursGoal, units)));
+            cached.stale ? 'stale' : 'ok', cached.value.updatedAtMs, settings.activeHoursGoal, units)));
           return;
         }
       }
@@ -2634,7 +2634,8 @@ if (typeof Pebble !== 'undefined') {
         var priorBundle = emptyBundle();
         try { priorBundle = await readTokenBundle(priorEpoch); } catch (e) {}
         // The claim epoch is where that bundle is held over during the authorize, and it tells
-        // every request that the account is in the middle of changing.
+        // every request that the account is in the middle of changing. A failed bump is
+        // tolerated: bundleMoved gates keep old work from overwriting the new bundle.
         bumpAccountEpoch();
         var claimedEpoch = accountEpoch();
         await holdTokenBundle(claimedEpoch, priorBundle, true);
@@ -2648,7 +2649,8 @@ if (typeof Pebble !== 'undefined') {
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
             // The bundle must sit under the epoch readers use, so the bump comes first. If
             // this bump fails, switchEpoch stays equal to claimedEpoch, and the cleanup below
-            // must not remove the bundle that is about to be the new account's only copy.
+            // must not remove the bundle that is about to be the new account's only copy. A
+            // failed bump is tolerated for the same bundleMoved reason as the claim bump.
             bumpAccountEpoch();
             switchEpoch = accountEpoch();
             // Replace, never merge: an authorize belongs to exactly one account.
@@ -2891,6 +2893,9 @@ if (typeof Pebble !== 'undefined') {
             for (var epoch = 0; epoch <= firstSweepBound; epoch += 1) await sweepEpoch(epoch);
             try {
               await removeLegacyTokens();
+              var legacyLeft = await secureItem(LEGACY_TOKEN_KEY);
+              var legacyBrokerLeft = await secureItem(LEGACY_BROKER_KEY);
+              if (legacyLeft || legacyBrokerLeft) sweepIncomplete = true;
             } catch (e) {
               sweepIncomplete = true;
             }
