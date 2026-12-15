@@ -734,7 +734,7 @@ async function readTokenBundle(epoch) {
 async function holdTokenBundle(epoch, bundle, skipIfMoved) {
   try {
     if (bundle && (bundle.accessToken || bundle.brokerRefresh)) {
-      var current = await readStoredBundle(epoch);
+      var current = await readStoredBundleRaw(epoch);  // throw aborts: a failed read must not look empty and be overwritten
       if (skipIfMoved && bundleMoved(current, bundle)) return false;
       await writeTokenBundle(epoch, bundle);
     } else {
@@ -2510,8 +2510,13 @@ if (typeof Pebble !== 'undefined') {
 
     var now = Date.now();
     var settings = readSettings();
-    var units = await resolveUnits(settings);
     revAtStart = settingsRevNow();
+    var units = await resolveUnits(settings);
+    if (settingsRevNow() !== revAtStart) {
+      settings = readSettings();
+      units = await resolveUnits(settings);
+      revAtStart = settingsRevNow();
+    }
     if (accountChanged(startEpoch)) {
       switchedReply(respond);
       return;
@@ -2580,8 +2585,13 @@ if (typeof Pebble !== 'undefined') {
 
     var now = Date.now();
     var settings = readSettings();
-    var units = await resolveUnits(settings);
     revAtStart = settingsRevNow();
+    var units = await resolveUnits(settings);
+    if (settingsRevNow() !== revAtStart) {
+      settings = readSettings();
+      units = await resolveUnits(settings);
+      revAtStart = settingsRevNow();
+    }
     if (accountChanged(startEpoch)) {
       switchedReply(respond);
       return;
@@ -2800,7 +2810,7 @@ if (typeof Pebble !== 'undefined') {
                 // Same moved guard: a bundle rotated at the claim epoch during the
                 // authorize is newer credentials, not a dead copy, so it stays.
                 var currentClaimed = await rawForRestore(claimedEpoch);
-                if (!bundleMoved(currentClaimed, priorBundle) && restoreOwners[claimedEpoch] &&
+                if (restoreReadOk && !bundleMoved(currentClaimed, priorBundle) && restoreOwners[claimedEpoch] &&
                   await lockStillHeld(claimedEpoch, restoreOwners[claimedEpoch])) {
                   await removeTokenBundle(claimedEpoch);
                 }
@@ -2951,7 +2961,7 @@ if (typeof Pebble !== 'undefined') {
                 });
               } catch (e) { sweepIncomplete = true; }
             };
-            var firstSweepBound = accountEpoch();
+            var firstSweepBound = switchedEpoch;
             for (var epoch = 0; epoch <= firstSweepBound; epoch += 1) await sweepEpoch(epoch);
             try {
               await removeLegacyTokens();

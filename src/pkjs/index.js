@@ -103,6 +103,8 @@ var clearedAtMs = 0;
 try {
   var storedClearSeq = parseInt(localStorage.getItem('gh.clearSeq'), 10);
   if (storedClearSeq > 0) clearSeq = storedClearSeq;
+  var storedClearedAt = parseInt(localStorage.getItem('gh.clearedAtMs'), 10);
+  if (storedClearedAt > 0) clearedAtMs = storedClearedAt;
 } catch (e) {}
 
 function load() {
@@ -872,6 +874,7 @@ function clearCache(message) {
     clearSeq = wireSeq;
     clearedAtMs = Date.now();
     try { localStorage.setItem('gh.clearSeq', String(clearSeq)); } catch (e) {}
+    try { localStorage.setItem('gh.clearedAtMs', String(clearedAtMs)); } catch (e) {}
   };
   if (mode === 'connect') {
     // The cached UpdatedAt is fetch time, not account identity: an old token can answer after

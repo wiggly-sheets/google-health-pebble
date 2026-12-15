@@ -463,6 +463,9 @@
         syncDropdown(selectEl, panelEl, labelEl);
         panelEl.hidden = false;
         btnEl.setAttribute('aria-expanded', 'true');
+        var openOpts = panelEl.querySelectorAll('.dropdown-option');
+        var openSel = panelEl.querySelector('.dropdown-option[aria-selected="true"]') || openOpts[0];
+        if (openSel) openSel.focus();
       }
     });
     panelEl.addEventListener('click', function (event) { event.stopPropagation(); });
@@ -1624,7 +1627,7 @@
     setState('Waiting for Google sign-in...', 'Finish signing in with Google in your browser.');
 
     clearTimeout(disconnectClearTimer);
-    send({ type: 'connect' }, 600000).then(function (reply) {
+    send({ type: 'connect' }, 900000).then(function (reply) {
       var wasPending = connectPending;
       connectPending = false;
       if (reply && reply.error) {
@@ -1749,6 +1752,7 @@
     disconnectBtn.disabled = true;
     connectBtn.disabled = true;
     send({ type: 'disconnect' }).then(function (reply) {
+      clearTimeout(disconnectClearTimer);
       if (looksLikeStatus(reply)) render(reply);
       // The cached summary belongs to the account that just left, and the watch is told so.
       if (disconnectNeedsClear(reply)) requestCacheClear('disconnect');
