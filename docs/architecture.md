@@ -15,7 +15,7 @@ and which platform constraints shaped the code.
 
 The watchapp never talks to Google. It draws a stored summary and exchanges AppMessages with
 PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart, Battery and Workouts,
-in the order stored in `Summary.page_order`. Each enabled page is a layer; a page change slides the incoming layer over the outgoing one on every model except Aplite (on Aplite, and before the first data arrives on any model, the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
+in the order stored in `Summary.page_order`. One canvas layer is restamped for the shown page; a page change slides a transient second layer over it on every model except Aplite (on Aplite, and before the first data arrives on any model, the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
 Google Health calls and the phone cache. The config page sends config messages to the
 plugin, a read-only `workouts` request for its history card, and status or cache-clear messages
 to PKJS.
@@ -49,7 +49,7 @@ path.
 
 ### Manual refresh
 
-Select, or a tap when touch is on and enabled, calls `health_refresh()`: it sets the updating
+Select outside the Workouts overlay (the Workouts page opens the session list, and inside the overlay Select picks the highlighted row), or a tap when touch is on and enabled, calls `health_refresh()`: it sets the updating
 flag, sends `{Refresh: 1}`, and redraws. PKJS `refresh()` invokes the plugin action
 `refresh` and ignores repeat presses while one is pending. The action handler never reads the
 cache: it fetches, writes the cache (a partial fetch is stored with its stale flag), and calls

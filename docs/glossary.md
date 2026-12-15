@@ -59,7 +59,7 @@ draws it as a MTWTFSS strip.
 
 **flexible binary** — One binary that adapts to several platforms at launch (colour, touch).
 This app ships one binary per platform instead, so `pebble doctor` flexible-binary advisories
-are expected; `pebble-doctor: ignore` comments cover 11 of the 29 `PBL_PLATFORM_APLITE` sites (the rest
+are expected; `pebble-doctor: ignore` comments cover 12 of the 31 `PBL_PLATFORM_APLITE` sites (the rest
 are in `src/c/ui.c` and `src/c/workouts.c`).
 
 **heartbeat flag** — Bit 8 of `Flags`. Set when the heartbeat animation is on, which is the
