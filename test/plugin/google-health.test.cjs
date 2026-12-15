@@ -1214,6 +1214,12 @@ test('watch blob: corrupted stored forecasts are not reused', async () => {
   storage.setItem('gh.watchBlob',
     Buffer.from([...body, c & 0xff, (c >> 8) & 0xff]).toString('hex'));
   assert.deepStrictEqual(await run(), zeros, 'count 20 is not reused');
+  const v3body = [3, 0, ...new Array(42).fill(0)];
+  const c3 = crcOf(v3body);
+  global.localStorage = storage;
+  storage.setItem('gh.watchBlob',
+    Buffer.from([...v3body, c3 & 0xff, (c3 >> 8) & 0xff]).toString('hex'));
+  assert.deepStrictEqual(await run(), zeros, 'version 3 is not reused');
 });
 
 test('loadSummary: on Aplite the battery request is skipped and the forecast still runs', async () => {

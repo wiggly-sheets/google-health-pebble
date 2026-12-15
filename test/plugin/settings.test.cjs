@@ -710,8 +710,10 @@ test('tokens: a revoked refresh clears only its own epoch bundle', async () => {
     items.set('gh.accessToken', 'legacy');
     global.localStorage.setItem('gh.expiresAt', '1111');
     global.Pebble = tokenPebble(items, {
-      refresh: async () => {
+      refresh: async (slug, refreshToken) => {
         // The epoch does not move, so the call reaches the REVOKED branch, not the switch guard.
+        assert.strictEqual(slug, 'google-health');
+        assert.strictEqual(refreshToken, 'broker');
         assert.strictEqual(health.accountEpoch(), epoch);
         throw { code: 'REFRESH_REVOKED' };
       },

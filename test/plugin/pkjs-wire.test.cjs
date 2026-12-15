@@ -908,6 +908,7 @@ test('pkjs: a malformed cached watch blob is dropped, not sent', () => {
     'abc',  // odd-length hex
     '01',  // under the 4-char minimum parse
     blobHex(new Array(241).fill(0)),  // over the 240-byte watch limit
+    blobHex([3, 1, ...new Array(10).fill(0), ...new Array(42).fill(0), 0, 0]),  // version 3: valid shape, wrong version
   ];
   for (const bad of bad_values) {
     const h = harness();
