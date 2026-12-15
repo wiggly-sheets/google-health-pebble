@@ -2704,6 +2704,7 @@ if (typeof Pebble !== 'undefined') {
         var claimedEpoch = accountEpoch();
         await holdTokenBundle(claimedEpoch, priorBundle, true);
         var switchEpoch = 0;
+        var nextBundle = null;
         try {
           // The authorize waits on the user, so it runs outside the lock (bounded at 600s):
           // a disconnect must never queue behind it. Nothing is replaced until the lock is held.
@@ -2718,7 +2719,7 @@ if (typeof Pebble !== 'undefined') {
             bumpAccountEpoch();
             switchEpoch = accountEpoch();
             // Replace, never merge: an authorize belongs to exactly one account.
-            var nextBundle = bundleFromResponse(authorized, null, { replaceBroker: true });
+            nextBundle = bundleFromResponse(authorized, null, { replaceBroker: true });
             await writeTokenBundle(switchEpoch, nextBundle);
             // A switch during the write left this bundle on a key nothing reads.
             if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
@@ -2762,6 +2763,9 @@ if (typeof Pebble !== 'undefined') {
               });
             }
             await removeLegacyTokens();
+            var legacyLeft = await secureItem(LEGACY_TOKEN_KEY);
+            var legacyBrokerLeft = await secureItem(LEGACY_BROKER_KEY);
+            if (legacyLeft || legacyBrokerLeft) throw { code: 'CLEANUP_FAILED' };
             // A failed delete leaves the old credentials readable at a dead epoch; verify
             // before replying connected so an undeleted copy fails the connect honestly.
             // A rotated copy a refresh handed off at the dead epoch is unreadable litter
@@ -2815,7 +2819,17 @@ if (typeof Pebble !== 'undefined') {
               var liveOk = rotatedAtClaim && restoreReadOk;
               if (!rotatedAtClaim && restoreReadOk && owner &&
                 await lockStillHeld(restoreEpoch, owner)) {
-                liveOk = await holdTokenBundle(restoreEpoch, restoreBundle);
+                // Overwrite this attempt's own bundle or an empty key, but never a newer
+                // rotation that landed here after the lock check: a rotation differs from
+                // both the restored bundle and this attempt's bundle.
+                var curNow = null;
+                try { curNow = await readStoredBundleRaw(restoreEpoch); } catch (e) { curNow = null; }
+                if (curNow && bundleMoved(curNow, restoreBundle) &&
+                  nextBundle && bundleMoved(curNow, nextBundle)) {
+                  liveOk = false;
+                } else {
+                  liveOk = await holdTokenBundle(restoreEpoch, restoreBundle);
+                }
                 if (liveOk && accountEpoch() === restoreEpoch) {
                   // Fence fetches captured at restoreEpoch during the failed attempt:
                   // their cache writes carry the pre-restore settings revision, so the
@@ -2947,6 +2961,9 @@ if (typeof Pebble !== 'undefined') {
               } catch (e) {}
             }
             await removeLegacyTokens();
+            var legacyLeft = await secureItem(LEGACY_TOKEN_KEY);
+            var legacyBrokerLeft = await secureItem(LEGACY_BROKER_KEY);
+            if (legacyLeft || legacyBrokerLeft) throw { code: 'CLEANUP_FAILED' };
             var claimedLeftCustom = claimedEpoch === customEpoch ? null : await readStoredBundleRaw(claimedEpoch);
             if (claimedLeftCustom && !bundleMoved(claimedLeftCustom, existing) && (claimedLeftCustom.accessToken || claimedLeftCustom.brokerRefresh || claimedLeftCustom.customRefreshToken)) {
               throw { code: 'CLEANUP_FAILED' };
@@ -2966,7 +2983,7 @@ if (typeof Pebble !== 'undefined') {
                 try { curRestore = await readStoredBundleRaw(restoreEpoch); } catch (e) { return; }
                 if (!curRestore.accessToken && !curRestore.brokerRefresh && !curRestore.customRefreshToken) return;
                 if (bundleMoved(curRestore, custom)) return;
-                var liveOk = await holdTokenBundle(restoreEpoch, existing);
+                var liveOk = await holdTokenBundle(restoreEpoch, existing, true);
                 if (!liveOk || accountEpoch() !== restoreEpoch) return;
                 settingsRevBump();
                 try { clearCache(); } catch (e) {}

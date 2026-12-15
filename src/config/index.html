@@ -1632,6 +1632,7 @@
     var connectStart = Date.now();
     connecting = true;
     clearTimeout(disconnectClearTimer);
+    renderConnectionMode(connectionMode);
     connectError = '';
     connectPending = true;
     connectOk = false;
@@ -1701,6 +1702,7 @@
     connectOk = false;
     connecting = true;
     clearTimeout(disconnectClearTimer);
+    renderConnectionMode(connectionMode);
     connectPending = true;
     connectCustomBtn.disabled = true;
     connectCustomBtn.textContent = 'Checking credentials...';
@@ -1885,6 +1887,8 @@
       button.disabled = true;
     });
     useDetectedBtn.disabled = true;
+    connectCustomBtn.disabled = true;
+    [clientIdEl, clientSecretEl, refreshTokenEl].forEach(function (input) { input.disabled = true; });
     setState('Not connected', 'This page needs the Pebble app.');
     lastDetail = 'no Pebble bridge in this page';
     updateDiag();
@@ -1893,6 +1897,8 @@
 
   connectBtn.disabled = true;
   saveBtn.disabled = true;
+  connectCustomBtn.disabled = true;
+  [clientIdEl, clientSecretEl, refreshTokenEl].forEach(function (input) { input.disabled = true; });
 
   var readyTimer = setTimeout(function () {
     if (replied) return;
@@ -1917,6 +1923,7 @@
     if (graceTimer) { clearTimeout(graceTimer); graceTimer = 0; }
     clearTimeout(readyTimer);
     connectBtn.disabled = false;
+    renderConnectionMode(connectionMode);
     requestStatus();
   });
 
@@ -1940,6 +1947,8 @@
     lastDetail = 'plugin unavailable';
     setState('Update the Pebble app', 'This page needs the Google Health plugin, which ships ' +
       'in the watchapp. Update the Pebble app to get it.');
+    connectCustomBtn.disabled = true;
+    [clientIdEl, clientSecretEl, refreshTokenEl].forEach(function (input) { input.disabled = true; });
     updateDiag();
   }
 
