@@ -315,7 +315,7 @@ test('config: a page behind PKJS adopts its number and retries above it', () => 
 test('config: connectStart is captured before the sign-in is sent', () => {
   const handler = SCRIPT.match(/connectBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
   const start = handler.indexOf('var connectStart = Date.now();');
-  const sent = handler.indexOf("send({ type: 'connect' }, 300000)");
+  const sent = handler.indexOf("send({ type: 'connect' }, 600000)");
   assert.ok(start >= 0, 'the sign-in start is captured');
   assert.ok(sent > start, 'and captured before the request goes out');
 
@@ -829,7 +829,7 @@ test('config: heartbeat animation is on by default', () => {
 
 
 test('config: a custom OAuth client has its own mode and fields', () => {
-  assert.match(PAGE, /<button id="connectionBtn" class="dropdown-btn"[^>]*aria-haspopup="listbox"/);
+  assert.match(PAGE, /<button id="connectionBtn" class="dropdown-btn settings-input"[^>]*aria-haspopup="listbox"/);
   assert.match(PAGE, /<div id="connectionPanel" class="dropdown-panel" role="listbox" hidden>/);
   assert.match(PAGE, /<select id="connection" class="native-select-hidden"/);
   assert.match(PAGE, /<option value="custom">Custom OAuth client<\/option>/);
@@ -844,12 +844,24 @@ test('config: a custom OAuth client has its own mode and fields', () => {
 });
 
 test('config: connection and device pickers are in-page dropdowns over hidden selects', () => {
-  assert.match(PAGE, /<button id="heartDeviceBtn" class="dropdown-btn"/);
+  assert.match(PAGE, /<button id="heartDeviceBtn" class="dropdown-btn settings-input"/);
   assert.match(PAGE, /<div id="heartDevicePanel" class="dropdown-panel" role="listbox" hidden>/);
   assert.match(PAGE, /<select id="heartDevice" class="native-select-hidden"/);
   assert.match(SCRIPT, /function wireDropdown\(selectEl, btnEl, panelEl, labelEl\)/);
   assert.match(SCRIPT, /syncDropdown\(connectionEl, connectionPanel, connectionLabel\);/);
   assert.match(SCRIPT, /syncDropdown\(heartDeviceEl, heartDevicePanel, heartDeviceLabel\);/);
+  assert.doesNotMatch(PAGE, /var\(--card\)/);
+  assert.match(PAGE, /\.dropdown-panel \{[^}]*var\(--surface\)/);
+  assert.match(PAGE, /id="connectionBtn" class="dropdown-btn settings-input"/);
+  assert.match(PAGE, /id="heartDeviceBtn" class="dropdown-btn settings-input"/);
+  assert.match(SCRIPT, /wireDropdown\(connectionEl, connectionBtn, connectionPanel, connectionLabel\)/);
+  assert.match(SCRIPT, /wireDropdown\(heartDeviceEl, heartDeviceBtn, heartDevicePanel, heartDeviceLabel\)/);
+  assert.match(SCRIPT, /selectEl\.dispatchEvent\(new Event\('change'\)\)/);
+  assert.match(SCRIPT, /connectionEl\.addEventListener\('change'/);
+  assert.match(SCRIPT, /heartDeviceEl\.addEventListener\('change'/);
+  assert.match(SCRIPT, /dispatchEvent\(new Event\('change'\)\)/);
+  assert.match(SCRIPT, /Escape/);
+  assert.match(SCRIPT, /aria-expanded/);
 });
 
 test('config: custom connect sends the three credentials and clears the secrets', () => {

@@ -1322,7 +1322,7 @@ test('pkjs: a rejected invokeAction promise becomes an error payload', async () 
   assert.ok(payload.StatusDetail.includes('plugin gone'));
 });
 
-test('pkjs: a refresh that never answers times out after three minutes', () => {
+test('pkjs: a refresh that never answers times out after four minutes', () => {
   let calls = 0;
   const h = harness();
   h.api.invokeAction = () => {
@@ -1336,7 +1336,7 @@ test('pkjs: a refresh that never answers times out after three minutes', () => {
   assert.strictEqual(h.invokes[0].plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
   assert.strictEqual(h.invokes[0].action, 'refresh');
   assert.strictEqual(Object.keys(h.invokes[0].args).length, 0);
-  h.advance(179999);
+  h.advance(239999);
   assert.strictEqual(h.sent.length, 0);
 
   h.advance(1);

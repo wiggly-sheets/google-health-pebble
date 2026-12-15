@@ -34,11 +34,13 @@ int persist_get_size(uint32_t key) {
 }
 
 static bool g_fail_read;
+static bool g_fail_read_short;
 
 int persist_read_data(uint32_t key, void *buffer, size_t buffer_size) {
   if (g_fail_read) return -1;
   Slot *slot = slot_for(key);
   if (!slot || !slot->exists || buffer_size < (size_t)slot->size) return -1;
+  if (g_fail_read_short) return slot->size - 1;
   memcpy(buffer, slot->data, (size_t)slot->size);
   return slot->size;
 }
@@ -592,10 +594,29 @@ static void check_blob(void) {
   uint8_t bad[sizeof(blob)];
   memcpy(bad, blob, sizeof(bad));
   bad[0] = WORKOUT_VERSION + 1;
+  {  // honest CRC after the version bump, so only the version clause rejects
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i + 2 < sizeof(bad); i += 1) {
+      crc ^= (uint16_t)bad[i] << 8;
+      for (int bit = 0; bit < 8; bit += 1) {
+        crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+      }
+    }
+    bad[sizeof(bad) - 2] = (uint8_t)(crc & 0xff);
+    bad[sizeof(bad) - 1] = (uint8_t)(crc >> 8);
+  }
   CHECK(!workout_apply(bad, (uint16_t)sizeof(bad)));
   memcpy(bad, blob, sizeof(bad));
   bad[1] = 30;  // claims more sessions than the length holds
   CHECK(!workout_apply(bad, (uint16_t)sizeof(bad)));
+  storage_scratch();  // force the reload below to come from persist, not RAM
+  g_fail_read_short = true;
+  workout_load();
+  CHECK(workout_count() == 0);
+  g_fail_read_short = false;
+  storage_scratch();
+  workout_load();
+  CHECK(workout_count() == 2);
   CHECK(!workout_apply(blob, WORKOUT_HEADER_BYTES + 10));  // truncated
   uint8_t big[WORKOUT_MAX + 1];
   memset(big, 0, sizeof(big));
@@ -603,11 +624,22 @@ static void check_blob(void) {
   CHECK(!workout_apply(big, (uint16_t)sizeof(big)));
   CHECK(workout_count() == 2);  // rejected blobs leave the stored one alone
 
-  // Past the 44-byte minimum but short for the claimed count: the count clause alone.
-  uint8_t short_blob[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES];
+  // Exactly the 46-byte minimum, but one session needs 56: the count clause alone.
+  uint8_t short_blob[WORKOUT_HEADER_BYTES + WORKOUT_FORECAST_BYTES + 2];
   memset(short_blob, 0, sizeof(short_blob));
   short_blob[0] = WORKOUT_VERSION;
-  short_blob[1] = 10;  // ten sessions need 2 + 10*10 + 42 = 144 bytes
+  short_blob[1] = 1;  // one session needs 2 + 10 + 42 + 2 CRC = 56 bytes
+  {
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i + 2 < sizeof(short_blob); i += 1) {
+      crc ^= (uint16_t)short_blob[i] << 8;
+      for (int bit = 0; bit < 8; bit += 1) {
+        crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+      }
+    }
+    short_blob[sizeof(short_blob) - 2] = (uint8_t)(crc & 0xff);
+    short_blob[sizeof(short_blob) - 1] = (uint8_t)(crc >> 8);
+  }
   CHECK(!workout_apply(short_blob, (uint16_t)sizeof(short_blob)));
   CHECK(!workout_apply(NULL, 0));
   CHECK(!workout_apply(blob, 0));
@@ -724,6 +756,9 @@ static void check_rejections(void) {
   storage_save(&raw);  g_fail_read = true;
   CHECK(!storage_load(&out));
   g_fail_read = false;
+  g_fail_read_short = true;
+  CHECK(!storage_load(&out));
+  g_fail_read_short = false;
   slots[1].exists = true;
   slots[1].size = 280;
   memset(slots[1].data, 0, sizeof(slots[1].data));

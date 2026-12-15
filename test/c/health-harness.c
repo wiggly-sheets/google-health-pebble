@@ -35,9 +35,11 @@ int persist_get_size(const uint32_t key) {
   return slot && slot->exists ? slot->size : -1;
 }
 
+static bool g_fail_read_short;
 int persist_read_data(const uint32_t key, void *buffer, const size_t buffer_size) {
   Slot *slot = slot_for(key);
   if (!slot || !slot->exists || buffer_size < (size_t)slot->size) return -1;
+  if (g_fail_read_short) return slot->size - 1;
   memcpy(buffer, slot->data, (size_t)slot->size);
   return slot->size;
 }
@@ -270,6 +272,17 @@ int main(void) {
 
   health_init();
   CHECK(!health_has_data());
+  {  // a short persist read must not load the stored summary
+    Summary seed = *health_summary();
+    seed.steps = 5000;
+    storage_save(&seed);
+    g_fail_read_short = true;
+    health_init();
+    CHECK(health_summary()->steps == -1);
+    g_fail_read_short = false;
+    slots[0].exists = false;
+    health_init();
+  }
   CHECK(g_inbox != NULL);
   CHECK(g_outbox_failed != NULL);
 
@@ -778,11 +791,13 @@ int main(void) {
     g_fail_timer = true;
     health_refresh();
     CHECK(!health_is_updating());
+    CHECK(g_timer_callback != NULL);  /* previous timer kept for expiry retry */
     g_fail_timer = false;
+    int cancels_before = g_timer_cancels;
     fm_reset();
     fm_int(MESSAGE_KEY_Steps, 4243);
     deliver();
-    CHECK(g_timer_cancels >= 1);
+    CHECK(g_timer_cancels > cancels_before);
     uint8_t wblob[46];
     memset(wblob, 0, sizeof(wblob));
     wblob[0] = WORKOUT_VERSION;
