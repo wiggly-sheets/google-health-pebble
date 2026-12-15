@@ -118,9 +118,9 @@
     <h2 id="connTitle">Connection</h2>
     <p id="state" class="state" role="status" aria-live="polite">Checking connection...</p>
     <p id="stateDetail" class="detail" hidden></p>
-    <label>Connection mode</label>
+    <label id="connectionModeLabel">Connection mode</label>
     <div class="dropdown" id="connectionDropdown">
-      <button id="connectionBtn" class="dropdown-btn settings-input" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="connectionLabel">Managed (recommended)</span><span aria-hidden="true">▾</span></button>
+      <button id="connectionBtn" class="dropdown-btn settings-input" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="connectionModeLabel connectionLabel"><span id="connectionLabel">Managed (recommended)</span><span aria-hidden="true">▾</span></button>
       <div id="connectionPanel" class="dropdown-panel" role="listbox" hidden></div>
     </div>
     <select id="connection" class="native-select-hidden" aria-hidden="true" tabindex="-1">
@@ -250,9 +250,9 @@
 
   <section class="card" aria-labelledby="heartTitle">
     <h2 id="heartTitle">Heart rate</h2>
-    <label>Device</label>
+    <label id="heartDeviceTitle">Device</label>
     <div class="dropdown" id="heartDeviceDropdown">
-      <button id="heartDeviceBtn" class="dropdown-btn settings-input" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="heartDeviceLabel">Any device</span><span aria-hidden="true">▾</span></button>
+      <button id="heartDeviceBtn" class="dropdown-btn settings-input" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="heartDeviceTitle heartDeviceLabel"><span id="heartDeviceLabel">Any device</span><span aria-hidden="true">▾</span></button>
       <div id="heartDevicePanel" class="dropdown-panel" role="listbox" hidden></div>
     </div>
     <select id="heartDevice" class="native-select-hidden" aria-hidden="true" tabindex="-1"></select>
@@ -472,7 +472,13 @@
   syncDropdown(heartDeviceEl, heartDevicePanel, heartDeviceLabel);
   document.addEventListener('click', closeDropdowns);
   document.addEventListener('keydown', function (event) {
-    if (event.key === 'Escape') closeDropdowns();
+    if (event.key !== 'Escape') return;
+    var active = document.activeElement;
+    var btn = null;
+    if (connectionPanel.contains(active)) btn = connectionBtn;
+    else if (heartDevicePanel.contains(active)) btn = heartDeviceBtn;
+    closeDropdowns();
+    if (btn) btn.focus();
   });
 
   var connectionMode = 'managed';

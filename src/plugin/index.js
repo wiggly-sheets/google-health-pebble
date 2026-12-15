@@ -629,7 +629,7 @@ async function writeTokenBundle(epoch, bundle) {
 
 /** One epoch's bundle, never another's: a late writer stays on the key it captured. */
 async function removeTokenBundle(epoch) {
-  try { await secureRemove(tokenKey(epoch)); } catch (e) {}
+  try { await secureRemove(tokenKey(epoch)); return true; } catch (e) { return false; }
 }
 
 async function removeLegacyTokens() {
@@ -726,7 +726,7 @@ async function holdTokenBundle(epoch, bundle, skipIfMoved) {
       if (skipIfMoved && bundleMoved(current, bundle)) return false;
       await writeTokenBundle(epoch, bundle);
     } else {
-      await removeTokenBundle(epoch);
+      return await removeTokenBundle(epoch);
     }
     return true;
   } catch (e) {
@@ -880,6 +880,18 @@ async function releaseBundleLock(epoch, owner) {
       await secureRemove(bundleLockKey(epoch));
     }
   } catch (e) {}
+}
+
+/** Rewrites [owner]'s lock at [epoch] with a fresh TTL; true only when it still held it. */
+async function refreshBundleLock(epoch, owner) {
+  if (!owner) return false;
+  try {
+    var held = await readBundleLock(epoch);
+    if (!held || held.owner !== owner) return false;
+    await withTimeout(Pebble.secureStorage.setItem(bundleLockKey(epoch),
+      JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS })), 5000);
+    return true;
+  } catch (e) { return false; }
 }
 
 /** True only while the lock at [epoch] still names [owner] unexpired. Failure reads lost. */
@@ -2519,6 +2531,7 @@ if (typeof Pebble !== 'undefined') {
             cached.stale ? 'stale' : 'ok', cached.value.updatedAtMs, settings.activeHoursGoal, units)));
           return;
         }
+        if (wrote === 'rev') { respond.error('AUTH_REQUIRED'); return; }
       }
       respond.data(envelope(properties));
     } catch (error) {
@@ -2568,6 +2581,7 @@ if (typeof Pebble !== 'undefined') {
       if (wroteAction === 'newer' || wroteAction === 'rev') {
         var cachedAction = getCached(cacheKey(now, settings.heartDevice), now, false);
         if (cachedAction) answerValues = cachedAction.value.values;
+        else if (wroteAction === 'rev') { respond.error('AUTH_REQUIRED', 'Google Health refresh failed.'); return; }
       }
       // Subscribers get the new readings now rather than at their next interval.
       Pebble.refreshSources([SOURCE]);
@@ -2621,7 +2635,10 @@ if (typeof Pebble !== 'undefined') {
       // The config page can be gone by the time the reply is ready, and a failed send must
       // not become an unhandled rejection.
       if (typeof Pebble === 'undefined' || typeof Pebble.sendConfigMessage !== 'function') return;
-      Pebble.sendConfigMessage(reply);
+      try {
+        var sent = Pebble.sendConfigMessage(reply);
+        if (sent && typeof sent.catch === 'function') sent.catch(function () {});
+      } catch (e) {}
     }, function () {});
   }
 
@@ -2734,6 +2751,9 @@ if (typeof Pebble !== 'undefined') {
                   try { localStorage.removeItem(WATCH_BLOB_KEY); } catch (e) {}
                   try { localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
                 }
+              }
+              for (var li = 0; li < lockEpochs.length; li++) {
+                await refreshBundleLock(lockEpochs[li], restoreOwners[lockEpochs[li]]);
               }
               // The live epoch now holds the restored bundle (or its newer rotation). The
               // old key is a dead copy of the same credentials, so remove it instead of

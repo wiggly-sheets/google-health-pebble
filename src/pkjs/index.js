@@ -458,6 +458,7 @@ function detailFor(code) {
   if (code === 'PERMISSION_DENIED') return 'Allow Internet for Google Health';
   if (code === 'PLUGIN_UNAVAILABLE') return 'Update the Pebble app';
   if (code === 'UNSUPPORTED') return 'Update the Pebble app';
+  if (code === 'AUTH_REQUIRED') return 'Reconnect Google Health in Pebble app';
   if (code === 'DISCONNECTED') return 'Connect Google Health in the Pebble app';
   if (code === 'TIMEOUT') return 'Refresh timed out, try again';
   // The watch buffer is 40 bytes: cut by UTF-8 bytes without splitting a character.
