@@ -42,6 +42,13 @@
   button.secondary { background: transparent; color: var(--fg); border-color: var(--line); width: 100%; }
   button:disabled { opacity: .55; cursor: default; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .dropdown { position: relative; margin-bottom: 10px; }
+  .dropdown-btn { width: 100%; text-align: left; background: var(--card); color: var(--fg); border: 1px solid var(--line); padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; }
+  .dropdown-panel { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; background: var(--card); border: 1px solid var(--line); }
+  .dropdown-option { display: block; width: 100%; text-align: left; background: transparent; color: var(--fg); border: 0; padding: 10px 12px; }
+  .dropdown-option[aria-selected="true"] { font-weight: bold; }
+  .dropdown-option:hover { background: var(--line); }
+  .native-select-hidden { display: none; }
   label { display: block; font-size: 14px; font-weight: 600; margin: 0 0 6px; }
   .field { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
   input[type=number] {
@@ -111,8 +118,12 @@
     <h2 id="connTitle">Connection</h2>
     <p id="state" class="state" role="status" aria-live="polite">Checking connection...</p>
     <p id="stateDetail" class="detail" hidden></p>
-    <label for="connection">Connection mode</label>
-    <select id="connection">
+    <label for="connectionBtn">Connection mode</label>
+    <div class="dropdown" id="connectionDropdown">
+      <button id="connectionBtn" class="dropdown-btn" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="connectionLabel">Managed (recommended)</span><span aria-hidden="true">▾</span></button>
+      <div id="connectionPanel" class="dropdown-panel" role="listbox" hidden></div>
+    </div>
+    <select id="connection" class="native-select-hidden" aria-hidden="true" tabindex="-1">
       <option value="managed">Managed (recommended)</option>
       <option value="custom">Custom OAuth client</option>
     </select>
@@ -239,8 +250,12 @@
 
   <section class="card" aria-labelledby="heartTitle">
     <h2 id="heartTitle">Heart rate</h2>
-    <label for="heartDevice">Device</label>
-    <select id="heartDevice" class="settings-input"></select>
+    <label for="heartDeviceBtn">Device</label>
+    <div class="dropdown" id="heartDeviceDropdown">
+      <button id="heartDeviceBtn" class="dropdown-btn" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="heartDeviceLabel">Any device</span><span aria-hidden="true">▾</span></button>
+      <div id="heartDevicePanel" class="dropdown-panel" role="listbox" hidden></div>
+    </div>
+    <select id="heartDevice" class="native-select-hidden" aria-hidden="true" tabindex="-1"></select>
     <p class="hint">Applies to latest and resting heart rate. Devices appear after the first heart-rate fetch.</p>
   </section>
 
@@ -395,6 +410,65 @@
   var tapEl = $('tap');
   var heartDeviceEl = $('heartDevice');
   var settingsMsg = $('settingsMsg');
+  var connectionBtn = $('connectionBtn');
+  var connectionPanel = $('connectionPanel');
+  var connectionLabel = $('connectionLabel');
+  var heartDeviceBtn = $('heartDeviceBtn');
+  var heartDevicePanel = $('heartDevicePanel');
+  var heartDeviceLabel = $('heartDeviceLabel');
+
+  function closeDropdowns() {
+    connectionPanel.hidden = true;
+    heartDevicePanel.hidden = true;
+    connectionBtn.setAttribute('aria-expanded', 'false');
+    heartDeviceBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function syncDropdown(selectEl, panelEl, labelEl) {
+    var selected = selectEl.options[selectEl.selectedIndex];
+    labelEl.textContent = selected ? selected.textContent : '';
+    panelEl.textContent = '';
+    for (var i = 0; i < selectEl.options.length; i++) {
+      (function (option) {
+        var item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'dropdown-option';
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', option.value === selectEl.value ? 'true' : 'false');
+        item.textContent = option.textContent;
+        item.addEventListener('click', function () {
+          selectEl.value = option.value;
+          selectEl.dispatchEvent(new Event('change'));
+          syncDropdown(selectEl, panelEl, labelEl);
+          closeDropdowns();
+        });
+        panelEl.appendChild(item);
+      })(selectEl.options[i]);
+    }
+  }
+
+  function wireDropdown(selectEl, btnEl, panelEl, labelEl) {
+    btnEl.addEventListener('click', function (event) {
+      event.stopPropagation();
+      var opening = panelEl.hidden;
+      closeDropdowns();
+      if (opening) {
+        syncDropdown(selectEl, panelEl, labelEl);
+        panelEl.hidden = false;
+        btnEl.setAttribute('aria-expanded', 'true');
+      }
+    });
+    panelEl.addEventListener('click', function (event) { event.stopPropagation(); });
+  }
+
+  wireDropdown(connectionEl, connectionBtn, connectionPanel, connectionLabel);
+  wireDropdown(heartDeviceEl, heartDeviceBtn, heartDevicePanel, heartDeviceLabel);
+  syncDropdown(connectionEl, connectionPanel, connectionLabel);
+  syncDropdown(heartDeviceEl, heartDevicePanel, heartDeviceLabel);
+  document.addEventListener('click', closeDropdowns);
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') closeDropdowns();
+  });
 
   var connectionMode = 'managed';
 
@@ -407,6 +481,7 @@
     [clientIdEl, clientSecretEl, refreshTokenEl].forEach(function (input) {
       input.disabled = !hasPebble || connecting;
     });
+    syncDropdown(connectionEl, connectionPanel, connectionLabel);
   }
 
   connectionEl.addEventListener('change', function () {
@@ -784,6 +859,7 @@
       heartDeviceEl.appendChild(option);
     });
     heartDeviceEl.value = current;
+    syncDropdown(heartDeviceEl, heartDevicePanel, heartDeviceLabel);
   }
 
   function renderSettings() {

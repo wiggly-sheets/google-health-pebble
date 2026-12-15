@@ -829,7 +829,9 @@ test('config: heartbeat animation is on by default', () => {
 
 
 test('config: a custom OAuth client has its own mode and fields', () => {
-  assert.match(PAGE, /<select id="connection">/);
+  assert.match(PAGE, /<button id="connectionBtn" class="dropdown-btn"[^>]*aria-haspopup="listbox"/);
+  assert.match(PAGE, /<div id="connectionPanel" class="dropdown-panel" role="listbox" hidden>/);
+  assert.match(PAGE, /<select id="connection" class="native-select-hidden"/);
   assert.match(PAGE, /<option value="custom">Custom OAuth client<\/option>/);
   assert.match(PAGE, /<div id="customFields" hidden>/);
   assert.match(PAGE, /<input id="clientId" type="text"/);
@@ -839,6 +841,15 @@ test('config: a custom OAuth client has its own mode and fields', () => {
   assert.match(SCRIPT, /function renderConnectionMode\(mode\)/);
   assert.match(SCRIPT, /customFields\.hidden = connectionMode !== 'custom';/);
   assert.match(SCRIPT, /connectBtn\.hidden = connectionMode !== 'managed';/);
+});
+
+test('config: connection and device pickers are in-page dropdowns over hidden selects', () => {
+  assert.match(PAGE, /<button id="heartDeviceBtn" class="dropdown-btn"/);
+  assert.match(PAGE, /<div id="heartDevicePanel" class="dropdown-panel" role="listbox" hidden>/);
+  assert.match(PAGE, /<select id="heartDevice" class="native-select-hidden"/);
+  assert.match(SCRIPT, /function wireDropdown\(selectEl, btnEl, panelEl, labelEl\)/);
+  assert.match(SCRIPT, /syncDropdown\(connectionEl, connectionPanel, connectionLabel\);/);
+  assert.match(SCRIPT, /syncDropdown\(heartDeviceEl, heartDevicePanel, heartDeviceLabel\);/);
 });
 
 test('config: custom connect sends the three credentials and clears the secrets', () => {
