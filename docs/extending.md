@@ -16,7 +16,7 @@ project templates.
 Files, in order:
 
 1. `src/plugin/index.js` — add the query builder, the parser, one entry in the
-   `Promise.allSettled` list in `loadSummary()`, one value in the returned `values`, one
+   `Promise.allSettled` list in `loadSummary()` with its parallel `REQUEST_METRICS` row, one value in the returned `values`, one
    property in `buildProperties()`, one key in `detectMetrics()`, and export the parser.
    Decide whether a failure is core or optional. Only the five core requests mark the summary
    stale; a failure of an optional request, including a 401, leaves the rest of the summary
@@ -186,8 +186,8 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    Aplite variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
 3. `pebble doctor` — manifest and resource checks. Flexible-binary advisories are expected
-   for every platform-conditional in the C code: 25 `PBL_PLATFORM_APLITE` sites (8 carry
-   `pebble-doctor: ignore` — `src/c/caps.h`, `src/c/health.c`, and six in `src/c/icons.c`, and one in `src/c/ui.c`;
+   for every platform-conditional in the C code: 28 `PBL_PLATFORM_APLITE` sites (10 carry
+   `pebble-doctor: ignore` — `src/c/caps.h`, `src/c/health.c`, six in `src/c/icons.c`, and two in `src/c/ui.c`;
    the 16 in `src/c/ui.c` and one in `src/c/workouts.c` do not), plus the `PBL_COLOR` and
    `PBL_TOUCH` sites in `src/c/ui.c`.
    Do not chase them: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
