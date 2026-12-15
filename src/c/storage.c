@@ -276,6 +276,7 @@ static uint16_t s_blob_len = 0;
 // The grid cells share the blob's bytes, so drawing a grid page clobbers the in-RAM
 // blob. The blob is persisted on every apply, so the next workout read reloads it.
 static bool s_blob_loaded = false;
+static bool s_blob_dirty;
 
 /** Header, session records, then the forecast rows: the smallest blob that can be valid. */
 static uint16_t blob_minimum(void) {
@@ -374,6 +375,7 @@ const uint8_t *workout_forecast(void) {
 uint8_t *storage_scratch(void) {
   s_blob_len = 0;
   s_blob_loaded = false;
+  s_blob_dirty = false;
   return s_store.scratch;
 }
 
@@ -383,14 +385,18 @@ bool workout_apply(const uint8_t *bytes, uint16_t length) {
   s_blob_len = length;
   s_blob_loaded = true;
   if (persist_write_data(WORKOUT_KEY, s_blob, s_blob_len) != (int)s_blob_len) {
-    // The RAM copy would vanish at the first scratch use with no error shown; drop it now
-    // so the caller treats the new blob as absent. A later reload returns the previous
-    // persisted blob instead, so old workouts may reappear rather than new ones vanishing.
-    s_blob_len = 0;
-    s_blob_loaded = false;
+    // Keep the RAM copy and retry the write on the minute tick (health_retry_save):
+    // dropping it here would lose the new workouts until the phone resends the blob.
+    s_blob_dirty = true;
     return false;
   }
+  s_blob_dirty = false;
   return true;
 }
 
 void workout_load(void) { blob_ensure(); }
+
+void workout_retry_save(void) {
+  if (!s_blob_dirty || !s_blob_loaded) return;
+  if (persist_write_data(WORKOUT_KEY, s_blob, s_blob_len) == (int)s_blob_len) s_blob_dirty = false;
+}

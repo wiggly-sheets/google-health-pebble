@@ -111,6 +111,7 @@ static void updating_arm(void) {
 
 void health_retry_save(void) {
   if (s_save_pending) s_save_pending = !storage_save(&s_summary);
+  workout_retry_save();
 }
 
 static void send_flag(uint32_t key) {
