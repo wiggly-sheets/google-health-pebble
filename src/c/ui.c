@@ -104,7 +104,7 @@ static void theme_colors(void) {
   bool light = theme_is_light();
 #if CAP_LOOK
   s_text = health_summary()->text_size <= 2 ? health_summary()->text_size : 1;
-  s_font = health_summary()->font <= 2 ? health_summary()->font : 0;
+  s_font = health_summary()->font <= 2 ? health_summary()->font : 1;
 #else
   s_text = 1;
   s_font = 1;
