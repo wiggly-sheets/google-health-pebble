@@ -159,8 +159,10 @@ Pitfalls:
   widens the text box only when the figure would collide.
 - In `draw_grid()`, capacity is `rows * 2` and one slot becomes "+N" when the cells do not fit.
   `CELL_MAX` is 10 and `s_cells` is static because the app stack cannot hold it per draw.
-- Large text drops features in a fixed order: the progress bar, then the hourly row on
-  Overview, then the goal line on Today, before a stat is hidden behind +N.
+- Large text drops features per page, not in one fixed cross-page order: Overview gives
+  up the progress bar, then truncates rows from the end; Today gives up the progress bar,
+  then the goal line; the hourly graph lives only on Heart (`draw_heart()`), before a stat
+  is hidden behind +N anywhere.
 - Render and check 144x168 (flint, aplite, basalt, diorite), 180x180 (chalk), 200x228 (emery) and
   260x260 (gabbro).
 
