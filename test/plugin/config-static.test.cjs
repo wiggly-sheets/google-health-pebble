@@ -315,7 +315,7 @@ test('config: a page behind PKJS adopts its number and retries above it', () => 
 test('config: connectStart is captured before the sign-in is sent', () => {
   const handler = SCRIPT.match(/connectBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
   const start = handler.indexOf('var connectStart = Date.now();');
-  const sent = handler.indexOf("send({ type: 'connect' }, 600000)");
+  const sent = handler.indexOf("send({ type: 'connect' }, 900000)");
   assert.ok(start >= 0, 'the sign-in start is captured');
   assert.ok(sent > start, 'and captured before the request goes out');
 

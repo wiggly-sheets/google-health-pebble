@@ -26,7 +26,7 @@ Google Health once, fetches the data, and sends a small summary to the watch. Th
 also lists the last seven days of workouts, grouped by day, with duration, distance, calories,
 steps, average heart rate, pace, heart-rate zones, splits, and notes.
 
-Readings refresh while the app is open and whenever you press Select. Older readings stay on
+Readings refresh while the app is open and when you press Select on most pages (on Workouts it opens the session list). Older readings stay on
 screen with their timestamp when the phone is offline or the token expires, and the status
 line says what is wrong. Nothing is measured by the watch itself.
 

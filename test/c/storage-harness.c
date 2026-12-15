@@ -680,9 +680,10 @@ static void check_blob(void) {
   workout_load();
   CHECK(workout_count() == 0);
 
-  /* Persist-write failure: apply reports false but the RAM copy is kept and retried. */
+  /* Persist-write failure: apply reports true (valid, copied) but the RAM copy
+   * is kept dirty and retried; the tick path persists it. */
   g_fail_workout_write = true;
-  CHECK(!workout_apply(blob, (uint16_t)sizeof(blob)));
+  CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
   CHECK(workout_count() == 2);
   g_fail_workout_write = false;
   workout_retry_save();

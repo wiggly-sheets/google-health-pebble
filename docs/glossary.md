@@ -145,8 +145,9 @@ an error code, and this is where the cache and the API calls live.
 **SpO2** — Blood oxygen, a nightly average percentage. Stored and sent as tenths, for example
 955 for 95.5%.
 
-**stale** — Older than 15 minutes, or a fetch where a core request failed. The watch derives it
-from `UpdatedAt`; the plugin sends `status: stale` when a core metric failed.
+**stale** — The plugin sends `status: stale` when a core metric failed (a 403 refusal alone
+does not set it; a 401 throws auth instead). The watch also derives stale itself: a missing or
+older-than-15-minutes `UpdatedAt` reads stale, and a phone-sent status wins over the timestamp.
 
 **timestamp** — A property shape: `{value}` in epoch seconds. Used by `updated_at` and
 `battery_sync`.

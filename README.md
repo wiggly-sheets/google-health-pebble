@@ -123,7 +123,7 @@ is `tools/byo-token.mjs`.
 - One summary blob is cached on the phone for 5 minutes, keyed by local date and heart-rate device. There is no per-metric cache.
 - Opening the app or subscribing to the source uses the cache when it is inside the TTL. A manual refresh ignores the cache and always fetches.
 - The watch shows stored data immediately on launch and marks it stale after 15 minutes.
-- Select (on the Workouts page it opens the session list and inside session detail returns to it; an empty Workouts page refreshes instead; inside the overlay it otherwise picks the highlighted row) or a tap on the status line requests a fresh summary.
+- Select (on the Workouts page it opens the session list and inside session detail returns to it; an empty Workouts page refreshes instead; inside the overlay it otherwise picks the highlighted row) or a tap on the status line (touch on, not in the overlay, bottom of the screen) requests a fresh summary.
 - On failure the watch keeps the last good summary and shows `Offline`, `Reconnect in settings`, or `Error`.
 - Missing readings show `--` or `No recent reading`, never `0`.
 - A failure in an optional request outside the core five never discards a core reading or marks the summary stale. Active zone minutes and resting heart rate are part of the core summary; turning either off stops its request.
@@ -140,7 +140,7 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-376 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
+377 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 

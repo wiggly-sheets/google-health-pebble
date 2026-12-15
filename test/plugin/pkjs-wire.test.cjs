@@ -1703,6 +1703,8 @@ test('pkjs: C dispatch binds enum indices to their meanings', () => {
   assert.match(ui, /s_font == 2[\s\S]{0,400}FONT_KEY_ROBOTO_BOLD_SUBSET_49/);
   assert.match(ui, /s_text == 0/);
   assert.match(ui, /s_text == 2/);
+  assert.match(ui, /body_font[\s\S]{0,200}s_text == 0[\s\S]{0,200}FONT_KEY_GOTHIC_18_BOLD/);
+  assert.match(ui, /body_font[\s\S]{0,200}s_text == 2[\s\S]{0,200}FONT_KEY_GOTHIC_28_BOLD/);
   assert.match(ui, /FONT_KEY_BITHAM_42_MEDIUM_NUMBERS/);
   assert.match(ui, /FONT_KEY_ROBOTO_BOLD_SUBSET_49/);
   assert.match(ui, /FONT_KEY_LECO_42_NUMBERS/);
@@ -1726,6 +1728,18 @@ test('pkjs: the non-Aplite error replay fits the 1024-byte inbox', () => {
   assert.ok(wireBytes(h.sent[0]) <= 1024, 'non-Aplite error payload fits: ' + wireBytes(h.sent[0]));
 });
 
+test('pkjs: floors, zone fat burn and sources map to distinct keys', () => {
+  const h = harness();
+  h.start();
+  h.data({ ...FULL, floors: numeric(17), zone_fat_burn: numeric(33),
+    source: { shortText: { text: 'SrcAlpha' } }, resting_source: { shortText: { text: 'SrcBeta' } } });
+  const sent = h.lastSent();
+  assert.strictEqual(sent.Floors, 17);
+  assert.strictEqual(sent.ZoneFatBurn, 33);
+  assert.strictEqual(sent.Source, 'SrcAlpha');
+  assert.strictEqual(sent.RestingSource, 'SrcBeta');
+});
+
 test('pkjs: the worst-case error replay fits both inboxes', () => {
   const blob = blobHex(withCrc([4, 19, ...new Array(190).fill(1), ...new Array(42).fill(2)]));
   const payloadData = { ...FULL,
@@ -1738,6 +1752,7 @@ test('pkjs: the worst-case error replay fits both inboxes', () => {
   };
   const plain = harness();
   plain.store.set('gh.watchBlob', blob);
+  plain.store.set('gh.settings', JSON.stringify({ metrics: { steps: true } }));
   plain.start();
   plain.data(payloadData);
   plain.sent.length = 0;
@@ -1749,6 +1764,7 @@ test('pkjs: the worst-case error replay fits both inboxes', () => {
 
   const classic = harness({ watchPlatform: 'aplite' });
   classic.store.set('gh.watchBlob', blob);
+  classic.store.set('gh.settings', JSON.stringify({ metrics: { steps: true } }));
   classic.start();
   classic.data(payloadData);
   classic.sent.length = 0;
