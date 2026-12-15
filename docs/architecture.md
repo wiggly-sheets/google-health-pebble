@@ -53,8 +53,7 @@ path.
 
 Select outside the Workouts overlay (the Workouts page opens the session list, session detail returns to the list, an empty Workouts page refreshes, and inside the overlay Select otherwise picks the highlighted row), or a tap when touch is on and enabled (never inside the overlay, and only in the bottom quarter unless tap is set to anywhere), calls `health_refresh()`: it sets the updating
 flag, sends `{Refresh: 1}`, and redraws. PKJS `refresh()` invokes the plugin action
-`refresh` and ignores repeat presses while one is pending. The action handler never reads the
-cache: it fetches, writes the cache (a partial fetch is stored with its stale flag), and calls
+`refresh` and ignores repeat presses while one is pending. The action handler serves a fresh cached entry under its settings-revision fence when one exists; otherwise it fetches, writes the cache through `cacheWriteUnlessNewer()` (a partial fetch is stored with its stale flag; a revision mismatch or a newer stored entry wins instead), and calls
 `Pebble.refreshSources([SOURCE])` so subscribers get the new readings immediately. The watch
 shows "Updating" until a message arrives; the flag expires on its own after 30 seconds.
 

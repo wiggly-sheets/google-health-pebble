@@ -22,7 +22,7 @@ Files, in order:
    and `FORECAST_INDEX` constants in `src/plugin/index.js` — update them in the same change.
    Decide whether a failure is core or optional. Only the five core requests mark the summary
    stale; a failure of an optional request, including a 401, leaves the rest of the summary
-   usable. A 403 on a core request is a refused metric, and a core 401 aborts the grant.
+   usable. A 403 on a core request is a refused metric, and a core 401 aborts the grant. The plan is a literal array: append the new request body to the matching bodies[N] literal (bodies[0] steps, bodies[1] active-zone minutes, bodies[2] sleep, bodies[3] devices/latest heart, bodies[4] resting heart, bodies[5] SpO2, bodies[6] skin temp, plus the workouts/forecast triplet) — inserting mid-array renumbers every later index. GATED_CORE=[1,4] in src/plugin/index.js: bodies[1] and bodies[4] run only when their metric toggle is on.
 2. `package.json` — append the message key to the END of `messageKeys`, and add the property to
    `plugin.sources[0].properties` with the shapes PKJS reads (`numericValue` + `shortText`, or
    `longText` for a hex series). Append the matching `MESSAGE_KEY_*` define to
@@ -34,7 +34,7 @@ Files, in order:
    bump `METRIC_COUNT` — the mask width in `health.c` and `storage.c` follows it), and
    bump `STORE_VERSION`. Then add the field to the `FIELDS[]` table in `src/c/storage.c`
    (the table `checksum_of()` iterates), or the new field is stored but never validated.
-   A numeric field also needs a clamp row in `storage_sanitize()` (`CLAMP16_FIELDS`), and
+   A numeric field also needs a clamp: int16 fields take a `CLAMP16_FIELDS` row (the only macro there), int32 fields are clamped directly with `clamped()` in `storage_sanitize()`, int8 fields use `CLAMP8`. The enabled-row mask is `uint16_t` (`enabled_mask`), so bits at or above `METRIC_COUNT` (16) truncate on store; `health.c` masks the incoming value to `METRIC_COUNT` bits first. And
    the storage harness `EXPECTED` list and count must gain the field.
 5. `src/c/health.c` — set the sentinel in `reset_summary()`, and add an `inbox_received()`
    branch that accepts only its valid range and leaves the stored value alone otherwise.
@@ -75,7 +75,7 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
    Aplite string omits `B`), or the whole order is
    silently rejected and the default is drawn instead.
 4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
-   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today).
+   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today). The default order is `STORE_DEFAULT_ORDER` "OTSHBW" in `storage.h`; `caps.h` derives `CAP_PAGE_ORDER` from it, dropping `B` where `CAP_BATTERY` is off (the Aplite string "OTSHW").
 5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
    function, and the case in `draw_page_content()`. Bump `PAGE_COUNT` to the new page
    total. `PAGE_COUNT` is the maximum; `page_count()`
