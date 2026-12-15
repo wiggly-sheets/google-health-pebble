@@ -2912,6 +2912,7 @@ if (typeof Pebble !== 'undefined') {
           return;
         }
         var claimedEpoch = accountEpoch();
+        var customEpoch = claimedEpoch;
         try {
           var exchanged = await withTimeout(refreshCustomToken(custom), REFRESH_TIMEOUT_MS);
           if (!exchanged.bundle) throw { code: 'CUSTOM_DENIED' };
@@ -2927,7 +2928,7 @@ if (typeof Pebble !== 'undefined') {
           await withTokenLock(async function () {
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
             bumpAccountEpoch();
-            var customEpoch = accountEpoch();
+            customEpoch = accountEpoch();
             await writeTokenBundle(customEpoch, custom);
             if (accountEpoch() !== customEpoch) throw { code: 'ACCOUNT_CHANGED' };
             try { clearAccountState(); } catch (e) {}
@@ -2952,6 +2953,38 @@ if (typeof Pebble !== 'undefined') {
             }
           });
         } catch (error) {
+          // A failure after the new bundle landed (cleanup verify, storage timeout) must
+          // not leave it live while the reply says the credentials were rejected: put the
+          // prior (empty) account back under the bundle lock, unless a newer rotation
+          // has already replaced what this attempt wrote.
+          var restoreEpoch = accountEpoch();
+          if (restoreEpoch === claimedEpoch || restoreEpoch === customEpoch) {
+            try {
+              await withBundleLock(restoreEpoch, async function (owner) {
+                if (!owner || !(await lockStillHeld(restoreEpoch, owner)) || accountEpoch() !== restoreEpoch) return;
+                var curRestore;
+                try { curRestore = await readStoredBundleRaw(restoreEpoch); } catch (e) { return; }
+                if (!curRestore.accessToken && !curRestore.brokerRefresh && !curRestore.customRefreshToken) return;
+                if (bundleMoved(curRestore, custom)) return;
+                var liveOk = await holdTokenBundle(restoreEpoch, existing);
+                if (!liveOk || accountEpoch() !== restoreEpoch) return;
+                settingsRevBump();
+                try { clearCache(); } catch (e) {}
+                try { localStorage.removeItem(WATCH_BLOB_KEY); localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
+                try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
+                try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
+                try { localStorage.removeItem(DETECTED_KEY); } catch (e) {}
+                try {
+                  var rs = readSettings();
+                  rs.metrics = undefined;
+                  rs.heartDevice = '';
+                  rs.connection = 'managed';
+                  localStorage.removeItem(SETTINGS_KEY);
+                  writeSettings(rs);
+                } catch (e) {}
+              });
+            } catch (e) {}
+          }
           var stillConnected = false;
           try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
           respond({
@@ -2999,6 +3032,9 @@ if (typeof Pebble !== 'undefined') {
                   if (!emptyLockUnreadable && (!emptyLock || !(emptyLock.expiresAt > Date.now()))) {
                     try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
                   }
+                  // An active lock means a live writer or restore may still write credentials
+                  // at this dead epoch after our empty read: fail honestly so a retry sweeps it.
+                  if (!emptyLockUnreadable && emptyLock && emptyLock.expiresAt > Date.now()) sweepIncomplete = true;
                   return;
                 }
                 await withBundleLock(sweepEpochNo, async function (owner) {

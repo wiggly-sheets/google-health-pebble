@@ -1631,6 +1631,7 @@
     // tell an old account's late answer from the new account's first one.
     var connectStart = Date.now();
     connecting = true;
+    clearTimeout(disconnectClearTimer);
     connectError = '';
     connectPending = true;
     connectOk = false;
@@ -1699,6 +1700,7 @@
     connectError = '';
     connectOk = false;
     connecting = true;
+    clearTimeout(disconnectClearTimer);
     connectPending = true;
     connectCustomBtn.disabled = true;
     connectCustomBtn.textContent = 'Checking credentials...';
