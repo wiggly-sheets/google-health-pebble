@@ -789,9 +789,12 @@ int main(void) {
     CHECK(g_timer_timeout == 30000);
     CHECK(g_timer_registers >= 1);
     g_fail_timer = true;
+    g_timer_callback = NULL;
+    int cancels_at_fail = g_timer_cancels;
     health_refresh();
     CHECK(!health_is_updating());
-    CHECK(g_timer_callback != NULL);  /* previous timer kept for expiry retry */
+    CHECK(g_timer_callback == NULL);  /* failed register stored nothing */
+    CHECK(g_timer_cancels == cancels_at_fail);  /* previous timer not cancelled either */
     g_fail_timer = false;
     int cancels_before = g_timer_cancels;
     fm_reset();

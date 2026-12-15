@@ -919,6 +919,13 @@ test('config: the heartbeat checkbox is rendered and saved', () => {
   assert.match(handler, /queueSettingsSave\(\);/);
 });
 
+test('config: connection options match the plugin CONNECTIONS', () => {
+  const select = PAGE.match(/<select id="connection"[^>]*>([\s\S]*?)<\/select>/)[1];
+  const values = [...select.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepStrictEqual(values, arrayIn(PLUGIN, 'CONNECTIONS'));
+  assert.deepStrictEqual(values, ['managed', 'custom']);
+});
+
 test('config: every id the script queries exists in the page', () => {
   const queried = [...SCRIPT.matchAll(/\$\('([A-Za-z]+)'\)/g)].map((m) => m[1]);
   assert.ok(queried.length >= 40, 'script queries plenty of ids: ' + queried.length);

@@ -219,9 +219,10 @@ else, including `PERMISSION_DENIED` and `RATE_LIMITED`, becomes `error`.
 `PERMISSION_DENIED` gets a friendly allow-Internet detail, other codes use the code as
 detail, and `PLUGIN_UNAVAILABLE` gets a readable detail line. `UNSUPPORTED` gets the same update-the-app detail, `DISCONNECTED` gets 'Connect Google Health in the Pebble app', and `TIMEOUT` gets 'Refresh timed out, try again'.
 
-The watch then derives its own status: `auth`, `offline` and `error` override everything;
-otherwise a missing or older-than-15-minute `UpdatedAt` reads as stale, and only a recent
-timestamp reads as up to date.
+The watch then derives its own status: a phone-sent `auth`, `offline`, `stale` or `error`
+status wins outright (a partial core fetch is stale even with a fresh timestamp); otherwise
+a missing or older-than-15-minute `UpdatedAt` reads as stale, and only a recent timestamp
+reads as up to date.
 
 ## Known limits
 
