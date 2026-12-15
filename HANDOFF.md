@@ -149,7 +149,7 @@ Use Overview plus five optional pages with wrap-around navigation: Today, Sleep,
 - A clear "from Fitbit Air via Google Health" label, not "measured by this watch".
 - If the API has no heart-rate value, show "No recent reading" rather than zero.
 
-Page switching: Up and Down move between pages. Select refreshes. Back exits. On touch devices, a swipe changes page and a tap refreshes (bottom quarter by default, configurable).
+Page switching: Up and Down move between pages. Select refreshes (on the Workouts page it opens the session list, in session detail it returns to the list, and on the forecast it opens the day list). Back exits. On touch devices, a swipe changes page and a tap refreshes (bottom quarter by default, configurable).
 
 ### Layout rules
 
@@ -578,7 +578,7 @@ Behavior:
 - On watchapp open, render the stored summary immediately, marked stale if older than 15 minutes.
 - Subscribe to the plugin. When fresh data arrives, replace the summary and clear the stale marker.
 - While the app stays open, accept periodic updates from the subscription.
-- On Select, invoke the `refresh` action, show a small spinner or "Updating" label, and keep the old data visible until the new response arrives.
+- On Select (Workouts page/detail/forecast routing aside), invoke the `refresh` action, show a small spinner or "Updating" label, and keep the old data visible until the new response arrives.
 - If the watchapp has never received data, show an empty state with "Open settings to connect".
 - If the plugin returns `AUTH_REQUIRED`, show "Reconnect in settings" and do not retry in a tight loop.
 - If the network is offline, keep the last summary and show "Offline" with the last-updated time.
