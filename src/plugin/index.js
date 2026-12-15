@@ -671,12 +671,10 @@ async function readTokenBundle(epoch) {
     var brokerOk2 = false;
     try { legacyAccess = await secureItem(LEGACY_TOKEN_KEY); accessOk2 = true; } catch (e) {}
     try { legacyBroker = await secureItem(LEGACY_BROKER_KEY); brokerOk2 = true; } catch (e) {}
-    var merged = {
+    var merged = Object.assign({}, stored, {
       accessToken: stored.accessToken || legacyAccess,
       brokerRefresh: stored.brokerRefresh || legacyBroker,
-      expiresAt: stored.expiresAt,
-      customRefreshToken: stored.customRefreshToken || '',
-    };
+    });
     if (!merged.accessToken || !merged.brokerRefresh) return stored;
     return await withBundleLock(epoch, async function (owner) {
       var current = await readStoredBundle(epoch);
