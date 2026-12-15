@@ -27,6 +27,8 @@ static char s_forecast_texts[WORKOUT_DAYS][32];  // Own buffer, outside the stor
 static uint8_t s_forecast_cache[WORKOUT_FORECAST_BYTES];
 static int s_forecast_day = -1;
 
+static bool forecast_has_data(void);
+
 static const char *WORKOUT_NAMES[] = {
     "", "Walk", "Run", "Bike", "Swim", "Hike", "Weights", "Yoga", "Workout",
 };
@@ -197,7 +199,7 @@ void workouts_draw(GContext *ctx, Layout layout) {
     if (ui_status_is_alert()) {
       text_box(ctx, ui_status_line_text(layout), small,
                GRect(x, hint_top, w, layout.line_small), ui_ink());
-    } else {
+    } else if (forecast_has_data()) {
       text_box(ctx, "Hold Select for the week", small,
                GRect(x, hint_top, w, layout.line_small), ui_muted());
     }
@@ -288,18 +290,19 @@ static void draw_detail(GContext *ctx, Layout layout) {
   session_length(session_minutes(record), length, sizeof(length));
   y = kv_line(ctx, layout, x, y, w, small, "Time", length);
 
-  if (session_metres(record) > 0) {
+  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
+  if (session_metres(record) > 0 && y < hint_top) {
     char distance[16];
     format_distance(distance, sizeof(distance), session_metres(record), true);
     y = kv_line(ctx, layout, x, y, w, small, "Distance", distance);
   }
-  if (session_calories(record) > 0) {
+  if (session_calories(record) > 0 && y < hint_top) {
     char kcal[12];
     snprintf(kcal, sizeof(kcal), "%d", session_calories(record));
     y = kv_line(ctx, layout, x, y, w, small, "Calories", kcal);
   }
 #if !PBL_PLATFORM_APLITE
-  if (session_hr(record) > 0) {
+  if (session_hr(record) > 0 && y < hint_top) {
     char hr[16];
     snprintf(hr, sizeof(hr), "%d bpm", session_hr(record));
     kv_line(ctx, layout, x, y, w, small, "Avg HR", hr);
