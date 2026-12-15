@@ -585,9 +585,13 @@ function parseBundle(raw) {
   return bundle;
 }
 
+async function readStoredBundleRaw(epoch) {
+  return parseBundle(await withTimeout(Pebble.secureStorage.getItem(tokenKey(epoch)), 5000));
+}
+
 async function readStoredBundle(epoch) {
   try {
-    return parseBundle(await withTimeout(Pebble.secureStorage.getItem(tokenKey(epoch)), 5000));
+    return await readStoredBundleRaw(epoch);
   } catch (e) {
     return emptyBundle();
   }
@@ -641,8 +645,12 @@ async function removeLegacyTokens() {
 async function readTokenBundle(epoch) {
   var stored = await readStoredBundle(epoch);
   if (stored.accessToken || stored.brokerRefresh) {
-    // The stored bundle wins; any legacy keys left behind by a non-migration writer go now.
-    try { await removeLegacyTokens(); } catch (e) {}
+    // The stored bundle wins; legacy keys left behind by a non-migration writer go now,
+    // but only once the stored bundle is complete: a partial bundle (a migration whose
+    // other read failed) may leave the legacy keys holding the only other credential.
+    if (stored.accessToken && stored.brokerRefresh) {
+      try { await removeLegacyTokens(); } catch (e) {}
+    }
     return stored;
   }
   if (accountEpoch() !== epoch) return stored;
@@ -2684,6 +2692,13 @@ if (typeof Pebble !== 'undefined') {
               if (!rotatedAtClaim && owner &&
                 await lockStillHeld(restoreEpoch, owner)) {
                 liveOk = await holdTokenBundle(restoreEpoch, restoreBundle);
+                if (liveOk) {
+                  // Fence fetches captured at restoreEpoch during the failed attempt:
+                  // their cache writes carry the pre-restore settings revision, so the
+                  // bump refuses them and the cache drops the attempted account rows.
+                  try { localStorage.setItem(SETTINGS_REV_KEY, String(settingsRevNow() + 1)); } catch (e) {}
+                  clearCache();
+                }
               }
               // The live epoch now holds the restored bundle (or its newer rotation). The
               // old key is a dead copy of the same credentials, so remove it instead of
@@ -2823,17 +2838,17 @@ if (typeof Pebble !== 'undefined') {
             // a refresh that has not fenced in yet aborts instead of resurrecting it.
             var sweepEpoch = async function (sweepEpochNo) {
               try {
-                var bundle = await readTokenBundle(sweepEpochNo);
+                var bundle = await readStoredBundleRaw(sweepEpochNo);
                 if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) return;
                 await withBundleLock(sweepEpochNo, async function (owner) {
                   // Re-read under the lock and delete only while it is still ours: a
                   // rotation that fenced in before us has landed by now and is swept;
                   // one that takes over after we lose ownership fences out on its own.
-                  var current = await readTokenBundle(sweepEpochNo);
+                  var current = await readStoredBundleRaw(sweepEpochNo);
                   if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return;
                   if (!owner || !(await lockStillHeld(sweepEpochNo, owner))) { sweepIncomplete = true; return; }
                   await removeTokenBundle(sweepEpochNo);
-                  var after = await readTokenBundle(sweepEpochNo);
+                  var after = await readStoredBundleRaw(sweepEpochNo);
                   if (after.accessToken || after.brokerRefresh || after.customRefreshToken) sweepIncomplete = true;
                   try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
                 });

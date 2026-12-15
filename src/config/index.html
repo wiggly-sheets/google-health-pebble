@@ -696,7 +696,12 @@
         pageList.querySelector('input[data-page-toggle="' + focus.toggle + '"]') :
         pageList.querySelector('.page-item[data-page="' + focus.page +
           '"] button[data-move="' + focus.move + '"]');
-      if (restored) restored.focus();
+      if (restored && !restored.disabled) restored.focus();
+      else if (restored && focus.move) {
+        var sibling = pageList.querySelector('.page-item[data-page="' + focus.page +
+          '"] button[data-move="' + (focus.move === 'up' ? 'down' : 'up') + '"]');
+        if (sibling && !sibling.disabled) sibling.focus();
+      }
     }
   }
 

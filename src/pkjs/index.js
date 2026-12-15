@@ -396,6 +396,10 @@ function watchBlobBytes() {
   if (hex.length / 2 > BLOB_MAX) return null;
   var bytes = [];
   for (var i = 0; i < hex.length; i += 2) bytes.push(parseInt(hex.substr(i, 2), 16));
+  // WORKOUT_VERSION 4 (src/c/storage.h): [version, count] header, 10-byte records,
+  // 42 forecast bytes, 2 CRC bytes. The watch verifies the CRC; a malformed layout
+  // is dropped here instead of being silently rejected there.
+  if (bytes[0] !== 4 || bytes[1] > 19 || bytes.length !== 2 + bytes[1] * 10 + 44) return null;
   return bytes;
 }
 
@@ -488,7 +492,9 @@ function errorPayload(err) {
     StatusDetail: detailFor(code),
   };
   // The last workout bytes belong to the previous fetch, so they go out unchanged.
-  if (Array.isArray(cached.WatchBlob) && cached.WatchBlob.length <= BLOB_MAX) {
+  if (Array.isArray(cached.WatchBlob) && cached.WatchBlob.length <= BLOB_MAX &&
+    cached.WatchBlob[0] === 4 && cached.WatchBlob[1] <= 19 &&
+    cached.WatchBlob.length === 2 + cached.WatchBlob[1] * 10 + 44) {
     payload.WatchBlob = cached.WatchBlob;
   }
   Object.keys(NUMERIC).forEach(function (name) {
