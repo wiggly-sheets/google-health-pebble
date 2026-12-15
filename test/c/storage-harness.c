@@ -731,7 +731,7 @@ static void check_blob(void) {
     CHECK(s_blob_shadowed);
     CHECK(workout_count() == 1);  /* blob_ensure restores the shadow copy */
     g_fail_workout_write = false;
-    workout_retry_save();  /* shadow branch: persist from the shadow buffer */
+    workout_retry_save();  /* dirty/load path: shadow already restored into the union */
     CHECK(!s_blob_shadowed && !s_blob_dirty);
     CHECK(workout_count() == 1);
     storage_scratch();

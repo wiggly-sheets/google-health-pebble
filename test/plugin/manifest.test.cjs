@@ -127,9 +127,10 @@ test('manifest: every AppMessage key PKJS sends is declared in messageKeys', () 
     assert.match(code, new RegExp('\\b' + name + ':'), name + ' is never sent by PKJS');
   }
   for (const name of ['Request', 'Refresh', 'HeartSeries', 'Units', 'EnabledMask',
-    'BatteryLevel', 'BatteryStatus', 'BatteryName']) {
+    'BatteryLevel', 'BatteryStatus', 'BatteryName', 'WatchBlob']) {
     assert.ok(declaredKeys.has(name), name + ' is missing from messageKeys');
   }
+  assert.match(code, /payload\.WatchBlob\s*=/, 'WatchBlob is assigned by PKJS');
 });
 
 test('manifest: message key IDs stay where the watch expects them', () => {

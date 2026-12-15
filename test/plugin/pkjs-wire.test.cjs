@@ -825,6 +825,8 @@ test('storage.h metric order matches the PKJS metric keys', () => {
   assert.deepStrictEqual(keys, defines);
   const version = Number(header.match(/#define\s+WORKOUT_VERSION\s+(\d+)/)[1]);
   assert.strictEqual(version, 4);
+  assert.ok(/bytes\[0\] !== 4/.test(SOURCE), 'PKJS watchBlobBytes version pin');
+  assert.ok(/cached\.WatchBlob\[0\] === 4/.test(SOURCE), 'PKJS error-replay version pin');
   assert.ok(new RegExp('\\[\\s*' + version + '\\s*,\\s*0\\s*\\]').test(SOURCE), 'PKJS blob header version matches storage.h');
 });
 
@@ -1765,7 +1767,8 @@ test('pkjs: the worst-case error replay fits both inboxes', () => {
   plain.api.invokeAction = () => { throw { code: 'e'.repeat(50) }; };
   plain.refresh();
   assert.strictEqual(plain.sent.length, 1);
-  assert.ok('WatchBlob' in plain.sent[0] && 'BatteryName' in plain.sent[0]);
+  assert.ok('WatchBlob' in plain.sent[0] && 'BatteryName' in plain.sent[0] && 'EnabledMask' in plain.sent[0]);
+  assert.strictEqual(plain.sent[0].BatteryStatus, 'Reconnect');
   assert.ok(wireBytes(plain.sent[0]) <= 1024, 'worst-case error payload fits: ' + wireBytes(plain.sent[0]));
 
   const classic = harness({ watchPlatform: 'aplite' });

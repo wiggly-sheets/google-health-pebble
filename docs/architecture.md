@@ -216,8 +216,7 @@ revokes the grant. The paired-devices request is optional too: a
 PKJS maps the code to the watch vocabulary: `AUTH_REQUIRED` and `DISCONNECTED` become
 `auth`; a code matching `NETWORK`, `OFFLINE` or `CONNECTION` becomes `offline`; everything
 else, including `PERMISSION_DENIED` and `RATE_LIMITED`, becomes `error`.
-`PERMISSION_DENIED` gets a friendly allow-Internet detail, other codes use the code as
-detail, and `PLUGIN_UNAVAILABLE` gets a readable detail line. `UNSUPPORTED` gets the same update-the-app detail, `DISCONNECTED` gets 'Connect Google Health in the Pebble app', and `TIMEOUT` gets 'Refresh timed out, try again'.
+`PERMISSION_DENIED` gets a friendly allow-Internet detail, `AUTH_REQUIRED` gets 'Reconnect Google Health in Pebble app', other codes use the code as detail, and `PLUGIN_UNAVAILABLE` gets a readable detail line. `UNSUPPORTED` gets the same update-the-app detail, `DISCONNECTED` gets 'Connect Google Health in the Pebble app', and `TIMEOUT` gets 'Refresh timed out, try again'.
 
 The watch then derives its own status: a phone-sent `auth`, `offline`, `stale` or `error`
 status wins outright (a partial core fetch is stale even with a fresh timestamp); otherwise
