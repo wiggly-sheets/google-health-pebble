@@ -1685,6 +1685,12 @@ test('pkjs: C dispatch binds enum indices to their meanings', () => {
   assert.match(ui, /case 3:\s*\n\s*return GColorOrange;/);
   assert.match(ui, /case 4:\s*\n\s*return GColorBlue;/);
   assert.match(ui, /case 5:\s*\n\s*return GColorShockingPink;/);
+  assert.match(ui, /duration_figure[\s\S]{0,700}s_font == 1[\s\S]{0,260}FONT_KEY_GOTHIC_28_BOLD/);
+  assert.match(ui, /duration_figure[\s\S]{0,1100}s_font == 2[\s\S]{0,260}FONT_KEY_GOTHIC_28_BOLD/);
+  assert.match(ui, /duration_figure[\s\S]{0,1400}s_text == 0[\s\S]{0,200}FONT_KEY_GOTHIC_24_BOLD/);
+  assert.match(ui, /body_font[\s\S]{0,900}#endif\s*if \(big\) return fonts_get_system_font\(FONT_KEY_GOTHIC_24_BOLD\);[\s\S]{0,220}FONT_KEY_GOTHIC_18_BOLD/);
+  assert.match(ui, /LOOK_ACCENT == 1 && theme_is_light\(\)\) \? s_ink : s_accent/);
+  assert.match(ui, /s_background = light \? GColorWhite : GColorBlack;/);
   assert.match(ui, /summary->units == 1\) return false;/);
   assert.match(ui, /summary->units == 2\) return true;/);
   assert.match(ui, /summary->swipe == 0 \|\| summary->swipe == 2/);

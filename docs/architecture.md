@@ -28,8 +28,8 @@ happens to publish the same source.
 
 1. `main()` runs `health_init()`, `health_open_messages()`, then `ui_init()`, subscribes a minute tick in `ui.c`, and calls
    `health_request()`.
-2. `health_init()` resets the summary, loads the stored record, and registers the inbox and
-   outbox-failed handlers; `health_open_messages()` then opens AppMessage (1024-byte inbox,
+2. `health_init()` resets the summary, loads the stored record, and registers the inbox,
+   inbox-dropped and outbox-failed handlers; `health_open_messages()` then opens AppMessage (1024-byte inbox,
    128-byte outbox; 256/128 on Aplite) before the window is created.
 3. `health_request()` sends `{Request: 1}`.
 4. PKJS on `ready` sends its last payload and subscribes to source `googlehealth/summary` for
@@ -40,8 +40,10 @@ happens to publish the same source.
    the phone cache, and either answers from it or calls Google Health.
 7. The plugin answers with an envelope (below). PKJS maps properties to AppMessage keys, adds
    the settings keys, and sends.
-8. `inbox_received()` validates each value, applies it, calls `storage_save()` and
-   `ui_redraw()`. Out-of-range numbers are dropped, so the stored value survives a bad message.
+8. `inbox_received()` validates each value and applies it; a summary change calls
+   `storage_save()` (a blob-only message skips the summary save, and a message that
+   changes nothing saves nothing), then `ui_redraw()`. Out-of-range numbers are dropped,
+   so the stored value survives a bad message.
 
 While the watchapp runs, the subscription also refreshes at
 `suggestedRefreshIntervalSec` (300 s in `package.json`). Fresh data runs the same PKJS to watch
@@ -146,8 +148,8 @@ RAM for it in the summary record.
 - `storage_save()` writes a 16-bit FNV-1a checksum over every named field in declaration order,
   never over the struct's bytes: padding has an undefined value, so a byte-range hash could
   reject its own save. A torn record slips through about once in 65536.
-- A new `Summary` field goes into `checksum_of()` as well as the struct, or it is stored but
-  never validated.
+- A new `Summary` field goes into the `FIELDS[]` table as well as the struct, or it is
+  stored but never validated.
 - Any layout change to `Summary` means bumping `STORE_VERSION`, which discards old records
   instead of reading garbage.
 - `series_day` holds the local day (`storage_day_index()`) whose heart curve was accepted. A

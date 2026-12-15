@@ -18,6 +18,8 @@ Files, in order:
 1. `src/plugin/index.js` — add the query builder, the parser, one entry in the
    `Promise.allSettled` list in `loadSummary()` with its parallel `REQUEST_METRICS` row, one value in the returned `values`, one
    property in `buildProperties()`, one key in `detectMetrics()`, and export the parser.
+   Inserting into the request plan renumbers the hardcoded `BATTERY_INDEX`, `EXERCISE_INDEX`
+   and `FORECAST_INDEX` constants in `src/plugin/index.js` — update them in the same change.
    Decide whether a failure is core or optional. Only the five core requests mark the summary
    stale; a failure of an optional request, including a 401, leaves the rest of the summary
    usable. A 403 on a core request is a refused metric, and a core 401 aborts the grant.
@@ -28,9 +30,12 @@ Files, in order:
 3. `src/pkjs/index.js` — map the property to the key in `NUMERIC`, `TENTHS` or
    `THOUSANDTHS`, and add the property name to the `subscribe()` property list. A property missing
    from that list never arrives.
-4. `src/c/storage.h` — add the field, add a `METRIC_*` bit if the reading is optional, and
-   bump `STORE_VERSION`. Then add `F(field)` to `checksum_of()` in `src/c/storage.c`, or the
-   new field is stored but never validated.
+4. `src/c/storage.h` — add the field, add a `METRIC_*` bit if the reading is optional (and
+   bump `METRIC_COUNT` — the mask width in `health.c` and `storage.c` follows it), and
+   bump `STORE_VERSION`. Then add the field to the `FIELDS[]` table in `src/c/storage.c`
+   (the table `checksum_of()` iterates), or the new field is stored but never validated.
+   A numeric field also needs a clamp row in `storage_sanitize()` (`CLAMP16_FIELDS`), and
+   the storage harness `EXPECTED` list and count must gain the field.
 5. `src/c/health.c` — set the sentinel in `reset_summary()`, and add an `inbox_received()`
    branch that accepts only its valid range and leaves the stored value alone otherwise.
 6. `src/c/ui.c` — add a cell in `today_cells()`, `sleep_cells()` or `heart_cells()` behind
@@ -66,12 +71,14 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
    `PAGE_LETTER` map, because PKJS encodes `PageOrder` itself.
 3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O` plus 0 to 5 unique letters
    (total length 1 to 6) from `T`, `S`, `H`, `B`, `W`. Add the new letter to the allowed
-   set, or the whole order is
+   set, bump `PAGE_ORDER_MAX`, and add the letter to both `PAGE_LETTERS` strings (the
+   Aplite string omits `B`), or the whole order is
    silently rejected and the default is drawn instead.
 4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
    terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today).
 5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
-   function, and the case in `draw_page_content()`. `PAGE_COUNT` is the maximum; `page_count()`
+   function, and the case in `draw_page_content()`. Bump `PAGE_COUNT` to the new page
+   total. `PAGE_COUNT` is the maximum; `page_count()`
    reads the enabled length from `Summary.page_order`, and the dots and wrap-around use it.
 6. `src/config/index.html` — `PAGE_IDS` and `PAGE_LABELS` (the letters come from PKJS), and the page toggle in
    `renderPageList()`. Overview's toggle is locked on and it cannot be dragged or moved.
