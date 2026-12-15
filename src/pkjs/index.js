@@ -635,7 +635,10 @@ function sendLast(force) {
 function onData(envelope) {
   var instance = instanceOf(envelope);
   if (!instance) return;
-  persist(dataPayload(instance.properties || {}));
+  var payload = dataPayload(instance.properties || {});
+  // A late older fetch must not overwrite fresher readings already sent.
+  if (last && payload.UpdatedAt && last.UpdatedAt && payload.UpdatedAt < last.UpdatedAt) return;
+  persist(payload);
   sendLast();
 }
 

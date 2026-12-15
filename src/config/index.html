@@ -753,7 +753,12 @@
       var restored = overviewRowsEl.querySelector(focus.box ?
         'input[data-row="' + focus.row + '"]' :
         'button[data-row="' + focus.row + '"][data-move="' + focus.move + '"]');
-      if (restored) restored.focus();
+      if (restored && !restored.disabled) restored.focus();
+      else if (restored) {
+        var sibling = overviewRowsEl.querySelector('button[data-row="' + focus.row +
+          '"][data-move="' + (focus.move === 'up' ? 'down' : 'up') + '"]');
+        if (sibling && !sibling.disabled) sibling.focus();
+      }
     }
   }
 

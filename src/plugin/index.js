@@ -448,28 +448,30 @@ function cacheWrite(key, value, now, stale) {
 }
 
 var SETTINGS_REV_KEY = 'gh.settingsRev';
+var settingsRevLocal = 0;  // same-instance fence when the stored write is refused
 
 /** Settings generation shared across plugin instances: a save in any instance fences
  *  fetches another instance started under the old settings. */
 function settingsRevNow() {
   try {
     var rev = parseInt(localStorage.getItem(SETTINGS_REV_KEY), 10);
-    return rev > 0 ? rev : 0;
+    return Math.max(rev > 0 ? rev : 0, settingsRevLocal);
   } catch (e) {
-    return 0;
+    return settingsRevLocal;
   }
 }
 
 function cacheWriteUnlessNewer(key, value, now, stale, rev) {
-  if (rev !== undefined && rev !== settingsRevNow()) return;
+  if (rev !== undefined && rev !== settingsRevNow()) return 'rev';
   try {
     var existing = JSON.parse(localStorage.getItem(key));
     if (existing && existing.value && typeof existing.value.updatedAtMs === 'number' &&
         existing.value.updatedAtMs > now) {
-      return;
+      return 'newer';
     }
   } catch (e) { /* no usable cache entry; write ours */ }
   cacheWrite(key, value, now, stale);
+  return true;
 }
 
 function clearCache() {
@@ -535,6 +537,11 @@ function accountChanged(epoch) {
 
 async function secureItem(key) {
   return String((await withTimeout(Pebble.secureStorage.getItem(key), 5000)) || '').trim();
+}
+
+/** Bounded remove: a hung secure-storage delete must not poison lock queues. */
+async function secureRemove(key) {
+  return withTimeout(Pebble.secureStorage.removeItem(key), 5000);
 }
 
 function shouldRefresh(expiresAt, now) {
@@ -618,12 +625,12 @@ async function writeTokenBundle(epoch, bundle) {
 
 /** One epoch's bundle, never another's: a late writer stays on the key it captured. */
 async function removeTokenBundle(epoch) {
-  try { await Pebble.secureStorage.removeItem(tokenKey(epoch)); } catch (e) {}
+  try { await secureRemove(tokenKey(epoch)); } catch (e) {}
 }
 
 async function removeLegacyTokens() {
-  try { await Pebble.secureStorage.removeItem(LEGACY_BROKER_KEY); } catch (e) {}
-  try { await Pebble.secureStorage.removeItem(LEGACY_TOKEN_KEY); } catch (e) {}
+  try { await secureRemove(LEGACY_BROKER_KEY); } catch (e) {}
+  try { await secureRemove(LEGACY_TOKEN_KEY); } catch (e) {}
   try { localStorage.removeItem(LEGACY_EXPIRES_KEY); } catch (e) {}
 }
 
@@ -659,10 +666,12 @@ async function readTokenBundle(epoch) {
     if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
       return legacy;
     }
-    try { await writeTokenBundle(epoch, legacy); } catch (e) {}
-    // Both reads must have succeeded: after a partial read the legacy keys may still
-    // hold the only copy of the other credential, so they stay for the next attempt.
-    if (accessOk && brokerOk) {
+    var writeOk = false;
+    try { await writeTokenBundle(epoch, legacy); writeOk = true; } catch (e) {}
+    // Both reads must have succeeded and the write must have landed: after a partial
+    // read the legacy keys may still hold the only copy of the other credential, and
+    // after a failed write they are the only copy, so they stay for the next attempt.
+    if (accessOk && brokerOk && writeOk) {
       try { await removeLegacyTokens(); } catch (e) {}
     }
     return legacy;
@@ -672,9 +681,11 @@ async function readTokenBundle(epoch) {
 
 /** Put [bundle] at [epoch], or clear that key when it holds no credential.
  *  Resolves true only when the write (or clear) completed. */
-async function holdTokenBundle(epoch, bundle) {
+async function holdTokenBundle(epoch, bundle, skipIfMoved) {
   try {
     if (bundle && (bundle.accessToken || bundle.brokerRefresh)) {
+      var current = await readStoredBundle(epoch);
+      if (skipIfMoved && bundleMoved(current, bundle)) return false;
       await writeTokenBundle(epoch, bundle);
     } else {
       await removeTokenBundle(epoch);
@@ -828,7 +839,7 @@ async function releaseBundleLock(epoch, owner) {
   try {
     var held = await readBundleLock(epoch);
     if (held && held.owner === owner) {
-      await Pebble.secureStorage.removeItem(bundleLockKey(epoch));
+      await secureRemove(bundleLockKey(epoch));
     }
   } catch (e) {}
 }
@@ -2113,12 +2124,18 @@ function cachedForecastRows() {
   var dates = null;
   try { dates = JSON.parse(datesRaw); } catch (e) {}
   if (!Array.isArray(dates) || dates.length !== 7 || dates[6] !== localDate(Date.now())) return null;
+  var lastDate = new Date(dates[6] + 'T12:00:00');
+  for (var di = 0; di < 7; di += 1) {
+    var want = new Date(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate() - (6 - di));
+    if (dates[di] !== localDate(want.getTime())) return null;
+  }
   if (typeof raw !== 'string' || raw.length < 92 || raw.length % 2 !== 0) return null;
   if (parseInt(raw.slice(0, 2), 16) !== WATCH_BLOB_VERSION) return null;
   var body = [];
   for (var b = 0; b + 1 < raw.length; b += 2) body.push(parseInt(raw.slice(b, b + 2), 16));
   var storedCrc = body[body.length - 2] | (body[body.length - 1] << 8);
   if (blobCrc16(body.slice(0, -2)) !== storedCrc) return null;
+  if (body[1] > 19 || body.length !== 2 + body[1] * 10 + 44) return null;
   var tail = raw.slice(-88, -4);
   if (!/^[0-9a-fA-F]+$/.test(tail)) return null;
   var rows = [];
@@ -2456,7 +2473,15 @@ if (typeof Pebble !== 'undefined') {
       var properties = buildProperties(summary.values, stepGoal(), summary.stale ? 'stale' : 'ok',
         now, settings.activeHoursGoal, units);
       // Partial summaries are cached too, so a manual refresh is not repeated per cycle.
-      cacheWriteUnlessNewer(key, { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
+      var wrote = cacheWriteUnlessNewer(key, { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
+      if (wrote === 'newer') {
+        var cached = getCached(key, now, false);
+        if (cached) {
+          respond.data(envelope(buildProperties(cached.value.values, stepGoal(),
+            cached.stale ? 'stale' : 'ok', now, settings.activeHoursGoal, units)));
+          return;
+        }
+      }
       respond.data(envelope(properties));
     } catch (error) {
       respond.error((error && error.code) || 'UNKNOWN');
@@ -2499,11 +2524,16 @@ if (typeof Pebble !== 'undefined') {
         return;
       }
       detectOnCore(settings, summary);
-      cacheWriteUnlessNewer(cacheKey(now, settings.heartDevice),
+      var wroteAction = cacheWriteUnlessNewer(cacheKey(now, settings.heartDevice),
         { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
+      var answerValues = summary.values;
+      if (wroteAction === 'newer') {
+        var cachedAction = getCached(cacheKey(now, settings.heartDevice), now, false);
+        if (cachedAction) answerValues = cachedAction.value.values;
+      }
       // Subscribers get the new readings now rather than at their next interval.
       Pebble.refreshSources([SOURCE]);
-      respond.ok({ text: summaryText(summary.values), refreshed: [SOURCE] });
+      respond.ok({ text: summaryText(answerValues), refreshed: [SOURCE] });
     } catch (error) {
       respond.error((error && error.code) || 'UNKNOWN', 'Google Health refresh failed.');
     }
@@ -2569,7 +2599,7 @@ if (typeof Pebble !== 'undefined') {
         // every request that the account is in the middle of changing.
         bumpAccountEpoch();
         var claimedEpoch = accountEpoch();
-        await holdTokenBundle(claimedEpoch, priorBundle);
+        await holdTokenBundle(claimedEpoch, priorBundle, true);
         var switchEpoch = 0;
         try {
           // The authorize waits on the user, so it runs outside the lock (bounded at 120s):
@@ -2792,20 +2822,25 @@ if (typeof Pebble !== 'undefined') {
             // mid-write lands first and is then swept, while
             // a refresh that has not fenced in yet aborts instead of resurrecting it.
             var sweepEpoch = async function (sweepEpochNo) {
-              var bundle = await readTokenBundle(sweepEpochNo);
-              if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) return;
-              await withBundleLock(sweepEpochNo, async function (owner) {
-                // Re-read under the lock and delete only while it is still ours: a
-                // rotation that fenced in before us has landed by now and is swept;
-                // one that takes over after we lose ownership fences out on its own.
-                var current = await readTokenBundle(sweepEpochNo);
-                if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return;
-                if (!owner || !(await lockStillHeld(sweepEpochNo, owner))) { sweepIncomplete = true; return; }
-                await removeTokenBundle(sweepEpochNo);
-                await Pebble.secureStorage.removeItem(bundleLockKey(sweepEpochNo));
-              });
+              try {
+                var bundle = await readTokenBundle(sweepEpochNo);
+                if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) return;
+                await withBundleLock(sweepEpochNo, async function (owner) {
+                  // Re-read under the lock and delete only while it is still ours: a
+                  // rotation that fenced in before us has landed by now and is swept;
+                  // one that takes over after we lose ownership fences out on its own.
+                  var current = await readTokenBundle(sweepEpochNo);
+                  if (!current.accessToken && !current.brokerRefresh && !current.customRefreshToken) return;
+                  if (!owner || !(await lockStillHeld(sweepEpochNo, owner))) { sweepIncomplete = true; return; }
+                  await removeTokenBundle(sweepEpochNo);
+                  var after = await readTokenBundle(sweepEpochNo);
+                  if (after.accessToken || after.brokerRefresh || after.customRefreshToken) sweepIncomplete = true;
+                  try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
+                });
+              } catch (e) { sweepIncomplete = true; }
             };
-            for (var epoch = 0; epoch <= accountEpoch(); epoch += 1) await sweepEpoch(epoch);
+            var firstSweepBound = accountEpoch();
+            for (var epoch = 0; epoch <= firstSweepBound; epoch += 1) await sweepEpoch(epoch);
             await removeLegacyTokens();
             // Same second bump as connect: a request that started while the switch was in
             // flight must fail its final check, not answer the old account's readings.
@@ -2867,7 +2902,7 @@ if (typeof Pebble !== 'undefined') {
         // Only a change to what the plugin fetches needs the cache dropped; a display-only
         // setting must not cost a fresh API round.
         if (needsRefetch(before, saved)) clearCache();
-        try { localStorage.setItem(SETTINGS_REV_KEY, String(settingsRevNow() + 1)); } catch (e) { clearCache(); }
+        try { localStorage.setItem(SETTINGS_REV_KEY, String(settingsRevNow() + 1)); } catch (e) { settingsRevLocal = settingsRevNow() + 1; clearCache(); }
         // Display-only changes still have to reach the watch now, not in 300 seconds.
         Pebble.refreshSources([SOURCE]);
         respond({ ok: true, settings: saved });
