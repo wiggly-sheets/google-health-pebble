@@ -450,6 +450,8 @@
           selectEl.dispatchEvent(new Event('change'));
           syncDropdown(selectEl, panelEl, labelEl);
           closeDropdowns();
+          var ddlBtn = panelEl.parentNode ? panelEl.parentNode.querySelector('.dropdown-btn') : null;
+          if (ddlBtn) ddlBtn.focus();
         });
         panelEl.appendChild(item);
       })(selectEl.options[i]);
@@ -1636,7 +1638,6 @@
     connectBtn.textContent = 'Waiting for Google sign-in...';
     setState('Waiting for Google sign-in...', 'Finish signing in with Google in your browser.');
 
-    clearTimeout(disconnectClearTimer);
     send({ type: 'connect' }, 900000).then(function (reply) {
       var wasPending = connectPending;
       connectPending = false;
@@ -1657,6 +1658,7 @@
           if (reply.connected !== true) { connectError = 'Sign-in did not complete.'; lastDetail = connectError; setState('Error', connectError); }
           // Only a reply that says the account is connected drops the phone copy; the watch keeps
           // drawing what it has until fresh data arrives.
+          if (connectSucceeded(reply)) clearTimeout(disconnectClearTimer);
           if (connectSucceeded(reply)) requestCacheClear('connect', connectStart);
         }
       } else {
@@ -1701,7 +1703,6 @@
     connectCustomBtn.disabled = true;
     connectCustomBtn.textContent = 'Checking credentials...';
     setState('Connecting...', 'Checking your custom OAuth client with Google.');
-    clearTimeout(disconnectClearTimer);
     send({ type: 'connectCustom', clientId: clientId, clientSecret: clientSecret,
       refreshToken: refreshToken }, 180000).then(function (reply) {
       var wasPendingCustom = connectPending;
@@ -1724,7 +1725,8 @@
           render(reply);
           if (reply.connected === true) requestWorkouts();
           if (reply.connected !== true) { connectError = 'Custom connect did not complete.'; lastDetail = connectError; setState('Error', connectError); }
-          if (connectSucceeded(reply)) requestCacheClear('connect', Date.now());
+          if (connectSucceeded(reply)) clearTimeout(disconnectClearTimer);
+        if (connectSucceeded(reply)) requestCacheClear('connect', Date.now());
         }
       } else {
         replied = true;

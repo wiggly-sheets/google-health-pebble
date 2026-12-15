@@ -2010,6 +2010,7 @@ async function loadSummary(token, now, settings, epoch) {
   // False when a core request answered without a body: a refusal or a failure.
   var coreOk = true;
   var refusedCore = 0;
+  var ranCore = 0;
   // Metrics whose request failed for a transient reason prove nothing about availability.
   var pending = {};
   var auth = false;
@@ -2021,6 +2022,7 @@ async function loadSummary(token, now, settings, epoch) {
     if (!result || result.status === 'skipped') {
       return null;
     }
+    if (index < CORE) ranCore += 1;
     var value = result.status === 'fulfilled' ? result.value : null;
     // A refusal is final for that reading: unavailable here, never an auth abort, never stale.
     // An optional 401 is a refusal of that metric too, so the core summary still answers.
@@ -2061,7 +2063,7 @@ async function loadSummary(token, now, settings, epoch) {
   if (!answered) {
     // A refused core is the server saying no, which is not the blocked-fetch permission
     // error: only that one asks the user to allow Internet for the app.
-    throw { code: refusedCore >= CORE ? 'UNKNOWN' : (code || errorCodeFor(status)) };
+    throw { code: ranCore > 0 && refusedCore >= ranCore ? 'UNKNOWN' : (code || errorCodeFor(status)) };
   }
 
   // Device names are a union of what the watch has seen. An empty heart result refreshes
@@ -2747,15 +2749,15 @@ if (typeof Pebble !== 'undefined') {
             } catch (e) {}
             // Best-effort cleanup of the epochs this switch superseded, never of switchEpoch.
             if (priorEpoch !== switchEpoch) {
-              await withBundleLock(priorEpoch, async function () {
+              await withBundleLock(priorEpoch, async function (owner) {
                 var curPrior = await readStoredBundleRaw(priorEpoch);
-                if (!bundleMoved(curPrior, priorBundle)) await removeTokenBundle(priorEpoch);
+                if (owner && await lockStillHeld(priorEpoch, owner) && !bundleMoved(curPrior, priorBundle)) await removeTokenBundle(priorEpoch);
               });
             }
             if (claimedEpoch !== switchEpoch) {
-              await withBundleLock(claimedEpoch, async function () {
+              await withBundleLock(claimedEpoch, async function (owner) {
                 var curClaimed = await readStoredBundleRaw(claimedEpoch);
-                if (!bundleMoved(curClaimed, priorBundle)) await removeTokenBundle(claimedEpoch);
+                if (owner && await lockStillHeld(claimedEpoch, owner) && !bundleMoved(curClaimed, priorBundle)) await removeTokenBundle(claimedEpoch);
               });
             }
             await removeLegacyTokens();
@@ -2927,9 +2929,9 @@ if (typeof Pebble !== 'undefined') {
             } catch (e) {}
             if (claimedEpoch !== customEpoch) {
               try {
-                await withBundleLock(claimedEpoch, async function () {
+                await withBundleLock(claimedEpoch, async function (owner) {
                   var curCustom = await readStoredBundleRaw(claimedEpoch);
-                  if (!bundleMoved(curCustom, existing)) await removeTokenBundle(claimedEpoch);
+                  if (owner && await lockStillHeld(claimedEpoch, owner) && !bundleMoved(curCustom, existing)) await removeTokenBundle(claimedEpoch);
                 });
               } catch (e) {}
             }
@@ -2981,8 +2983,10 @@ if (typeof Pebble !== 'undefined') {
                 var bundle = await readStoredBundleRaw(sweepEpochNo);
                 if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) {
                   var emptyLock = null;
-                  try { emptyLock = await readBundleLock(sweepEpochNo); } catch (e) { emptyLock = { owner: 'unreadable' }; }
-                  if (!emptyLock || !(emptyLock.expiresAt > Date.now())) {
+                  var emptyLockUnreadable = false;
+                  try { emptyLock = await readBundleLock(sweepEpochNo); } catch (e) { emptyLockUnreadable = true; }
+                  if (emptyLockUnreadable) sweepIncomplete = true;
+                  if (!emptyLockUnreadable && (!emptyLock || !(emptyLock.expiresAt > Date.now()))) {
                     try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
                   }
                   return;
