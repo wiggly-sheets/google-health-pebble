@@ -1686,6 +1686,12 @@ test('pkjs: C dispatch binds enum indices to their meanings', () => {
   const leco = ui.indexOf('FONT_KEY_LECO_32');
   assert.ok(font1 >= 0 && font1 < font2 && font2 < leco, 'font dispatch order 1 Bitham, 2 Roboto, fallthrough LECO (0)');
   assert.match(ui, /s_text == 0/);
+  assert.match(ui, /s_text == 2/);
+  assert.match(ui, /FONT_KEY_BITHAM_42_MEDIUM_NUMBERS/);
+  assert.match(ui, /FONT_KEY_ROBOTO_BOLD_SUBSET_49/);
+  assert.match(ui, /FONT_KEY_LECO_42_NUMBERS/);
+  assert.match(ui, /bool horizontal = summary->swipe == 0 \|\| summary->swipe == 2;/);
+  assert.match(ui, /bool vertical = summary->swipe == 1 \|\| summary->swipe == 2;/);
 });
 
 test('pkjs: the non-Aplite error replay fits the 1024-byte inbox', () => {

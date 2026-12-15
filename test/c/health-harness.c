@@ -86,6 +86,7 @@ void app_message_register_outbox_failed(AppMessageOutboxFailedCallback callback)
   g_outbox_failed = callback;
 }
 
+static AppMessageInboxDroppedCallback g_inbox_dropped;
 void app_message_deregister_callbacks(void) {
   g_inbox = NULL;
   g_outbox_failed = NULL;
@@ -238,7 +239,6 @@ static void fm_str_raw(const uint32_t key, char *value, const uint16_t length) {
   tuple_count++;
 }
 
-static AppMessageInboxDroppedCallback g_inbox_dropped;
 void app_message_register_inbox_dropped(AppMessageInboxDroppedCallback callback) {
   g_inbox_dropped = callback;
 }
@@ -832,15 +832,6 @@ int main(void) {
     CHECK(storage_load(&stored));
     CHECK(stored.steps == 4322);
   }
-  {
-    const uint8_t before0 = s_summary.heart_series[0];
-    uint8_t series[24];
-    memset(series, 200, sizeof(series));
-    fm_reset();
-    fm_bytes(MESSAGE_KEY_HeartSeries, series, sizeof(series));
-    deliver();
-    CHECK(s_summary.heart_series[0] == before0);
-  }
   /* A dropped inbox message surfaces as an error, never silently. */
   CHECK(g_inbox_dropped != NULL);
   g_inbox_dropped(APP_MSG_BUFFER_OVERFLOW, NULL);
@@ -856,6 +847,15 @@ int main(void) {
     fm_int(MESSAGE_KEY_Steps, 4242);
     deliver();
     CHECK(health_summary()->steps == before_steps);
+  }
+  {
+    const uint8_t before0 = s_summary.heart_series[0];
+    uint8_t series[24];
+    memset(series, 200, sizeof(series));
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_HeartSeries, series, sizeof(series));
+    deliver();
+    CHECK(s_summary.heart_series[0] == before0);
   }
 
   {
