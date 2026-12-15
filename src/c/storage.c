@@ -354,7 +354,11 @@ bool workout_decode_record(const uint8_t *record, WorkoutSession *out) {
   if (!record || !out) return false;
   out->type = record[0];
   out->dayOffset = record[1] < WORKOUT_DAYS ? record[1] : 0;
-  out->startMin = (uint16_t)(record[2] | (record[3] << 8));
+  {
+    uint16_t start_min = (uint16_t)(record[2] | (record[3] << 8));
+    out->startMin = start_min <= 1439 ? start_min : 0;  // blob_valid rejects >1439 today;
+                                                       // clamp anyway so 24:00 cannot print
+  }
   out->durationMin = (uint16_t)(record[4] * 5);
   out->metres = (record[5] | (record[6] << 8)) * 10;
   out->kcal = (uint16_t)(record[7] | (record[8] << 8));
