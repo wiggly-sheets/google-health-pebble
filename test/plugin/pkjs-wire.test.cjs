@@ -1807,6 +1807,8 @@ test('watch C maps page letters, row letters and battery words in the pinned ord
   assert.deepStrictEqual(words.split(',').map((s) => s.trim()).filter(Boolean), ['""', '"High"', '"Medium"', '"Low"', '"Empty"', '"Reconnect"']);
   const rowCases = [...ui.matchAll(/case '([A-Z])': \{/g)].map((m) => m[1]);
   assert.deepStrictEqual(rowCases, ['S', 'L', 'H', 'A', 'U']);
+  assert.match(ui, /static void tick_handler[\s\S]{0,120}health_retry_save\(\);[\s\S]{0,120}ui_redraw\(\)/);
+  assert.match(ui, /tick_timer_service_subscribe\(MINUTE_UNIT, tick_handler\);/);
   // Row bodies: each case reads its own summary field, so swapping bodies fails here.
   const rowFields = { S: 'summary->steps', L: 'summary->sleep_minutes', H: 'summary->latest_heart_rate', A: 'summary->active_minutes', U: 'summary->active_hours' };
   for (const letter of Object.keys(rowFields)) {

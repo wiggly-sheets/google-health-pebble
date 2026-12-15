@@ -683,7 +683,7 @@ static void check_blob(void) {
   CHECK(workout_count() == 0);
 
   /* Persist-write failure: apply reports true (valid, copied) but the RAM copy
-   * is kept dirty and retried; the tick path persists it. */
+   * is kept dirty and retried; the retry path persists it. */
   g_fail_workout_write = true;
   CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
   CHECK(workout_count() == 2);
@@ -718,6 +718,7 @@ static void check_blob(void) {
     CHECK(workout_apply(blob1, (uint16_t)sizeof(blob1)));
     (void)storage_scratch();
     CHECK(s_blob_shadowed);
+    CHECK(workout_count() == 1);  /* blob_ensure restores the shadow copy */
     g_fail_workout_write = false;
     workout_retry_save();  /* shadow branch: persist from the shadow buffer */
     CHECK(!s_blob_shadowed && !s_blob_dirty);

@@ -34,7 +34,7 @@ Files, in order:
    bump `METRIC_COUNT` (`health.c` masks the incoming EnabledMask to METRIC_COUNT bits; `enabled_mask` itself is a fixed `uint16_t`, so a 17th metric also needs the field widened or its bit truncates away)), and
    bump `STORE_VERSION`. Then add the field to the `FIELDS[]` table in `src/c/storage.c`
    (the table `checksum_of()` iterates), or the new field is stored but never validated.
-   A numeric field also needs a clamp in `storage_sanitize()`: int16 fields get a row in the `CLAMP16_FIELDS` table (a static const array in storage.c, not a macro), except `calories` (int16_t, clamped directly via `clamped()`) and `skin_temp`/`skin_temp_delta`, which clamp manually with their sentinel rules; int32 fields (`steps`, `step_goal`, `updated_at`, `distance_m`, `weight_g`, `battery_sync`) go through `clamped()` directly; int8 fields use the `CLAMP8` macro (`sleep_efficiency`, `active_hours`), except `battery_level` (direct `clamped()` cast) and `active_hours_goal` (manual 1..24 range check falling back to the default). EnabledMask holds the metric bits in a fixed `uint16_t` masked to `METRIC_COUNT` bits. And
+   A numeric field also needs a clamp in `storage_sanitize()`: int16 fields get a row in the `CLAMP16_FIELDS` table (a static const array in storage.c, not a macro), except `calories` (int16_t, clamped directly via `clamped()`) and `skin_temp`/`skin_temp_delta`, which clamp manually with their sentinel rules; int32 fields (`steps`, `step_goal`, `updated_at`, `distance_m`, `weight_g`, `battery_sync`) go through `clamped()` directly (`series_day` is int32 too but clamps manually against the day range); int8 fields use the `CLAMP8` macro (`sleep_efficiency`, `active_hours`), except `battery_level` (direct `clamped()` cast) and `active_hours_goal` (manual 1..24 range check falling back to the default). EnabledMask holds the metric bits in a fixed `uint16_t` masked to `METRIC_COUNT` bits. And
    the storage harness `EXPECTED` list and count must gain the field.
 5. `src/c/health.c` — set the sentinel in `reset_summary()`, and add an `inbox_received()`
    branch that accepts only its valid range and leaves the stored value alone otherwise.
@@ -122,7 +122,9 @@ Pitfalls:
 - `gh.settings` is shared through `localStorage`, so the plugin's normaliser is the contract,
   not a copy.
 - Overview rows are a setting of their own: a letter string such as `SLHAUF`, normalised in the
-  plugin and the config page and validated in `overview_rows_on()` and `draw_overview()`. The
+  plugin and the config page and validated by `storage_valid_overview_rows()` in storage.c
+  (called from sanitize and health.c); `overview_rows_on()` only filters gated letters when
+  drawing. The
   battery page and the overview rows both ship in 1.0.0, so a new install gets `OTSHBW` and
   `SLHAUF` without a migration.
 

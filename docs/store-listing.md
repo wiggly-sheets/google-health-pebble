@@ -55,8 +55,8 @@ all with read-only scopes.
   the signed-in account's email address (shown in settings).
 - The latest summary is cached on the phone and on the watch so it can be shown offline.
   Older cached days are removed automatically.
-- The only third party involved is the Pebble OAuth broker, used for sign-in. No health data is
-  sent anywhere else.
+- In managed mode the only third party involved is the Pebble OAuth broker, used for sign-in;
+  in custom mode there is no broker. No health data is sent anywhere else.
 - Disconnecting in settings clears the tokens and the cached summary. Secure storage can outlive
   an app reinstall, so also remove access at myaccount.google.com/permissions.
 - To revoke access, disconnect in settings and remove access at myaccount.google.com/permissions.
