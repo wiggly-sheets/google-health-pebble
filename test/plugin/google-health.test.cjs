@@ -1169,6 +1169,53 @@ test('watch blob: a failed forecast fetch reuses the stored forecast rows', asyn
   }
 });
 
+test('watch blob: corrupted stored forecasts are not reused', async () => {
+  const storage = fakeStorage();
+  global.localStorage = storage;
+  const now = new Date();
+  const seeded = health.parseForecast([null, null, null], now);
+  seeded[6].steps = 4321;
+  seeded[6].activeMinutes = 33;
+  seeded[6].avgHr = 58;
+  const good = health.packWatchBlob([], seeded, now);
+  const dates = seeded.map((row) => row.date);
+  const zeros = seeded.map(() => ({ steps: 0, activeMinutes: 0, avgHr: 0 }));
+  const run = async () => {
+    mockApi((url) => String(url).includes('dailyRollUp') ? 500 : 0, null);
+    try {
+      const summary = await health.loadSummary('token', now.getTime(), health.normalizeSettings({}));
+      return summary.values.forecast.map((r) =>
+        ({ steps: r.steps || 0, activeMinutes: r.activeMinutes || 0, avgHr: r.avgHr || 0 }));
+    } finally {
+      clearApi();
+    }
+  };
+  const gap = dates.slice();
+  gap[3] = gap[4];
+  storage.setItem('gh.watchBlob', good);
+  storage.setItem('gh.watchBlobDates', JSON.stringify(gap));
+  assert.deepStrictEqual(await run(), zeros, 'gapped dates are not reused');
+  global.localStorage = storage;
+  storage.setItem('gh.watchBlobDates', JSON.stringify(dates));
+  const badCrc = good.slice(0, -2) + (good.slice(-2) === 'ff' ? '00' : 'ff');
+  storage.setItem('gh.watchBlob', badCrc);
+  assert.deepStrictEqual(await run(), zeros, 'bad CRC is not reused');
+  const crcOf = (arr) => {
+    let crc = 0xFFFF;
+    for (const b of arr) {
+      crc ^= b << 8;
+      for (let bit = 0; bit < 8; bit++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+    }
+    return crc;
+  };
+  const body = [4, 20, ...new Array(200).fill(0), ...new Array(42).fill(0)];
+  const c = crcOf(body);
+  global.localStorage = storage;
+  storage.setItem('gh.watchBlob',
+    Buffer.from([...body, c & 0xff, (c >> 8) & 0xff]).toString('hex'));
+  assert.deepStrictEqual(await run(), zeros, 'count 20 is not reused');
+});
+
 test('loadSummary: on Aplite the battery request is skipped and the forecast still runs', async () => {
   const urls = [];
   global.localStorage = fakeStorage();

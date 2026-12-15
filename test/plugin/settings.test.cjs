@@ -2954,11 +2954,14 @@ test('account: a connect whose authorize lands after a disconnect saves nothing'
   const items = new Map([['gh.accessToken', 'old-token'], ['gh.brokerRefresh', 'old-broker']]);
   let releaseAuthorize;
   const gate = new Promise((resolve) => { releaseAuthorize = resolve; });
+  let authorizeEntered;
+  const entered = new Promise((resolve) => { authorizeEntered = resolve; });
   const handlers = {
     items,
     refreshes: 0,
     oauth: {
       authorize: async () => {
+        authorizeEntered();
         await gate;
         return { access_token: 'abandoned-token' };
       },
@@ -2970,7 +2973,10 @@ test('account: a connect whose authorize lands after a disconnect saves nothing'
     loadPlugin(handlers);
     let connected = null;
     const connecting = handlers.config({ type: 'connect' }, (value) => { connected = value; });
-    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    // Wait until the connect has claimed its epoch and reached the authorize gate:
+    // a fixed tick can fire first under load, letting the disconnect land before the
+    // claim, after which the late connect legitimately claims the live epoch.
+    await entered;
 
     let disconnected = null;
     await handlers.config({ type: 'disconnect' }, (value) => { disconnected = value; });
@@ -3018,6 +3024,8 @@ test('account: a failed connect does not rewind an epoch another switch moved', 
   try {
     const before = health.accountEpoch();
     loadPlugin(handlers);
+    // Drain floating work from earlier tests so its token writes cannot land here.
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
     let reply = null;
     const connecting = handlers.config({ type: 'connect' }, (value) => { reply = value; });
     await new Promise((resolve) => { setTimeout(resolve, 0); });

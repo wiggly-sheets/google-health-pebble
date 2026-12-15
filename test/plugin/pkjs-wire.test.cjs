@@ -1685,6 +1685,8 @@ test('pkjs: C dispatch binds enum indices to their meanings', () => {
   const font2 = ui.indexOf('s_font == 2');
   const leco = ui.indexOf('FONT_KEY_LECO_32');
   assert.ok(font1 >= 0 && font1 < font2 && font2 < leco, 'font dispatch order 1 Bitham, 2 Roboto, fallthrough LECO (0)');
+  assert.match(ui, /s_font == 1[\s\S]{0,400}FONT_KEY_BITHAM_42_MEDIUM_NUMBERS/);
+  assert.match(ui, /s_font == 2[\s\S]{0,400}FONT_KEY_ROBOTO_BOLD_SUBSET_49/);
   assert.match(ui, /s_text == 0/);
   assert.match(ui, /s_text == 2/);
   assert.match(ui, /FONT_KEY_BITHAM_42_MEDIUM_NUMBERS/);
@@ -1711,7 +1713,7 @@ test('pkjs: the non-Aplite error replay fits the 1024-byte inbox', () => {
 });
 
 test('pkjs: the worst-case error replay fits both inboxes', () => {
-  const blob = blobHex([4, 19, ...new Array(190).fill(1), ...new Array(42).fill(2), 0, 0]);
+  const blob = blobHex(withCrc([4, 19, ...new Array(190).fill(1), ...new Array(42).fill(2)]));
   const payloadData = { ...FULL,
     source: { shortText: { text: 's'.repeat(20) } },
     resting_source: { shortText: { text: 'r'.repeat(20) } },

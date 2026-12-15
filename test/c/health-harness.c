@@ -124,10 +124,12 @@ bool dict_write_int(DictionaryIterator *iter, const uint32_t key, const void *va
   return true;
 }
 
+static bool g_fail_timer;
 static uint32_t g_timer_timeout;
 static int g_timer_registers;
 static int g_timer_cancels;
 AppTimer *app_timer_register(const uint32_t timeout_ms, AppTimerCallback callback, void *context) {
+  if (g_fail_timer) return NULL;
   static int token;
   g_timer_timeout = timeout_ms;
   g_timer_registers += 1;
@@ -773,11 +775,15 @@ int main(void) {
     health_refresh();
     CHECK(g_timer_timeout == 30000);
     CHECK(g_timer_registers >= 1);
+    g_fail_timer = true;
+    health_refresh();
+    CHECK(!health_is_updating());
+    g_fail_timer = false;
     fm_reset();
     fm_int(MESSAGE_KEY_Steps, 4243);
     deliver();
     CHECK(g_timer_cancels >= 1);
-    uint8_t wblob[56];
+    uint8_t wblob[46];
     memset(wblob, 0, sizeof(wblob));
     wblob[0] = WORKOUT_VERSION;
     wblob[44] = 233; wblob[45] = 149;  // CRC16 over the 44 preceding bytes

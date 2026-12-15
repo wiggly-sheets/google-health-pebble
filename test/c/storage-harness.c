@@ -505,6 +505,12 @@ static void check_blob(void) {
     memcpy(torn, blob, sizeof(blob));
     torn[sizeof(torn) - 1] ^= 0xFF;
     CHECK(!workout_apply(torn, (uint16_t)sizeof(torn)));  // flipped CRC byte
+    {
+      uint8_t padded[67];
+      memcpy(padded, blob, 66);
+      padded[66] = 0;
+      CHECK(!workout_apply(padded, (uint16_t)sizeof(padded)));  // trailing byte past the CRC
+    }
     memcpy(torn, blob, sizeof(blob));
     torn[WORKOUT_HEADER_BYTES + 1] = WORKOUT_DAYS;
     crc = 0xFFFF;
@@ -610,11 +616,12 @@ static void check_blob(void) {
   workout_load();  // rejects above were not persisted either
   CHECK(workout_count() == 2);
 
-  // Trailing bytes past the counted layout are accepted and ignored.
+  // Trailing bytes past the counted layout are rejected: the CRC covers the
+  // counted layout only, so a padded tail would slip past it unchecked.
   uint8_t padded[sizeof(blob) + 5];
   memcpy(padded, blob, sizeof(blob));
   memset(padded + sizeof(blob), 0xAB, 5);
-  CHECK(workout_apply(padded, (uint16_t)sizeof(padded)));
+  CHECK(!workout_apply(padded, (uint16_t)sizeof(padded)));
   CHECK(workout_count() == 2);
 
   // Corrupt persisted bytes are dropped on load, not half-read. Taking the
