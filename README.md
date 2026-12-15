@@ -8,8 +8,8 @@ Architecture, glossary, and extension recipes are in [docs/architecture.md](docs
 
 Six pages: Overview always first, then Today, Sleep, Heart, Battery, and Workouts can each be turned on or off and reordered.
 
-- **Overview** — six configurable rows: Steps (with distance when distance is enabled), Sleep, Heart, Active minutes, Active hours, and Floors. Choose which rows appear and in what order in settings. The progress bar follows the Steps row only.
-- **Today** — steps against your goal with a progress bar, plus distance, floors, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout).
+- **Overview** — six configurable rows: Steps (with distance when distance is enabled), Sleep, Heart, Active minutes, Active hours, and Floors. Choose which rows appear and in what order in settings. The progress bar follows the Steps row only (distance and the bar are not on Classic Pebble).
+- **Today** — steps against your goal with a progress bar, plus distance, floors, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout; no progress bar on Classic Pebble).
 - **Sleep** — duration and efficiency, a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, and skin temperature.
 - **Heart** — latest heart rate as one line, such as `72 bpm`, plus a line of today's hourly average heart rate. Hours with no reading leave a gap. Resting heart rate, heart-rate variability, weight and VO2 max sit below when enabled.
 - **Workouts** — this week's total workout time and count, plus the latest session with its type, length, distance, and calories. Select opens the full session list, and Select again opens one session's time, distance, calories, and average heart rate (no average heart rate on Classic Pebble). Hold Select on any page for the seven-day forecast: steps, active minutes, and average heart rate per day, newest at the bottom.

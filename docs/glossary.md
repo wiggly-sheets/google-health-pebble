@@ -59,7 +59,7 @@ draws it as a MTWTFSS strip.
 
 **flexible binary** — One binary that adapts to several platforms at launch (colour, touch).
 This app ships one binary per platform instead, so `pebble doctor` flexible-binary advisories
-are expected; `pebble-doctor: ignore` comments cover 10 of the 28 `PBL_PLATFORM_APLITE` sites (the rest
+are expected; `pebble-doctor: ignore` comments cover 11 of the 29 `PBL_PLATFORM_APLITE` sites (the rest
 are in `src/c/ui.c` and `src/c/workouts.c`).
 
 **heartbeat flag** — Bit 8 of `Flags`. Set when the heartbeat animation is on, which is the
@@ -134,7 +134,7 @@ paired-devices request return 403, which the plugin reports as `Reconnect`.
 a degree Celsius. The delta is the useful value, so the watch shows both.
 
 **sleep stages** — LIGHT, DEEP, REM and AWAKE minutes from `sleep.summary.stagesSummary`. The
-watch draws them as filled, hatched, outlined and empty segments.
+watch draws them as filled, hatched (solid on Classic Pebble), outlined and empty segments.
 
 **source** — A named data feed a plugin publishes: category, item, declared properties, and a
 refresh interval. Here `googlehealth/summary`, refresh 300 s.
