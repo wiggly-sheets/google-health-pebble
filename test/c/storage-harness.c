@@ -566,6 +566,17 @@ static void check_blob(void) {
     CHECK(!workout_forecast_row(7, &steps, &active, &hr));
   CHECK(!workout_session_decode(0, NULL));
   CHECK(!workout_session_decode(99, &decoded));
+  {
+    uint8_t raw_record[10] = {1, 9, 0xDC, 0x05, 3, 1, 0, 42, 0, 88};  // day 9, startMin 1500
+    WorkoutSession clamped;
+    CHECK(workout_decode_record(raw_record, &clamped));
+    CHECK(clamped.dayOffset == 0);
+    CHECK(clamped.startMin == 0);
+    WorkoutSession sentinel;
+    memset(&sentinel, 0xA5, sizeof(sentinel));
+    CHECK(!workout_decode_record(NULL, &sentinel));
+    CHECK(sentinel.type == 0xA5 && sentinel.startMin == 0xA5A5);  // untouched: no memset in decode
+  }
   blob[3] = 9;  // out-of-week day byte: the whole blob is rejected at apply
   CHECK(!workout_apply(blob, (uint16_t)sizeof(blob)));
   CHECK(workout_session_decode(0, &decoded));
