@@ -30,6 +30,7 @@ static int s_page;
 // Page transitions slide the whole page, like the stock menu, on every platform except
 // Aplite, which has no room for the second layer and draws the new page at once.
 // One-shot, 240 ms total, only when the user changes page.
+#if PAGE_ANIMATION
 #define TRANSITION_STEP_MS 30
 static AppTimer *s_transition_timer;
 static Layer *s_next_layer;
@@ -38,14 +39,17 @@ static bool s_transition_active;
 static bool s_transition_horizontal;
 static int s_transition_dir;  // +1 next, -1 previous
 static int s_transition_frame;
+#endif
 
 // Heart icon pulse: one short frame per beat, timed from the displayed BPM. Only runs while the
 // Heart page is visible.
+#if CAP_HEARTBEAT
 #define BEAT_FRAME_MS 110
 static bool s_beat_big;
 static bool s_in_beat_callback;
 static int s_beat_bpm;
 static AppTimer *s_beat_timer;
+#endif
 
 // Colours are derived at draw time from the stored theme and accent, so a settings change only
 // needs a redraw.
@@ -184,9 +188,11 @@ static bool show_battery(void) {
 }
 
 /** The heart pulse animates only when the setting is on; the static icon always draws. */
+#if CAP_HEARTBEAT
 static bool show_heartbeat(void) {
   return (health_summary()->flags & 8) != 0;
 }
+#endif
 
 // ---------------------------------------------------------------- text helpers
 
@@ -593,6 +599,8 @@ static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds, int page)
   }
 }
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 static void draw_progress(GContext *ctx, GRect bar, int percent) {
   graphics_context_set_stroke_color(ctx, s_ink);
   graphics_context_set_stroke_width(ctx, 1);
@@ -610,6 +618,8 @@ static void draw_progress(GContext *ctx, GRect bar, int percent) {
       ctx, GRect(bar.origin.x + inset, bar.origin.y + inset, filled, bar.size.h - inset * 2), 0,
       GCornerNone);
 }
+#endif
+#endif
 
 // ---------------------------------------------------------------- pages
 
@@ -1717,7 +1727,10 @@ static void draw_heart(GContext *ctx, Layout layout) {
     GFont unit_font = small_font(layout.big);
     int icon_base = layout.big ? 24 : 18;
     int icon_grow = layout.big ? 6 : 5;
-    int icon = icon_base + (s_beat_big ? icon_grow : 0);
+    int icon = icon_base;
+#if CAP_HEARTBEAT
+    icon += s_beat_big ? icon_grow : 0;
+#endif
     // Layout reserves the full-grown icon width always; the pulse animates inside
     // that fixed slot, so the figure and unit never shift with the beat.
 #if PBL_PLATFORM_APLITE
@@ -2093,7 +2106,11 @@ void ui_redraw(void) {
   // Settings can shrink the page order under s_page; reset before beat_sync reads it. Stamp the idle canvas too, or a later regrow would draw its stale index.
   if (s_page >= page_count()) {
     s_page = 0;
+#if PAGE_ANIMATION
     if (s_canvas && !s_transition_active) *(int *)layer_get_data(s_canvas) = s_page;
+#else
+    if (s_canvas) *(int *)layer_get_data(s_canvas) = s_page;
+#endif
   }
 #if CAP_HEARTBEAT
   if (!s_in_beat_callback) beat_sync();
@@ -2104,7 +2121,9 @@ void ui_redraw(void) {
     s_background_set = true;
   }
   if (s_canvas) layer_mark_dirty(s_canvas);
+#if PAGE_ANIMATION
   if (s_next_layer) layer_mark_dirty(s_next_layer);
+#endif
 }
 
 static void change_page(int delta, bool horizontal) {
@@ -2112,14 +2131,18 @@ static void change_page(int delta, bool horizontal) {
   if (count <= 1) return;
   overlay_reset();
   // Finish the current slide before starting another; a queued stack of slides feels broken.
+#if PAGE_ANIMATION
   if (s_transition_active) return;
+#endif
   int to = (s_page + delta) % count;
   if (to < 0) to += count;
   s_page = to;
+#if PAGE_ANIMATION
   if (health_has_data() && transition_start(horizontal, delta)) {
     ui_redraw();
     return;
   }
+#endif
   if (s_canvas) *(int *)layer_get_data(s_canvas) = s_page;
   ui_redraw();
 }

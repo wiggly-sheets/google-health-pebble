@@ -287,7 +287,7 @@ static bool blob_valid(const uint8_t *bytes, uint16_t length) {
   if (!bytes || length < blob_minimum() || length > WORKOUT_MAX ||
       bytes[0] != WORKOUT_VERSION ||
       WORKOUT_HEADER_BYTES + (uint16_t)bytes[1] * WORKOUT_RECORD_BYTES +
-                  WORKOUT_FORECAST_BYTES + WORKOUT_CHECKSUM_BYTES >
+                  WORKOUT_FORECAST_BYTES + WORKOUT_CHECKSUM_BYTES !=
               length) {
     return false;
   }

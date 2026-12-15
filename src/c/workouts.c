@@ -69,11 +69,13 @@ static int session_calories(const uint8_t *record) {
   return decoded.kcal;
 }
 
+#if !PBL_PLATFORM_APLITE
 static int session_hr(const uint8_t *record) {
   WorkoutSession decoded;
   workout_decode_record(record, &decoded);
   return decoded.avgHr;
 }
+#endif
 
 static void offset_label(int offset, bool short_form, char *out, size_t size) {
   if (offset <= 0) {
