@@ -427,6 +427,12 @@
 
   function syncDropdown(selectEl, panelEl, labelEl) {
     var hadFocus = panelEl.contains(document.activeElement);
+    var focusIdx = -1;
+    if (hadFocus) {
+      for (var fi = 0; fi < panelEl.children.length; fi++) {
+        if (panelEl.children[fi] === document.activeElement) { focusIdx = fi; break; }
+      }
+    }
     var selected = selectEl.options[selectEl.selectedIndex];
     labelEl.textContent = selected ? selected.textContent : '';
     panelEl.textContent = '';
@@ -449,8 +455,12 @@
       })(selectEl.options[i]);
     }
     if (hadFocus && panelEl.parentNode) {
-      var btn = panelEl.parentNode.querySelector('.dropdown-btn');
-      if (btn) btn.focus();
+      var target = panelEl.children[focusIdx] || panelEl.querySelector('[aria-selected="true"]') || panelEl.children[0];
+      if (target) target.focus();
+      else {
+        var btn = panelEl.parentNode.querySelector('.dropdown-btn');
+        if (btn) btn.focus();
+      }
     }
   }
 

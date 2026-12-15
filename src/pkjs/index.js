@@ -650,7 +650,7 @@ function onData(envelope) {
   // An envelope generated before a disconnect/connect clear must not resurrect the cleared
   // readings: after a clear, drops payloads fetched before the clear landed (UpdatedAt is
   // fetch time in seconds; the disconnect clear payload itself carries 0 and never lands here).
-  if (clearedAtMs && payload.UpdatedAt && payload.UpdatedAt * 1000 < clearedAtMs) return;
+  if (clearedAtMs && payload.UpdatedAt && payload.UpdatedAt * 1000 < clearedAtMs - 999) return;
   // A late older fetch must not overwrite fresher readings already sent.
   if (last && payload.UpdatedAt && last.UpdatedAt && payload.UpdatedAt < last.UpdatedAt) return;
   persist(payload);

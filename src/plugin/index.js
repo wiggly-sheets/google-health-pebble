@@ -681,7 +681,8 @@ async function readTokenBundle(epoch) {
     });
     if (!merged.accessToken || !merged.brokerRefresh) return stored;
     return await withBundleLock(epoch, async function (owner) {
-      var current = await readStoredBundle(epoch);
+      var current;
+      try { current = await readStoredBundleRaw(epoch); } catch (e) { return stored; }
       if (current.accessToken && current.brokerRefresh) {
         try { await removeLegacyTokens(); } catch (e) {}
         return current;
@@ -710,7 +711,8 @@ async function readTokenBundle(epoch) {
   // landing the superseded legacy broker over that rotation would revoke the sign-in.
   // The re-read uses readStoredBundle, which never migrates, so no lock recursion.
   var migrated = await withBundleLock(epoch, async function (owner) {
-    var current = await readStoredBundle(epoch);
+    var current;
+    try { current = await readStoredBundleRaw(epoch); } catch (e) { return stored; }
     if (current.accessToken || current.brokerRefresh) return current;
     // Fenced out: legacy keys stay intact for the next attempt, bundle still returned.
     if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
@@ -889,7 +891,10 @@ async function releaseBundleLock(epoch, owner) {
   try {
     var held = await readBundleLock(epoch);
     if (held && held.owner === owner) {
-      await secureRemove(bundleLockKey(epoch));
+      var again = await readBundleLock(epoch);
+      if (again && again.owner === owner && again.expiresAt === held.expiresAt) {
+        await secureRemove(bundleLockKey(epoch));
+      }
     }
   } catch (e) {}
 }
@@ -902,7 +907,8 @@ async function refreshBundleLock(epoch, owner) {
     if (!held || held.owner !== owner) return false;
     await withTimeout(Pebble.secureStorage.setItem(bundleLockKey(epoch),
       JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS })), 5000);
-    return true;
+    var confirm = await readBundleLock(epoch);
+    return !!(confirm && confirm.owner === owner && confirm.expiresAt > Date.now());
   } catch (e) { return false; }
 }
 
@@ -2514,8 +2520,13 @@ if (typeof Pebble !== 'undefined') {
     var units = await resolveUnits(settings);
     if (settingsRevNow() !== revAtStart) {
       settings = readSettings();
+      var revBeforeUnits2 = settingsRevNow();
       units = await resolveUnits(settings);
-      revAtStart = settingsRevNow();
+      if (settingsRevNow() !== revBeforeUnits2) {
+        respond.error('AUTH_REQUIRED');
+        return;
+      }
+      revAtStart = revBeforeUnits2;
     }
     if (accountChanged(startEpoch)) {
       switchedReply(respond);
@@ -2589,8 +2600,13 @@ if (typeof Pebble !== 'undefined') {
     var units = await resolveUnits(settings);
     if (settingsRevNow() !== revAtStart) {
       settings = readSettings();
+      var revBeforeUnits2 = settingsRevNow();
       units = await resolveUnits(settings);
-      revAtStart = settingsRevNow();
+      if (settingsRevNow() !== revBeforeUnits2) {
+        respond.error('AUTH_REQUIRED', 'Google Health refresh failed.');
+        return;
+      }
+      revAtStart = revBeforeUnits2;
     }
     if (accountChanged(startEpoch)) {
       switchedReply(respond);
@@ -2730,15 +2746,28 @@ if (typeof Pebble !== 'undefined') {
               settingsRevBump();
             } catch (e) {}
             // Best-effort cleanup of the epochs this switch superseded, never of switchEpoch.
-            if (priorEpoch !== switchEpoch) await removeTokenBundle(priorEpoch);
-            if (claimedEpoch !== switchEpoch) await removeTokenBundle(claimedEpoch);
+            if (priorEpoch !== switchEpoch) {
+              await withBundleLock(priorEpoch, async function () {
+                var curPrior = await readStoredBundleRaw(priorEpoch);
+                if (!bundleMoved(curPrior, priorBundle)) await removeTokenBundle(priorEpoch);
+              });
+            }
+            if (claimedEpoch !== switchEpoch) {
+              await withBundleLock(claimedEpoch, async function () {
+                var curClaimed = await readStoredBundleRaw(claimedEpoch);
+                if (!bundleMoved(curClaimed, priorBundle)) await removeTokenBundle(claimedEpoch);
+              });
+            }
             await removeLegacyTokens();
             // A failed delete leaves the old credentials readable at a dead epoch; verify
-            // before replying connected so a leftover fails the connect honestly.
-            var priorLeft = await readStoredBundleRaw(priorEpoch);
-            var claimedLeft = await readStoredBundleRaw(claimedEpoch);
-            if ((priorLeft.accessToken || priorLeft.brokerRefresh || priorLeft.customRefreshToken) ||
-              (claimedLeft.accessToken || claimedLeft.brokerRefresh || claimedLeft.customRefreshToken)) {
+            // before replying connected so an undeleted copy fails the connect honestly.
+            // A rotated copy a refresh handed off at the dead epoch is unreadable litter
+            // (the disconnect sweep removes it): failing here would restore over the new
+            // account's bundle, so only the unchanged prior bundle counts as leftover.
+            var priorLeft = priorEpoch === switchEpoch ? null : await readStoredBundleRaw(priorEpoch);
+            var claimedLeft = claimedEpoch === switchEpoch ? null : await readStoredBundleRaw(claimedEpoch);
+            if ((priorLeft && !bundleMoved(priorLeft, priorBundle) && (priorLeft.accessToken || priorLeft.brokerRefresh || priorLeft.customRefreshToken)) ||
+              (claimedLeft && !bundleMoved(claimedLeft, priorBundle) && (claimedLeft.accessToken || claimedLeft.brokerRefresh || claimedLeft.customRefreshToken))) {
               throw { code: 'CLEANUP_FAILED' };
             }
           });
@@ -2896,10 +2925,17 @@ if (typeof Pebble !== 'undefined') {
               writeSettings(saved);
               settingsRevBump();
             } catch (e) {}
-            if (claimedEpoch !== customEpoch) { try { await removeTokenBundle(claimedEpoch); } catch (e) {} }
+            if (claimedEpoch !== customEpoch) {
+              try {
+                await withBundleLock(claimedEpoch, async function () {
+                  var curCustom = await readStoredBundleRaw(claimedEpoch);
+                  if (!bundleMoved(curCustom, existing)) await removeTokenBundle(claimedEpoch);
+                });
+              } catch (e) {}
+            }
             await removeLegacyTokens();
-            var claimedLeftCustom = await readStoredBundleRaw(claimedEpoch);
-            if (claimedLeftCustom.accessToken || claimedLeftCustom.brokerRefresh || claimedLeftCustom.customRefreshToken) {
+            var claimedLeftCustom = claimedEpoch === customEpoch ? null : await readStoredBundleRaw(claimedEpoch);
+            if (claimedLeftCustom && !bundleMoved(claimedLeftCustom, existing) && (claimedLeftCustom.accessToken || claimedLeftCustom.brokerRefresh || claimedLeftCustom.customRefreshToken)) {
               throw { code: 'CLEANUP_FAILED' };
             }
           });
@@ -2944,7 +2980,11 @@ if (typeof Pebble !== 'undefined') {
               try {
                 var bundle = await readStoredBundleRaw(sweepEpochNo);
                 if (!bundle.accessToken && !bundle.brokerRefresh && !bundle.customRefreshToken) {
-                  try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
+                  var emptyLock = null;
+                  try { emptyLock = await readBundleLock(sweepEpochNo); } catch (e) { emptyLock = { owner: 'unreadable' }; }
+                  if (!emptyLock || !(emptyLock.expiresAt > Date.now())) {
+                    try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
+                  }
                   return;
                 }
                 await withBundleLock(sweepEpochNo, async function (owner) {
@@ -2957,7 +2997,9 @@ if (typeof Pebble !== 'undefined') {
                   await removeTokenBundle(sweepEpochNo);
                   var after = await readStoredBundleRaw(sweepEpochNo);
                   if (after.accessToken || after.brokerRefresh || after.customRefreshToken) sweepIncomplete = true;
-                  try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
+                  if (owner && await lockStillHeld(sweepEpochNo, owner)) {
+                    try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
+                  }
                 });
               } catch (e) { sweepIncomplete = true; }
             };
