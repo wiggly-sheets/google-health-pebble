@@ -862,6 +862,10 @@ test('config: connection and device pickers are in-page dropdowns over hidden se
   assert.match(SCRIPT, /dispatchEvent\(new Event\('change'\)\)/);
   assert.match(SCRIPT, /Escape/);
   assert.match(SCRIPT, /aria-expanded/);
+  const valueSetAt = SCRIPT.indexOf('selectEl.value = option.value;');
+  const dispatchAt = SCRIPT.indexOf("dispatchEvent(new Event('change'))");
+  assert.ok(valueSetAt >= 0 && dispatchAt > valueSetAt,
+    'choosing an option sets the select value before dispatching change');
 });
 
 test('config: custom connect sends the three credentials and clears the secrets', () => {

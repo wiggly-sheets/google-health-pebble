@@ -846,12 +846,11 @@ int main(void) {
     deliver();
     CHECK(g_store_writes == writes_before);
     g_fail_store_write = false;
-    fm_reset();
-    fm_int(MESSAGE_KEY_Steps, 4322);
-    deliver();
+    CHECK(g_timer_callback != NULL);
+    if (g_timer_callback) g_timer_callback(g_timer_context);
     Summary stored;
     CHECK(storage_load(&stored));
-    CHECK(stored.steps == 4322);
+    CHECK(stored.steps == 4321);
   }
   /* A dropped inbox message surfaces as an error, never silently. */
   CHECK(g_inbox_dropped != NULL);
