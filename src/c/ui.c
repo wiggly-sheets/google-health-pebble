@@ -136,6 +136,7 @@ GColor ui_background_color(void) {
   return s_background;
 }
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 /** Step goal intensity: red under a third, orange under two thirds, green at or above. */
 static GColor progress_color(int percent) {
 #if defined(PBL_COLOR)
@@ -147,6 +148,7 @@ static GColor progress_color(int percent) {
   return s_ink;
 #endif
 }
+#endif  // !PBL_PLATFORM_APLITE
 
 /** How many pages the user turned on. Overview is always one of them. */
 static int page_count(void) {
