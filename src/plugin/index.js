@@ -944,7 +944,8 @@ async function adoptRotationAtLiveEpoch(capturedEpoch, baseBundle, nextBundle) {
   var liveEpoch = accountEpoch();
   if (liveEpoch <= capturedEpoch) return;
   await withBundleLock(liveEpoch, async function (liveOwner) {
-    var liveStored = await readStoredBundle(liveEpoch);
+    var liveStored;
+    try { liveStored = await readStoredBundleRaw(liveEpoch); } catch (e) { return; }
     var hasCreds = !!(liveStored.accessToken || liveStored.brokerRefresh ||
       liveStored.customRefreshToken);
     if (!hasCreds || bundleMoved(liveStored, baseBundle) || !liveOwner ||
@@ -1001,7 +1002,7 @@ async function ensureAccessToken() {
           if (bundleMoved(currentCustom, bundle)) return currentCustom.accessToken;
           // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
           if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
-            return (await readStoredBundle(epoch)).accessToken;
+            { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
           }
           await removeTokenBundle(epoch);
           return '';
@@ -1019,14 +1020,14 @@ async function ensureAccessToken() {
         // cancelled connect's restore adopts this rotation; the outer gate below still
         // returns '' on a switch. Fenced out (no lock/lost lock): never write.
         if (!owner || !(await lockStillHeld(epoch, owner))) {
-          return (await readStoredBundle(epoch)).accessToken;
+          { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
         }
         if (accountChanged(epoch)) {
           await adoptRotationAtLiveEpoch(epoch, bundle, custom.bundle);
         }
         // Adoption may have waited out this lock's TTL: re-fence before the captured write.
         if (!(await lockStillHeld(epoch, owner))) {
-          return (await readStoredBundle(epoch)).accessToken;
+          { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
         }
         if (accountChanged(epoch) && !(currentCustomWrite && (currentCustomWrite.accessToken || currentCustomWrite.brokerRefresh || currentCustomWrite.customRefreshToken))) return token;
         try {
@@ -1054,7 +1055,7 @@ async function ensureAccessToken() {
           if (bundleMoved(currentBroker, bundle)) return currentBroker.accessToken;
           // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
           if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
-            return (await readStoredBundle(epoch)).accessToken;
+            { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
           }
           // Only this epoch's bundle: another account's tokens are another key.
           await removeTokenBundle(epoch);
@@ -1080,14 +1081,14 @@ async function ensureAccessToken() {
       // cancelled connect's restore adopts this rotation; the outer gate below still
       // returns '' on a switch. Fenced out (no lock/lost lock): never write.
       if (!owner || !(await lockStillHeld(epoch, owner))) {
-        return (await readStoredBundle(epoch)).accessToken;
+        { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
       }
       if (accountChanged(epoch)) {
         await adoptRotationAtLiveEpoch(epoch, bundle, next);
       }
       // Adoption may have waited out this lock's TTL: re-fence before the captured write.
       if (!(await lockStillHeld(epoch, owner))) {
-        return (await readStoredBundle(epoch)).accessToken;
+        { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
       }
       if (accountChanged(epoch) && !(currentBrokerWrite && (currentBrokerWrite.accessToken || currentBrokerWrite.brokerRefresh || currentBrokerWrite.customRefreshToken))) return token;
       try {
@@ -2857,6 +2858,7 @@ if (typeof Pebble !== 'undefined') {
             var restoreOwners = {};
             var runRestoreLocked = async function (index) {
               if (index >= lockEpochs.length) {
+                if (accountEpoch() !== restoreEpoch) return;
                 await restoreTask(restoreOwners[restoreEpoch]);
                 return;
               }
@@ -3020,7 +3022,8 @@ if (typeof Pebble !== 'undefined') {
             // Same second bump as connect: a request that started while the switch was in
             // flight must fail its final check, not answer the old account's readings.
             bumpedSecond = bumpAccountEpoch();
-            for (var extra = switchedEpoch + 1; extra < accountEpoch(); extra += 1) await sweepEpoch(extra);
+            var extraBound = accountEpoch() - 1;
+            for (var extra = switchedEpoch + 1; extra <= extraBound; extra += 1) await sweepEpoch(extra);
           });
         } catch (e) {}
         if ((!bumpedFirst && !bumpedSecond) || sweepIncomplete) {
