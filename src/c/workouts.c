@@ -466,6 +466,8 @@ static int forecast_day_stamp(void) {
 static void forecast_precompute(void) {
   const uint8_t *rows = workout_forecast();
   if (!rows) return;
+  // Stamp before the loop: a midnight straddle leaves a stale stamp, so the next refresh rebuilds.
+  s_forecast_day = forecast_day_stamp();
   for (int day = 0; day < WORKOUT_DAYS; day++) {
     uint16_t steps, active;
     uint8_t avgHr;
@@ -476,7 +478,6 @@ static void forecast_precompute(void) {
              label, steps, active, avgHr);
   }
   memcpy(s_forecast_cache, rows, WORKOUT_FORECAST_BYTES);
-  s_forecast_day = forecast_day_stamp();
 }
 
 // A blob arriving while the forecast is open must refresh the rows: the strings are only
