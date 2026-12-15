@@ -2816,7 +2816,7 @@ if (typeof Pebble !== 'undefined') {
               if (!rotatedAtClaim && restoreReadOk && owner &&
                 await lockStillHeld(restoreEpoch, owner)) {
                 liveOk = await holdTokenBundle(restoreEpoch, restoreBundle);
-                if (liveOk) {
+                if (liveOk && accountEpoch() === restoreEpoch) {
                   // Fence fetches captured at restoreEpoch during the failed attempt:
                   // their cache writes carry the pre-restore settings revision, so the
                   // bump refuses them and the cache drops the attempted account rows.
@@ -2826,6 +2826,14 @@ if (typeof Pebble !== 'undefined') {
                   try { localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
                   try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
                   try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
+                  try { localStorage.removeItem(DETECTED_KEY); } catch (e) {}
+                  try {
+                    var restoreSettings = readSettings();
+                    restoreSettings.metrics = undefined;
+                    restoreSettings.heartDevice = '';
+                    localStorage.removeItem(SETTINGS_KEY);
+                    writeSettings(restoreSettings);
+                  } catch (e) {}
                 }
               }
               for (var li = 0; li < lockEpochs.length; li++) {
