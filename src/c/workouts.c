@@ -257,6 +257,9 @@ static int kv_line(GContext *ctx, Layout layout, int x, int y, int w, GFont font
 }
 
 static void draw_detail(GContext *ctx, Layout layout) {
+  int count = visible_count();
+  if (s_sel >= count) s_sel = count - 1;
+  if (s_sel < 0) s_sel = 0;
   const uint8_t *record = visible_session(s_sel);
   if (!record) {
     text_box(ctx, "No workouts", body_font(layout.big, layout.tight), layout.inner, ui_muted());

@@ -373,9 +373,11 @@ const uint8_t *workout_forecast(void) {
 }
 
 uint8_t *storage_scratch(void) {
+  // Handing out the shared union would destroy a RAM copy whose persist failed:
+  // retry the write first (clears dirty on success) before the grid overwrites it.
+  if (s_blob_dirty) workout_retry_save();
   s_blob_len = 0;
   s_blob_loaded = false;
-  s_blob_dirty = false;
   return s_store.scratch;
 }
 
@@ -388,7 +390,7 @@ bool workout_apply(const uint8_t *bytes, uint16_t length) {
     // Keep the RAM copy and retry the write on the minute tick (health_retry_save):
     // dropping it here would lose the new workouts until the phone resends the blob.
     s_blob_dirty = true;
-    return false;
+    return true;  // valid and copied: the watch redraws now, the tick retries the write
   }
   s_blob_dirty = false;
   return true;
