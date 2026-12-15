@@ -697,18 +697,35 @@ static void check_blob(void) {
   storage_scratch();
   workout_load();
   CHECK(workout_count() == 2);
-  /* Shadow path: retry inside scratch still failing parks the copy; reads serve it. */
-  g_fail_workout_write = true;
-  CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
-  (void)storage_scratch();
-  CHECK(s_blob_shadowed);
-  CHECK(workout_count() == 2);
-  g_fail_workout_write = false;
-  workout_retry_save();
-  CHECK(!s_blob_shadowed && !s_blob_dirty);
-  storage_scratch();
-  workout_load();
-  CHECK(workout_count() == 2);
+  /* Shadow path: a distinct count-1 blob parked under failing persist while persist
+   * still holds the count-2 blob, so count==1 can only come from the shadow copy. */
+  {
+    uint8_t blob1[56];
+    memset(blob1, 0, sizeof(blob1));
+    blob1[0] = WORKOUT_VERSION;
+    blob1[1] = 1;
+    memcpy(blob1 + WORKOUT_HEADER_BYTES, blob + WORKOUT_HEADER_BYTES, WORKOUT_RECORD_BYTES);
+    uint16_t crc1 = 0xFFFF;
+    for (size_t i = 0; i + 2 < sizeof(blob1); i += 1) {
+      crc1 ^= (uint16_t)blob1[i] << 8;
+      for (int bit = 0; bit < 8; bit += 1) {
+        crc1 = (crc1 & 0x8000) ? (uint16_t)((crc1 << 1) ^ 0x1021) : (uint16_t)(crc1 << 1);
+      }
+    }
+    blob1[sizeof(blob1) - 2] = (uint8_t)(crc1 & 0xff);
+    blob1[sizeof(blob1) - 1] = (uint8_t)(crc1 >> 8);
+    g_fail_workout_write = true;
+    CHECK(workout_apply(blob1, (uint16_t)sizeof(blob1)));
+    (void)storage_scratch();
+    CHECK(s_blob_shadowed);
+    CHECK(workout_count() == 1);
+    g_fail_workout_write = false;
+    workout_retry_save();
+    CHECK(!s_blob_shadowed && !s_blob_dirty);
+    storage_scratch();
+    workout_load();
+    CHECK(workout_count() == 1);
+  }
   g_fail_read = true;
   storage_scratch();
   workout_load();

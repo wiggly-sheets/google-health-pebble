@@ -1972,6 +1972,30 @@ test('errors: a core 4xx other than 401 or 403 is UNKNOWN, not offline', async (
   }
 });
 
+test('errors: gated-off core metrics refused is UNKNOWN, never OFFLINE', async () => {
+  global.localStorage = fakeStorage();
+  global.fetch = async (url) => {
+    const core = ['/steps/dataPoints:dailyRollUp', '/active-zone-minutes/', '/sleep/',
+      'heart-rate/dataPoints', 'daily-resting-heart-rate'];
+    if (core.some((part) => url.includes(part))) {
+      return { ok: false, status: 403, json: async () => null };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+    const settings = health.normalizeSettings({
+      metrics: { active_zone_minutes: false, resting_heart_rate: false },
+    });
+    await assert.rejects(
+      health.loadSummary('token', now, settings),
+      (error) => error.code === 'UNKNOWN');
+  } finally {
+    global.fetch = originalFetch;
+    delete global.localStorage;
+  }
+});
+
 test('errors: all five core requests refused is UNKNOWN, never an ok empty summary', async () => {
   global.localStorage = fakeStorage();
   global.fetch = async (url) => {

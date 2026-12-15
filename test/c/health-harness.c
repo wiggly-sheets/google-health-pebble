@@ -890,12 +890,33 @@ int main(void) {
   CHECK(health_status() == HEALTH_ERROR);
 
   /* Dropped-error latch clears on the next data-bearing inbox without Status. */
+  fm_reset();
+  fm_str(MESSAGE_KEY_Status, "ok");
+  deliver();
+  CHECK(health_status() == HEALTH_OK);
   g_inbox_dropped(APP_MSG_BUFFER_OVERFLOW, NULL);
   CHECK(strcmp(health_status_text(), "Error Update too big") == 0);
   fm_reset();
   fm_int(MESSAGE_KEY_Steps, 5000);
   deliver();
   CHECK(health_status() == HEALTH_OK);
+  /* Phone-sent status survives a drop: restored, not forced OK, by the next data. */
+  fm_reset();
+  fm_str(MESSAGE_KEY_Status, "auth");
+  fm_str(MESSAGE_KEY_StatusDetail, "Reconnect soon");
+  deliver();
+  CHECK(health_status() == HEALTH_AUTH);
+  g_inbox_dropped(APP_MSG_BUFFER_OVERFLOW, NULL);
+  fm_reset();
+  fm_int(MESSAGE_KEY_Steps, 6000);
+  deliver();
+  CHECK(health_status() == HEALTH_AUTH);
+  /* Fresh detail with no Status is not wiped by the latch clear. */
+  g_inbox_dropped(APP_MSG_BUFFER_OVERFLOW, NULL);
+  fm_reset();
+  fm_str(MESSAGE_KEY_StatusDetail, "fresh words");
+  deliver();
+  CHECK(strcmp(s_detail, "fresh words") == 0);
   /* Tick wrapper persists a dirty workout blob (health_retry_save path). */
   {
     uint8_t tick_blob[56] = {4, 1};
