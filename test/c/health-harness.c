@@ -272,6 +272,17 @@ int main(void) {
 
   health_init();
   CHECK(!health_has_data());
+  CHECK(health_status() == HEALTH_STALE);
+  {
+    Summary seed = *health_summary();
+    seed.steps = 7777;
+    seed.series_day = 3;
+    seed.updated_at = 1733700000;
+    storage_save(&seed);
+    health_init();
+    CHECK(health_summary()->steps == 7777);
+    CHECK(s_summary.series_day == 3);
+  }
   {  // a short persist read must not load the stored summary
     Summary seed = *health_summary();
     seed.steps = 5000;
@@ -808,8 +819,10 @@ int main(void) {
     fm_reset();
     fm_bytes(MESSAGE_KEY_WatchBlob, wblob, sizeof(wblob));
     redraws_before = g_redraws;
+    int blob_writes_before = g_store_writes;
     deliver();
     CHECK(g_redraws == redraws_before + 1);
+    CHECK(g_store_writes == blob_writes_before);
     g_fail_open = true;
     health_open_messages();
     CHECK(health_status() == HEALTH_ERROR);

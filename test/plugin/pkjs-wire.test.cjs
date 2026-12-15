@@ -1764,3 +1764,17 @@ test('pkjs: a multibyte error detail truncates on a byte boundary', async () => 
   assert.ok(Buffer.byteLength(payload.StatusDetail, 'utf8') <= 39);
   assert.strictEqual(Buffer.from(payload.StatusDetail, 'utf8').toString('utf8'), payload.StatusDetail);
 });
+
+test('watch C maps page letters, row letters and battery words in the pinned order', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'c', 'ui.c'), 'utf8');
+  const pairs = [['T', 'PAGE_TODAY'], ['S', 'PAGE_SLEEP'], ['H', 'PAGE_HEART'], ['B', 'PAGE_BATTERY'], ['W', 'PAGE_WORKOUTS']];
+  for (const [letter, page] of pairs) {
+    assert.match(ui, new RegExp("case '" + letter + "':\\s*return " + page + ';'));
+  }
+  assert.match(ui, /default: \{\s*\/\/ Floors/);
+  const words = ui.match(/BATTERY_WORDS\[\] = \{([^}]*)\}/)[1];
+  assert.deepStrictEqual(words.split(',').map((s) => s.trim()).filter(Boolean), ['""', '"High"', '"Medium"', '"Low"', '"Empty"', '"Reconnect"']);
+  const rowCases = [...ui.matchAll(/case '([A-Z])': \{/g)].map((m) => m[1]);
+  assert.deepStrictEqual(rowCases, ['S', 'L', 'H', 'A', 'U']);
+});
+

@@ -1034,6 +1034,8 @@ test('watch blob: header, session bytes, and seven forecast rows', () => {
   };
   assert.strictEqual(bytes[bytes.length - 2] | (bytes[bytes.length - 1] << 8),
     crcOf(bytes.slice(0, -2)), 'trailing CRC16-CCITT covers every preceding byte');
+  const emptyBlob = health.packWatchBlob([], health.parseForecast([null, null, null], now), now).match(/../g).map((pair) => parseInt(pair, 16));
+  assert.deepStrictEqual(emptyBlob.slice(-2), [233, 149], 'empty-blob CRC matches the C golden bytes');
 });
 
 test('watch blob: sessions cap at 19 and fill 236 of the 240-byte maximum', () => {

@@ -292,6 +292,10 @@ static void check_sanitize(void) {
   storage_sanitize(&record);
   CHECK(record.active_hours_goal == LIMIT_ACTIVE_HOURS);
   record = base_record();
+  record.active_hours_goal = LIMIT_ACTIVE_HOURS + 1;
+  storage_sanitize(&record);
+  CHECK(record.active_hours_goal == STORE_DEFAULT_ACTIVE_HOURS_GOAL);
+  record = base_record();
   record.flags = 0xFF;
   storage_sanitize(&record);
   CHECK(record.flags == 0x0F);
