@@ -495,8 +495,8 @@ void workout_forecast_refresh(void) {
 
 bool overlay_handle_long_select(void) {
   if (!workout_forecast()) return false;
-  // An empty count-0 blob (after disconnect) carries zero rows; no week to browse.
-  if (workout_count() == 0 && !forecast_has_data()) return false;
+  // Zero forecast rows (after disconnect, or a blob with sessions only): no week to browse.
+  if (!forecast_has_data()) return false;
   forecast_precompute();
   s_overlay = OVERLAY_FORECAST;
   s_sel = WORKOUT_DAYS - 1;
