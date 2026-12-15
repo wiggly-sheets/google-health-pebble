@@ -461,6 +461,15 @@ function settingsRevNow() {
   }
 }
 
+/** Advances the settings revision so fetches captured earlier cannot cache or respond
+ *  with their readings. Returns false when the stored write was refused (the local
+ *  fence still applies). */
+function settingsRevBump() {
+  var revNow = settingsRevNow();
+  try { localStorage.setItem(SETTINGS_REV_KEY, String(revNow + 1)); return true; }
+  catch (e) { settingsRevLocal = revNow + 1; return false; }
+}
+
 function cacheWriteUnlessNewer(key, value, now, stale, rev) {
   if (rev !== undefined && rev !== settingsRevNow()) return 'rev';
   try {
@@ -488,6 +497,7 @@ function clearCache() {
  * Each step is guarded so one storage failure cannot leave the account half-wiped.
  */
 function clearAccountState() {
+  settingsRevBump();  // fence fetches captured before the switch
   try { clearCache(); } catch (e) {}
   try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
   try { localStorage.removeItem(WATCH_BLOB_KEY);
@@ -978,7 +988,8 @@ async function ensureAccessToken() {
       }
       if (custom.revoked) {
         var revokedCustom = await withBundleLock(epoch, async function (owner) {
-          var currentCustom = await readStoredBundle(epoch);
+          var currentCustom;
+          try { currentCustom = await readStoredBundleRaw(epoch); } catch (e) { return token; }
           if (bundleMoved(currentCustom, bundle)) return currentCustom.accessToken;
           // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
           if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
@@ -993,7 +1004,8 @@ async function ensureAccessToken() {
       // network-failure outcome keeps the account gate.
       if (!custom.bundle) return accountChanged(epoch) ? '' : token;
       var refreshedCustom = await withBundleLock(epoch, async function (owner) {
-        var currentCustomWrite = await readStoredBundle(epoch);
+        var currentCustomWrite;
+        try { currentCustomWrite = await readStoredBundleRaw(epoch); } catch (e) { return token; }
         if (bundleMoved(currentCustomWrite, bundle)) return currentCustomWrite.accessToken;
         // Handoff: write at the captured epoch even if it just stopped being live. A
         // cancelled connect's restore adopts this rotation; the outer gate below still
@@ -1029,7 +1041,8 @@ async function ensureAccessToken() {
       if (accountChanged(epoch)) return '';
       if (error && error.code === 'REFRESH_REVOKED') {
         var revokedBroker = await withBundleLock(epoch, async function (owner) {
-          var currentBroker = await readStoredBundle(epoch);
+          var currentBroker;
+          try { currentBroker = await readStoredBundleRaw(epoch); } catch (e) { return token; }
           if (bundleMoved(currentBroker, bundle)) return currentBroker.accessToken;
           // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
           if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
@@ -1052,7 +1065,8 @@ async function ensureAccessToken() {
       throw e;
     }
     var refreshedBroker = await withBundleLock(epoch, async function (owner) {
-      var currentBrokerWrite = await readStoredBundle(epoch);
+      var currentBrokerWrite;
+      try { currentBrokerWrite = await readStoredBundleRaw(epoch); } catch (e) { return token; }
       if (bundleMoved(currentBrokerWrite, bundle)) return currentBrokerWrite.accessToken;
       // Handoff: write at the captured epoch even if it just stopped being live. A
       // cancelled connect's restore adopts this rotation; the outer gate below still
@@ -2658,9 +2672,9 @@ if (typeof Pebble !== 'undefined') {
         await holdTokenBundle(claimedEpoch, priorBundle, true);
         var switchEpoch = 0;
         try {
-          // The authorize waits on the user, so it runs outside the lock (bounded at 120s):
+          // The authorize waits on the user, so it runs outside the lock (bounded at 600s):
           // a disconnect must never queue behind it. Nothing is replaced until the lock is held.
-          var authorized = await withTimeout(Pebble.oauth.authorize(OAUTH_SLUG), 120000);
+          var authorized = await withTimeout(Pebble.oauth.authorize(OAUTH_SLUG), 600000);
           await withTokenLock(async function () {
             // Another instance may have connected or disconnected while the user decided.
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
@@ -2688,7 +2702,8 @@ if (typeof Pebble !== 'undefined') {
             if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
             if (accountEmail) {
               nextBundle.accountEmail = accountEmail;
-              await writeTokenBundle(switchEpoch, nextBundle);
+              // Storing the email is cosmetic: a failed write must not discard the sign-in.
+              try { await writeTokenBundle(switchEpoch, nextBundle); } catch (e) {}
               if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
             }
             // A new account owns none of the old account's readings, devices or detection.
@@ -2745,11 +2760,12 @@ if (typeof Pebble !== 'undefined') {
                   // Fence fetches captured at restoreEpoch during the failed attempt:
                   // their cache writes carry the pre-restore settings revision, so the
                   // bump refuses them and the cache drops the attempted account rows.
-                  var revNow = settingsRevNow();
-                  try { localStorage.setItem(SETTINGS_REV_KEY, String(revNow + 1)); } catch (e) { settingsRevLocal = revNow + 1; }
+                  settingsRevBump();
                   clearCache();
                   try { localStorage.removeItem(WATCH_BLOB_KEY); } catch (e) {}
                   try { localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
+                  try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
+                  try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
                 }
               }
               for (var li = 0; li < lockEpochs.length; li++) {
@@ -2979,7 +2995,7 @@ if (typeof Pebble !== 'undefined') {
         // Only a change to what the plugin fetches needs the cache dropped; a display-only
         // setting must not cost a fresh API round.
         if (needsRefetch(before, saved)) clearCache();
-        try { localStorage.setItem(SETTINGS_REV_KEY, String(settingsRevNow() + 1)); } catch (e) { settingsRevLocal = settingsRevNow() + 1; clearCache(); }
+        if (!settingsRevBump()) clearCache();
         // Display-only changes still have to reach the watch now, not in 300 seconds.
         Pebble.refreshSources([SOURCE]);
         respond({ ok: true, settings: saved });
