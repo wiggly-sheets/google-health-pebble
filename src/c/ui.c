@@ -2022,12 +2022,6 @@ static bool transition_start(bool horizontal, int delta) {
   s_transition_active = true;
   return true;
 }
-#else
-static bool transition_start(bool horizontal, int delta) {
-  (void)horizontal;
-  (void)delta;
-  return false;
-}
 #endif
 
 // ---------------------------------------------------------------- input
