@@ -9,7 +9,7 @@ Architecture, glossary, and extension recipes are in [docs/architecture.md](docs
 Six pages: Overview always first, then Today, Sleep, Heart, Battery, and Workouts can each be turned on or off and reordered.
 
 - **Overview** — six configurable rows: Steps (with distance when distance is enabled), Sleep, Heart, Active minutes, Active hours, and Floors. Choose which rows appear and in what order in settings. The progress bar follows the Steps row only (distance and the bar are not on Classic Pebble).
-- **Today** — steps against your goal with a progress bar, plus distance, floors, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout; no progress bar on Classic Pebble).
+- **Today** — steps against your goal with a progress bar, plus distance, floors, active hours, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout; no progress bar on Classic Pebble).
 - **Sleep** — duration and efficiency, a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, and skin temperature.
 - **Heart** — latest heart rate as one line, such as `72 bpm`, plus a line of today's hourly average heart rate. Hours with no reading leave a gap. Resting heart rate, heart-rate variability, weight and VO2 max sit below when enabled.
 - **Workouts** — this week's total workout time and count, plus the latest session with its type, length, distance, and calories. Select opens the full session list, and Select again opens one session's time, distance, calories, and average heart rate (no average heart rate on Classic Pebble). Hold Select on any page for the seven-day forecast: steps, active minutes, and average heart rate per day, newest at the bottom.
@@ -123,7 +123,7 @@ is `tools/byo-token.mjs`.
 - One summary blob is cached on the phone for 5 minutes, keyed by local date and heart-rate device. There is no per-metric cache.
 - Opening the app or subscribing to the source uses the cache when it is inside the TTL. A manual refresh ignores the cache and always fetches.
 - The watch shows stored data immediately on launch and marks it stale after 15 minutes.
-- Select (on the Workouts page it opens the session list and inside session detail returns to it; an empty Workouts page refreshes instead; inside the overlay it otherwise picks the highlighted row) or a tap on the status line (touch on, not in the overlay, bottom of the screen) requests a fresh summary.
+- Select (on the Workouts page it opens the session list and inside session detail returns to it; an empty Workouts page refreshes instead; inside the overlay it otherwise picks the highlighted row) or a tap on the status line (touch on, not in the overlay, bottom of the screen; anywhere on touch screens when tap is set to anywhere) requests a fresh summary.
 - On failure the watch keeps the last good summary and shows `Offline`, `Reconnect in settings`, or `Error`.
 - Missing readings show `--` or `No recent reading`, never `0`.
 - A failure in an optional request outside the core five never discards a core reading or marks the summary stale. Active zone minutes and resting heart rate are part of the core summary; turning either off stops its request.

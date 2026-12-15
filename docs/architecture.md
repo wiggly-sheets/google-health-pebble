@@ -204,7 +204,7 @@ threw. `errorCodeFor()` maps 401 to `AUTH_REQUIRED`, 429 to `RATE_LIMITED`, 0 to
 
 In `loadSummary()`, five requests form the core summary: steps, active-zone minutes, sleep,
 heart rate, and resting heart rate. Active-zone minutes and resting heart rate are skipped when
-their metric toggle is off. A failure in a core request that ran marks the result stale. Any 401
+their metric toggle is off. A failure in a core request that ran marks the result stale (a 403 refusal does not). Any 401
 among them raises `AUTH_REQUIRED` for the whole request. If none of them answered, the request
 fails with that mapped code. A 403 is a refused metric, not an auth abort: on a core request it
 leaves the other core readings usable and its own metric unavailable. The remaining requests

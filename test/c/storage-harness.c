@@ -46,8 +46,10 @@ int persist_read_data(uint32_t key, void *buffer, size_t buffer_size) {
 }
 
 static bool g_fail_workout_write;
+static int g_workout_write_attempts;
 
 int persist_write_data(uint32_t key, const void *data, size_t data_size) {
+  if (key == WORKOUT_KEY) g_workout_write_attempts += 1;
   if (g_fail_workout_write && key == WORKOUT_KEY) return -1;
   Slot *slot = slot_for(key);
   if (!slot || data_size > sizeof(slot->data)) return -1;
@@ -686,7 +688,24 @@ static void check_blob(void) {
   CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
   CHECK(workout_count() == 2);
   g_fail_workout_write = false;
+  {
+    int attempts_before = g_workout_write_attempts;
+    (void)storage_scratch();
+    CHECK(g_workout_write_attempts > attempts_before);
+    CHECK(!s_blob_dirty);
+  }
+  storage_scratch();
+  workout_load();
+  CHECK(workout_count() == 2);
+  /* Shadow path: retry inside scratch still failing parks the copy; reads serve it. */
+  g_fail_workout_write = true;
+  CHECK(workout_apply(blob, (uint16_t)sizeof(blob)));
+  (void)storage_scratch();
+  CHECK(s_blob_shadowed);
+  CHECK(workout_count() == 2);
+  g_fail_workout_write = false;
   workout_retry_save();
+  CHECK(!s_blob_shadowed && !s_blob_dirty);
   storage_scratch();
   workout_load();
   CHECK(workout_count() == 2);

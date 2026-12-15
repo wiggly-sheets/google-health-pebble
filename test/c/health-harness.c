@@ -45,11 +45,13 @@ int persist_read_data(const uint32_t key, void *buffer, const size_t buffer_size
 }
 
 static bool g_fail_store_write;
+static bool g_fail_workout_write;
 static int g_store_writes;
 int persist_write_data(const uint32_t key, const void *data, const size_t data_size) {
   Slot *slot = slot_for(key);
   if (!slot || data_size > sizeof(slot->data)) return -1;
   if (g_fail_store_write && key == STORE_KEY) return -1;
+  if (g_fail_workout_write && key == WORKOUT_KEY) return -1;
   if (key == STORE_KEY) g_store_writes += 1;
   memcpy(slot->data, data, data_size);
   slot->size = (int)data_size;
@@ -261,6 +263,17 @@ static time_t noon_2026_01(const int day) {
   when.tm_hour = 12;
   when.tm_isdst = -1;
   return mktime(&when);
+}
+
+static uint16_t test_crc16(const uint8_t *bytes, uint16_t length) {
+  uint16_t crc = 0xFFFF;
+  for (uint16_t i = 0; i < length; i++) {
+    crc ^= (uint16_t)bytes[i] << 8;
+    for (int bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+    }
+  }
+  return crc;
 }
 
 int main(void) {
@@ -876,6 +889,31 @@ int main(void) {
   CHECK(strcmp(health_status_text(), "Error Update too big") == 0);
   CHECK(health_status() == HEALTH_ERROR);
 
+  /* Dropped-error latch clears on the next data-bearing inbox without Status. */
+  g_inbox_dropped(APP_MSG_BUFFER_OVERFLOW, NULL);
+  CHECK(strcmp(health_status_text(), "Error Update too big") == 0);
+  fm_reset();
+  fm_int(MESSAGE_KEY_Steps, 5000);
+  deliver();
+  CHECK(health_status() == HEALTH_OK);
+  /* Tick wrapper persists a dirty workout blob (health_retry_save path). */
+  {
+    uint8_t tick_blob[56] = {4, 1};
+    uint16_t tcrc = test_crc16(tick_blob, 54);
+    tick_blob[54] = (uint8_t)(tcrc & 0xff);
+    tick_blob[55] = (uint8_t)(tcrc >> 8);
+    g_fail_workout_write = true;
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_WatchBlob, tick_blob, sizeof(tick_blob));
+    deliver();
+    CHECK(workout_count() == 1);
+    g_fail_workout_write = false;
+    health_retry_save();
+    CHECK(!s_blob_dirty);
+    storage_scratch();
+    workout_load();
+    CHECK(workout_count() == 1);
+  }
   health_deinit();
   CHECK(g_inbox == NULL && g_outbox_failed == NULL && g_inbox_dropped == NULL);
   /* After deregistration a delivered message must not land. */

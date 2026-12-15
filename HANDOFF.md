@@ -149,7 +149,7 @@ Use Overview plus five optional pages with wrap-around navigation: Today, Sleep,
 - A clear "from Fitbit Air via Google Health" label, not "measured by this watch".
 - If the API has no heart-rate value, show "No recent reading" rather than zero.
 
-Page switching: Up and Down move between pages. Select refreshes (on the Workouts page it opens the session list, in session detail it returns to the list, and on the forecast it opens the day list). Back exits. On touch devices, a swipe changes page and a tap refreshes (bottom quarter by default, configurable).
+Page switching: Up and Down move between pages. Select refreshes (on the Workouts page it opens the session list, inside the list it opens session detail and returns from detail to the list, an empty Workouts page refreshes, and on the forecast it opens the day list). Back exits. On touch devices, a swipe changes page and a tap refreshes (bottom quarter by default, configurable).
 
 ### Layout rules
 
