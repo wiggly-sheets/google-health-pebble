@@ -277,6 +277,11 @@ static uint16_t s_blob_len = 0;
 // blob. The blob is persisted on every apply, so the next workout read reloads it.
 static bool s_blob_loaded = false;
 static bool s_blob_dirty;
+// A dirty blob parked here when the grid takes the union before its retry lands:
+// reads restore it, the tick retry persists it from here.
+static uint8_t s_blob_shadow[WORKOUT_MAX];
+static uint16_t s_shadow_len;
+static bool s_blob_shadowed;
 
 /** Header, session records, then the forecast rows: the smallest blob that can be valid. */
 static uint16_t blob_minimum(void) {
@@ -318,6 +323,12 @@ static bool blob_valid(const uint8_t *bytes, uint16_t length) {
 }
 
 static void blob_ensure(void) {
+  if (s_blob_shadowed) {
+    memcpy(s_blob, s_blob_shadow, s_shadow_len);
+    s_blob_len = s_shadow_len;
+    s_blob_loaded = true;
+    s_blob_shadowed = false;
+  }
   if (s_blob_loaded) return;
   s_blob_loaded = true;
   s_blob_len = 0;
@@ -374,8 +385,14 @@ const uint8_t *workout_forecast(void) {
 
 uint8_t *storage_scratch(void) {
   // Handing out the shared union would destroy a RAM copy whose persist failed:
-  // retry the write first (clears dirty on success) before the grid overwrites it.
+  // retry the write first (clears dirty on success); if it still fails, park the
+  // copy in the shadow buffer so reads and the tick retry keep the new blob.
   if (s_blob_dirty) workout_retry_save();
+  if (s_blob_dirty && s_blob_loaded) {
+    memcpy(s_blob_shadow, s_blob, s_blob_len);
+    s_shadow_len = s_blob_len;
+    s_blob_shadowed = true;
+  }
   s_blob_len = 0;
   s_blob_loaded = false;
   return s_store.scratch;
@@ -386,6 +403,7 @@ bool workout_apply(const uint8_t *bytes, uint16_t length) {
   memcpy(s_blob, bytes, length);
   s_blob_len = length;
   s_blob_loaded = true;
+  s_blob_shadowed = false;
   if (persist_write_data(WORKOUT_KEY, s_blob, s_blob_len) != (int)s_blob_len) {
     // Keep the RAM copy and retry the write on the minute tick (health_retry_save):
     // dropping it here would lose the new workouts until the phone resends the blob.
@@ -399,6 +417,13 @@ bool workout_apply(const uint8_t *bytes, uint16_t length) {
 void workout_load(void) { blob_ensure(); }
 
 void workout_retry_save(void) {
+  if (s_blob_shadowed) {
+    if (persist_write_data(WORKOUT_KEY, s_blob_shadow, s_shadow_len) == (int)s_shadow_len) {
+      s_blob_shadowed = false;
+      s_blob_dirty = false;
+    }
+    return;
+  }
   if (!s_blob_dirty || !s_blob_loaded) return;
   if (persist_write_data(WORKOUT_KEY, s_blob, s_blob_len) == (int)s_blob_len) s_blob_dirty = false;
 }

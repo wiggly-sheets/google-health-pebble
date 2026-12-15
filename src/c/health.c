@@ -11,6 +11,7 @@
 
 static Summary s_summary;
 static HealthStatus s_status = HEALTH_OK;
+static bool s_dropped_error;  // inbox_dropped latch: cleared by the next data-bearing inbox
 // Local day whose heart series was last accepted from a payload carrying its own UpdatedAt.
 // Stored with the record, so a failed payload that advances UpdatedAt cannot re-base the curve
 // after a restart.
@@ -328,6 +329,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if ((tuple = dict_find(iter, MESSAGE_KEY_Status)) && cstring_ok(tuple)) {
     s_status = status_from_text(tuple->value->cstring);
+    s_dropped_error = false;
     status_ok = s_status == HEALTH_OK;
     // A status without a detail must not keep showing the previous error's string.
     s_detail[0] = '\0';
@@ -408,6 +410,12 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
        overview_changed(overview_before, s_summary.overview_rows))) {
     touched = true;
   }
+  if (s_dropped_error && (touched || blob_touched)) {
+    // A completed resync supersedes the dropped-message error once real data lands.
+    s_dropped_error = false;
+    s_status = HEALTH_OK;
+    s_detail[0] = '\0';
+  }
   if (!touched && !blob_touched) return;
 
   // A blob-only message (a fresh workout set with no summary change) redraws below without
@@ -457,6 +465,7 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
 
 static void inbox_dropped(AppMessageResult reason, void *context) {
   (void)context;
+  s_dropped_error = true;
   s_status = HEALTH_ERROR;
   snprintf(s_detail, sizeof(s_detail), "%s",
            reason == APP_MSG_BUFFER_OVERFLOW ? "Update too big" : "Messages unavailable");
