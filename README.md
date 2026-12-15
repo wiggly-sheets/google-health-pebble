@@ -29,7 +29,7 @@ The settings page (Pebble app → Pebble Health Connect) controls:
 - **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle.
 - **Heartbeat animation** — on by default. Turn it off to keep the heart icon still.
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
-- **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables the metrics your account actually returned, plus any whose first fetch failed transiently and is still pending; after that your choice is kept. *Use detected values* restores that detected set.
+- **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables the metrics your account actually returned, plus any whose first fetch failed transiently or was refused (403) and is still pending; after that your choice is kept. *Use detected values* restores that detected set.
 - **Text size** — Compact fits more on screen (small watches), Regular is the default, Large is easier to read and shows less.
 - **Figure font** — Bitham (default), LECO, or Roboto for the big headline numbers. Text size controls body text; headline figures shrink only with Compact on Bitham and LECO (Roboto stays one size).
 - **Theme** — Auto (the dark look), Always dark, or Always light.
@@ -40,7 +40,7 @@ The settings page (Pebble app → Pebble Health Connect) controls:
 - **Daily step goal** — also used to colour the progress bar: red under 34%, orange under 67%, green at or above, on colour watches.
 - **Hourly activity goal** — hours today with 250+ steps to reach, 1 to 24, 9 by default.
 
-Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A change to the heart-rate device, the first metrics detection, or what the plugin fetches (fetch-gated metrics only; sleep stages, sleep awake and exercise days are always fetched) drops the cached summary; other changes, including which metrics you enable, only refresh the watch.
+Settings are one JSON object in `gh.settings`. The watch stores the encoded values in its summary record, so they survive a restart, and the phone sends them again as soon as the watch app starts. A change to the heart-rate device, the first metrics detection, or what the plugin fetches (fetch-gated metrics only; sleep stages, sleep awake and exercise days are always fetched) drops the cached summary; display-only changes only refresh the watch.
 
 ## Screenshots
 

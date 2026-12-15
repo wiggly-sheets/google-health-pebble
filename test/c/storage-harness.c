@@ -726,6 +726,19 @@ static void check_blob(void) {
     storage_scratch();
     workout_load();
     CHECK(workout_count() == 1);
+    /* Episode 2: retry straight from the parked shadow (no read first) persists it;
+     * deleting the shadow branch of workout_retry_save leaves dirty set and fails. */
+    g_fail_workout_write = true;
+    CHECK(workout_apply(blob1, (uint16_t)sizeof(blob1)));
+    (void)storage_scratch();
+    CHECK(s_blob_shadowed);
+    CHECK(s_blob_dirty);
+    g_fail_workout_write = false;
+    workout_retry_save();
+    CHECK(!s_blob_shadowed && !s_blob_dirty);
+    storage_scratch();
+    workout_load();
+    CHECK(workout_count() == 1);
   }
   g_fail_read = true;
   storage_scratch();

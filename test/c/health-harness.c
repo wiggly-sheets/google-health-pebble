@@ -865,7 +865,7 @@ int main(void) {
   deliver();
   CHECK(strcmp(health_status_text(), "Offline") == 0);
 
-  /* A refused persist is retried on the next message, not lost. */
+  /* A refused persist is retried when the updating timer expires, not lost. */
   {
     g_fail_store_write = true;
     g_timer_callback = NULL;
@@ -882,6 +882,30 @@ int main(void) {
     Summary stored;
     CHECK(storage_load(&stored));
     CHECK(stored.steps == 4321);
+  }
+  /* Inbox-top retry: a blob-only message persists the pending summary without
+   * saving itself and without the timer firing. */
+  {
+    uint8_t empty_blob[46] = {4, 0};
+    uint16_t ecrc = test_crc16(empty_blob, 44);
+    empty_blob[44] = (uint8_t)(ecrc & 0xff);
+    empty_blob[45] = (uint8_t)(ecrc >> 8);
+    g_fail_store_write = true;
+    fm_reset();
+    fm_int(MESSAGE_KEY_Steps, 4322);
+    deliver();
+    Summary before;
+    CHECK(storage_load(&before));
+    CHECK(before.steps == 4321);
+    g_fail_store_write = false;
+    g_timer_callback = NULL;
+    fm_reset();
+    fm_bytes(MESSAGE_KEY_WatchBlob, empty_blob, sizeof(empty_blob));
+    deliver();
+    CHECK(g_timer_callback == NULL);
+    Summary stored2;
+    CHECK(storage_load(&stored2));
+    CHECK(stored2.steps == 4322);
   }
   /* A dropped inbox message surfaces as an error, never silently. */
   CHECK(g_inbox_dropped != NULL);

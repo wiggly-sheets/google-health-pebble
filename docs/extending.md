@@ -119,8 +119,8 @@ Pitfalls:
 - A setting that changes what the plugin fetches (the heart-device filter) must clear the
   phone cache. The `setSettings` handler already does, and PKJS re-reads settings on every
   send.
-- `gh.settings` is shared through `localStorage`, so the plugin's normaliser is the contract,
-  not a copy.
+- `gh.settings` is shared through `localStorage`, so the plugin, PKJS and config normalisers are the contract,
+  not copies.
 - Overview rows are a setting of their own: a letter string such as `SLHAUF`, normalised in the
   plugin and the config page and validated by `storage_valid_overview_rows()` in storage.c
   (called from sanitize and health.c); `overview_rows_on()` only filters gated letters when
