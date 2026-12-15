@@ -480,6 +480,21 @@
         if (openSel) openSel.focus();
       }
     });
+    btnEl.addEventListener('keydown', function (event) {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeDropdowns();
+      syncDropdown(selectEl, panelEl, labelEl);
+      panelEl.hidden = false;
+      btnEl.setAttribute('aria-expanded', 'true');
+      var opts = panelEl.querySelectorAll('.dropdown-option');
+      if (!opts.length) return;
+      var target = null;
+      if (event.key === 'End' || event.key === 'ArrowUp') target = opts[opts.length - 1];
+      else target = panelEl.querySelector('.dropdown-option[aria-selected="true"]') || opts[0];
+      target.focus();
+    });
     panelEl.addEventListener('click', function (event) { event.stopPropagation(); });
     panelEl.addEventListener('keydown', function (event) {
       var options = Array.prototype.slice.call(panelEl.querySelectorAll('.dropdown-option'));

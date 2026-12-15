@@ -740,6 +740,10 @@ async function holdTokenBundle(epoch, bundle, skipIfMoved) {
       if (skipIfMoved && bundleMoved(current, bundle)) return false;
       await writeTokenBundle(epoch, bundle);
     } else {
+      if (skipIfMoved) {
+        var currentEmpty = await readStoredBundleRaw(epoch);
+        if (bundleMoved(currentEmpty, bundle)) return false;
+      }
       return await removeTokenBundle(epoch);
     }
     return true;
@@ -2983,7 +2987,7 @@ if (typeof Pebble !== 'undefined') {
                 try { curRestore = await readStoredBundleRaw(restoreEpoch); } catch (e) { return; }
                 if (!curRestore.accessToken && !curRestore.brokerRefresh && !curRestore.customRefreshToken) return;
                 if (bundleMoved(curRestore, custom)) return;
-                var liveOk = await holdTokenBundle(restoreEpoch, existing, true);
+                var liveOk = await holdTokenBundle(restoreEpoch, existing);
                 if (!liveOk || accountEpoch() !== restoreEpoch) return;
                 settingsRevBump();
                 try { clearCache(); } catch (e) {}
@@ -3047,7 +3051,14 @@ if (typeof Pebble !== 'undefined') {
                   try { emptyLock = await readBundleLock(sweepEpochNo); } catch (e) { emptyLockUnreadable = true; }
                   if (emptyLockUnreadable) sweepIncomplete = true;
                   if (!emptyLockUnreadable && (!emptyLock || !(emptyLock.expiresAt > Date.now()))) {
-                    try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
+                    var againLock = null;
+                    var againUnreadable = false;
+                    try { againLock = await readBundleLock(sweepEpochNo); } catch (e) { againUnreadable = true; }
+                    var sameLock = !againUnreadable && ((!againLock && !emptyLock) ||
+                      (againLock && emptyLock && againLock.owner === emptyLock.owner && againLock.expiresAt === emptyLock.expiresAt));
+                    if (sameLock) {
+                      try { await secureRemove(bundleLockKey(sweepEpochNo)); } catch (e) { sweepIncomplete = true; }
+                    } else sweepIncomplete = true;
                   }
                   // An active lock means a live writer or restore may still write credentials
                   // at this dead epoch after our empty read: fail honestly so a retry sweeps it.
