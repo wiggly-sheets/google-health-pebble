@@ -11,7 +11,9 @@
 
 static Summary s_summary;
 static HealthStatus s_status = HEALTH_OK;
-static bool s_dropped_error;  // inbox_dropped latch: cleared by the next data-bearing inbox
+static bool s_dropped_error;
+static HealthStatus s_status_before_drop;
+static bool s_has_status_before_drop;  // inbox_dropped latch: cleared by the next data-bearing inbox
 // Local day whose heart series was last accepted from a payload carrying its own UpdatedAt.
 // Stored with the record, so a failed payload that advances UpdatedAt cannot re-base the curve
 // after a restart.
@@ -236,6 +238,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   int32_t value;
   bool touched = false;
   bool blob_touched = false;
+  bool detail_seen = false;
   bool series_seen = false;
   bool updated_seen = false;
   bool status_ok = false;
@@ -330,12 +333,14 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   if ((tuple = dict_find(iter, MESSAGE_KEY_Status)) && cstring_ok(tuple)) {
     s_status = status_from_text(tuple->value->cstring);
     s_dropped_error = false;
+    s_has_status_before_drop = false;
     status_ok = s_status == HEALTH_OK;
     // A status without a detail must not keep showing the previous error's string.
     s_detail[0] = '\0';
     touched = true;
   }
   if (read_text(iter, MESSAGE_KEY_StatusDetail, s_detail, sizeof(s_detail), 0)) {
+    detail_seen = true;
     touched = true;
   }
   if (read_text(iter, MESSAGE_KEY_Source, s_summary.source, sizeof(s_summary.source), 0)) {
@@ -410,10 +415,13 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
        overview_changed(overview_before, s_summary.overview_rows))) {
     touched = true;
   }
-  if (s_dropped_error && (touched || blob_touched)) {
-    // A completed resync supersedes the dropped-message error once real data lands.
+  if (s_dropped_error && (touched || blob_touched) && !detail_seen) {
+    // A completed resync supersedes the dropped-message error once real data lands:
+    // restore the phone-sent status the drop overwrote, and leave a fresh detail
+    // carried by this very message alone (detail_seen) instead of wiping it.
     s_dropped_error = false;
-    s_status = HEALTH_OK;
+    s_status = s_has_status_before_drop ? s_status_before_drop : HEALTH_OK;
+    s_has_status_before_drop = false;
     s_detail[0] = '\0';
   }
   if (!touched && !blob_touched) return;
@@ -465,6 +473,10 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
 
 static void inbox_dropped(AppMessageResult reason, void *context) {
   (void)context;
+  if (!s_dropped_error) {
+    s_status_before_drop = s_status;
+    s_has_status_before_drop = true;
+  }
   s_dropped_error = true;
   s_status = HEALTH_ERROR;
   snprintf(s_detail, sizeof(s_detail), "%s",
