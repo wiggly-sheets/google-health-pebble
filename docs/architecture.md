@@ -49,7 +49,7 @@ path.
 
 ### Manual refresh
 
-Select outside the Workouts overlay (the Workouts page opens the session list, and inside the overlay Select picks the highlighted row), or a tap when touch is on and enabled, calls `health_refresh()`: it sets the updating
+Select outside the Workouts overlay (the Workouts page opens the session list, session detail returns to the list, an empty Workouts page refreshes, and inside the overlay Select otherwise picks the highlighted row), or a tap when touch is on and enabled, calls `health_refresh()`: it sets the updating
 flag, sends `{Refresh: 1}`, and redraws. PKJS `refresh()` invokes the plugin action
 `refresh` and ignores repeat presses while one is pending. The action handler never reads the
 cache: it fetches, writes the cache (a partial fetch is stored with its stale flag), and calls
@@ -81,7 +81,7 @@ account is connected. See `docs/byo-oauth.md`.
 - iOS suspends the Pebble app. No timer or background fetch is trustworthy, so every path has to
   work from a cold start and from cache.
 - The plugin is not a background service. There is no sync while the watchapp is closed.
-- The phone cache lives 5 minutes; both sides treat data older than 15 minutes as stale.
+- The phone cache lives 5 minutes; the watch treats data older than 15 minutes as stale.
 - The watch keeps the last summary in persistent storage, so it has something to draw with no
   phone.
 - On-watch `HealthService` is deliberately unused: it excludes Aplite, and Google Health is

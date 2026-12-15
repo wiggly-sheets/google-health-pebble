@@ -23,7 +23,8 @@ Files, in order:
    usable. A 403 on a core request is a refused metric, and a core 401 aborts the grant.
 2. `package.json` — append the message key to the END of `messageKeys`, and add the property to
    `plugin.sources[0].properties` with the shapes PKJS reads (`numericValue` + `shortText`, or
-   `longText` for a hex series).
+   `longText` for a hex series). Append the matching `MESSAGE_KEY_*` define to
+   `test/c/stub/pebble.h` at the same position (the manifest test enforces the order).
 3. `src/pkjs/index.js` — map the property to the key in `NUMERIC`, `TENTHS` or
    `THOUSANDTHS`, and add the property name to the `subscribe()` property list. A property missing
    from that list never arrives.
