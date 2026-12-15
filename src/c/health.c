@@ -73,7 +73,8 @@ static void reset_summary(void) {
 
 /** Drops the "Updating" flag and its expiry timer without a redraw. */
 static void updating_clear(void) {
-  if (s_updating_timer) {
+  // Keep the timer armed while a save is pending: its expiry retries the save once.
+  if (s_updating_timer && !s_save_pending) {
     app_timer_cancel(s_updating_timer);
     s_updating_timer = NULL;
   }
@@ -88,8 +89,9 @@ static void updating_expired(void *data) {
   s_updating_timer = NULL;
   s_updating = false;
   if (s_save_pending) {
+    // One retry per expiry: a persistently failing save waits for the next message
+    // (inbox_received retries at its top) instead of re-arming forever.
     s_save_pending = !storage_save(&s_summary);
-    if (s_save_pending) updating_arm();
   }
   ui_redraw();
 }

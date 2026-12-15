@@ -1423,6 +1423,7 @@ static void draw_today(GContext *ctx, Layout layout) {
 
   draw_footer(ctx, layout, true, footer_lines == 1 ? footer_probe : NULL);
 }
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 /** Alternating 1 px columns, so a hatch reads as "different" on a black-and-white screen. */
 static void fill_hatch(GContext *ctx, GRect box) {
   graphics_context_set_fill_color(ctx, s_ink);
@@ -1430,6 +1431,7 @@ static void fill_hatch(GContext *ctx, GRect box) {
     graphics_fill_rect(ctx, GRect(px, box.origin.y, 1, box.size.h), 0, GCornerNone);
   }
 }
+#endif
 
 /** Proportional stage bar and its legend; returns the y it used up. */
 static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, int bottom) {
@@ -1915,6 +1917,7 @@ static Layer *page_layer_create(GRect bounds, int page) {
   return layer;
 }
 
+#if PAGE_ANIMATION
 /** Ease out with a small settle past the edge, so the page lands rather than stops. */
 static const uint16_t TRANSITION_CURVE[9] = {
     0, 300, 560, 760, 900, 990, 1040, 1030, 1024,
@@ -1976,6 +1979,7 @@ static void transition_advance(void *data) {
   // Heap pressure: finish the slide now instead of stranding it.
   if (!s_transition_timer) transition_finish();
 }
+#endif
 
 #if PAGE_ANIMATION
 static bool transition_start(bool horizontal, int delta) {
@@ -2015,6 +2019,7 @@ static bool transition_start(bool horizontal, int delta) {
 
 // ---------------------------------------------------------------- input
 
+#if CAP_HEARTBEAT
 static bool heart_beat_active(void) {
   return s_canvas && health_has_data() && show_heartbeat() && !overlay_is_open() &&
          page_type_at(s_page) == PAGE_HEART && health_summary()->latest_heart_rate > 0;
@@ -2080,6 +2085,7 @@ static void beat_sync(void) {
   }
 #endif
 }
+#endif
 
 void ui_redraw(void) {
   theme_colors();
@@ -2089,7 +2095,9 @@ void ui_redraw(void) {
     s_page = 0;
     if (s_canvas && !s_transition_active) *(int *)layer_get_data(s_canvas) = s_page;
   }
+#if CAP_HEARTBEAT
   if (!s_in_beat_callback) beat_sync();
+#endif
   if (s_window && (!s_background_set || !gcolor_equal(s_background, s_background_applied))) {
     window_set_background_color(s_window, s_background);
     s_background_applied = s_background;
@@ -2217,11 +2225,17 @@ static void window_load(Window *window) {
 }
 
 static void window_unload(Window *window) {
+#if PAGE_ANIMATION
   transition_stop();
+#endif
+#if CAP_HEARTBEAT
   beat_stop();
+#endif
   layer_destroy(s_canvas);
   s_canvas = NULL;
+#if PAGE_ANIMATION
   transition_discard_next();
+#endif
 }
 
 void ui_init(void) {
@@ -2245,8 +2259,12 @@ void ui_init(void) {
 }
 
 void ui_deinit(void) {
+#if CAP_HEARTBEAT
   beat_stop();
+#endif
+#if PAGE_ANIMATION
   transition_stop();
+#endif
   tick_timer_service_unsubscribe();
   battery_state_service_unsubscribe();
 #if defined(PBL_TOUCH)
