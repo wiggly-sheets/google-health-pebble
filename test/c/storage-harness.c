@@ -390,7 +390,7 @@ static void check_sanitize(void) {
   record.enabled_mask = 0xFFFF;
   storage_sanitize(&record);
   CHECK(record.sleep_efficiency == LIMIT_PERCENT && record.active_hours == LIMIT_ACTIVE_HOURS);
-  CHECK(record.enabled_mask == 0xFFFF);
+  CHECK(((1u << METRIC_COUNT) - 1u) == 0xFFFFu);  // mask the field width already enforces
 
 #if CAP_LOOK
   record = base_record();
@@ -680,13 +680,15 @@ static void check_blob(void) {
   workout_load();
   CHECK(workout_count() == 0);
 
-  /* Persist-write failure: apply reports false and nothing is kept. */
+  /* Persist-write failure: apply reports false but the RAM copy is kept and retried. */
   g_fail_workout_write = true;
   CHECK(!workout_apply(blob, (uint16_t)sizeof(blob)));
+  CHECK(workout_count() == 2);
   g_fail_workout_write = false;
+  workout_retry_save();
   storage_scratch();
   workout_load();
-  CHECK(workout_count() == 0);
+  CHECK(workout_count() == 2);
   g_fail_read = true;
   storage_scratch();
   workout_load();

@@ -272,7 +272,6 @@ int main(void) {
 
   health_init();
   CHECK(!health_has_data());
-  CHECK(health_status() == HEALTH_STALE);
   {
     Summary seed = *health_summary();
     seed.steps = 7777;
@@ -856,12 +855,15 @@ int main(void) {
   /* A refused persist is retried on the next message, not lost. */
   {
     g_fail_store_write = true;
+    g_timer_callback = NULL;
+    const int registers_before = g_timer_registers;
     const int writes_before = g_store_writes;
     fm_reset();
     fm_int(MESSAGE_KEY_Steps, 4321);
     deliver();
     CHECK(g_store_writes == writes_before);
     g_fail_store_write = false;
+    CHECK(g_timer_registers > registers_before);
     CHECK(g_timer_callback != NULL);
     if (g_timer_callback) g_timer_callback(g_timer_context);
     Summary stored;

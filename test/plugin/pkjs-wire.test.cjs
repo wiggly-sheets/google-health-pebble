@@ -937,19 +937,28 @@ test('pkjs: a connect clear drops readings even when they arrived after the sign
 
 test('pkjs: an older clear cannot undo a newer one', () => {
   const h = harness();
+  const fresh = 200;  // harness clock starts at 100000ms; clears stamp that as clearedAtMs
   h.start();
   h.data({
     steps: numeric(500),
-    updated_at: { timestamp: { value: 10 } },
+    updated_at: { timestamp: { value: fresh } },
     status: { shortText: { text: 'ok' } },
   });
 
   assert.strictEqual(h.config({ type: 'clearCache', mode: 'disconnect', seq: 5 }).ok, true);
   assert.strictEqual(h.store.get(CACHE_KEY).includes('500'), false);
 
+  // A payload generated before the clear is dropped, not resurrected.
+  h.data({
+    steps: numeric(999),
+    updated_at: { timestamp: { value: 50 } },
+    status: { shortText: { text: 'ok' } },
+  });
+  assert.strictEqual(h.store.get(CACHE_KEY).includes('999'), false, 'stale payload dropped');
+
   h.data({
     steps: numeric(600),
-    updated_at: { timestamp: { value: 10 } },
+    updated_at: { timestamp: { value: fresh } },
     status: { shortText: { text: 'ok' } },
   });
   const sentBefore = h.sent.length;
@@ -992,7 +1001,7 @@ test('pkjs: a redelivered clear with an equal sequence changes nothing', () => {
   // A reading persisted after the first delivery must survive the redelivery.
   h.data({
     steps: numeric(700),
-    updated_at: { timestamp: { value: 30 } },
+    updated_at: { timestamp: { value: 200 } },
     status: { shortText: { text: 'ok' } },
   });
   const cached = h.store.get(CACHE_KEY);
@@ -1014,7 +1023,7 @@ test('pkjs: a redelivered clear with an equal sequence changes nothing', () => {
   assert.strictEqual(connect.applied, true);
   h.data({
     steps: numeric(800),
-    updated_at: { timestamp: { value: 40 } },
+    updated_at: { timestamp: { value: 200 } },
     status: { shortText: { text: 'ok' } },
   });
   const kept = h.store.get(CACHE_KEY);
@@ -1108,7 +1117,7 @@ test('pkjs: a connect clear kills a retry armed for the old payload', () => {
   // A later genuine send is not suppressed.
   h.data({
     steps: numeric(600),
-    updated_at: { timestamp: { value: 11 } },
+    updated_at: { timestamp: { value: 200 } },
     status: { shortText: { text: 'ok' } },
   });
   assert.strictEqual(h.sent.length, 1);
@@ -1322,7 +1331,7 @@ test('pkjs: a rejected invokeAction promise becomes an error payload', async () 
   assert.ok(payload.StatusDetail.includes('plugin gone'));
 });
 
-test('pkjs: a refresh that never answers times out after four minutes', () => {
+test('pkjs: a refresh that never answers times out after five minutes', () => {
   let calls = 0;
   const h = harness();
   h.api.invokeAction = () => {
@@ -1336,7 +1345,7 @@ test('pkjs: a refresh that never answers times out after four minutes', () => {
   assert.strictEqual(h.invokes[0].plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
   assert.strictEqual(h.invokes[0].action, 'refresh');
   assert.strictEqual(Object.keys(h.invokes[0].args).length, 0);
-  h.advance(239999);
+  h.advance(299999);
   assert.strictEqual(h.sent.length, 0);
 
   h.advance(1);
@@ -1706,7 +1715,7 @@ test('pkjs: the non-Aplite error replay fits the 1024-byte inbox', () => {
   h.start();
   h.data({ ...FULL,
     battery_level: numeric(73),
-    battery_status: { shortText: { text: 'High' } },
+    battery_status: { shortText: { text: 'Reconnect' } },
     battery_name: { shortText: { text: 'x'.repeat(20) } },
     battery_sync: numeric(1733700000),
   });
@@ -1723,7 +1732,7 @@ test('pkjs: the worst-case error replay fits both inboxes', () => {
     source: { shortText: { text: 's'.repeat(20) } },
     resting_source: { shortText: { text: 'r'.repeat(20) } },
     battery_level: numeric(73),
-    battery_status: { shortText: { text: 'High' } },
+    battery_status: { shortText: { text: 'Reconnect' } },
     battery_name: { shortText: { text: 'x'.repeat(20) } },
     battery_sync: numeric(1733700000),
   };
@@ -1776,5 +1785,30 @@ test('watch C maps page letters, row letters and battery words in the pinned ord
   assert.deepStrictEqual(words.split(',').map((s) => s.trim()).filter(Boolean), ['""', '"High"', '"Medium"', '"Low"', '"Empty"', '"Reconnect"']);
   const rowCases = [...ui.matchAll(/case '([A-Z])': \{/g)].map((m) => m[1]);
   assert.deepStrictEqual(rowCases, ['S', 'L', 'H', 'A', 'U']);
+  // Row bodies: each case reads its own summary field, so swapping bodies fails here.
+  const rowFields = { S: 'summary->steps', L: 'summary->sleep_minutes', H: 'summary->latest_heart_rate', A: 'summary->active_minutes', U: 'summary->active_hours' };
+  for (const letter of Object.keys(rowFields)) {
+    const at = ui.indexOf("case '" + letter + "': {");
+    assert.ok(at >= 0 && ui.slice(at, at + 1600).includes(rowFields[letter]), 'row ' + letter + ' reads ' + rowFields[letter]);
+  }
+  const floorsAt = ui.indexOf('default: {');
+  assert.ok(ui.slice(floorsAt, floorsAt + 400).includes('summary->floors'));
+  // Overview letters follow their metric bits in overview_rows_on.
+  assert.match(ui, /rows\[i\] == 'A'\s*\? metric_on\(METRIC_ACTIVE_MINUTES\)/);
+  assert.match(ui, /rows\[i\] == 'U' \? metric_on\(METRIC_ACTIVE_HOURS\)/);
+  assert.match(ui, /rows\[i\] == 'F' \? metric_on\(METRIC_FLOORS\)/);
+  // Battery status codes are wire-stable numerics, not just names.
+  const storageH = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'c', 'storage.h'), 'utf8');
+  const batteryCodes = { UNKNOWN: 0, HIGH: 1, MEDIUM: 2, LOW: 3, EMPTY: 4, RECONNECT: 5 };
+  for (const name of Object.keys(batteryCodes)) {
+    assert.match(storageH, new RegExp('#define BATTERY_STATUS_' + name + '\\s+' + batteryCodes[name] + '\\b'));
+  }
+  // Accent auto (0) defaults to green in ui.c.
+  assert.match(ui, /default:\s*return GColorGreen;/);
+  // Workout type labels match the plugin id order.
+  const workoutsC = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'c', 'workouts.c'), 'utf8');
+  const namesBlock = workoutsC.match(/WORKOUT_NAMES\[\] = \{([^}]*)\}/)[1];
+  assert.deepStrictEqual(namesBlock.split(',').map((s) => s.trim()).filter(Boolean),
+    ['""', '"Walk"', '"Run"', '"Bike"', '"Swim"', '"Hike"', '"Weights"', '"Yoga"', '"Workout"']);
 });
 
