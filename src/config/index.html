@@ -1637,17 +1637,20 @@
     connectPending = false;
     connectOk = false;
     disconnectBtn.disabled = true;
+    connectBtn.disabled = true;
     send({ type: 'disconnect' }).then(function (reply) {
       if (looksLikeStatus(reply)) render(reply);
       // The cached summary belongs to the account that just left, and the watch is told so.
       if (disconnectNeedsClear(reply)) requestCacheClear('disconnect');
       disconnectBtn.disabled = false;
+      connectBtn.disabled = false;
     }, function (error) {
       connectError = 'Disconnect failed. ' + reason(error);
       lastDetail = connectError;
       setState('Error', connectError);
       requestCacheClear('disconnect');
       disconnectBtn.disabled = false;
+      connectBtn.disabled = false;
     });
   });
 

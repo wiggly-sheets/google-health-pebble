@@ -650,8 +650,38 @@ async function readTokenBundle(epoch) {
     // other read failed) may leave the legacy keys holding the only other credential.
     if (stored.accessToken && stored.brokerRefresh) {
       try { await removeLegacyTokens(); } catch (e) {}
+      return stored;
     }
-    return stored;
+    // Partial stored bundle: fill the missing credential from the legacy keys once,
+    // or it stays partial forever and sign-in dies at the first expiry.
+    if (accountEpoch() !== epoch) return stored;
+    var legacyAccess = '';
+    var legacyBroker = '';
+    var accessOk2 = false;
+    var brokerOk2 = false;
+    try { legacyAccess = await secureItem(LEGACY_TOKEN_KEY); accessOk2 = true; } catch (e) {}
+    try { legacyBroker = await secureItem(LEGACY_BROKER_KEY); brokerOk2 = true; } catch (e) {}
+    var merged = {
+      accessToken: stored.accessToken || legacyAccess,
+      brokerRefresh: stored.brokerRefresh || legacyBroker,
+      expiresAt: stored.expiresAt,
+      customRefreshToken: stored.customRefreshToken || '',
+    };
+    if (!merged.accessToken || !merged.brokerRefresh) return stored;
+    return await withBundleLock(epoch, async function (owner) {
+      var current = await readStoredBundle(epoch);
+      if (current.accessToken && current.brokerRefresh) {
+        try { await removeLegacyTokens(); } catch (e) {}
+        return current;
+      }
+      if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) return merged;
+      var mergeOk = false;
+      try { await writeTokenBundle(epoch, merged); mergeOk = true; } catch (e) {}
+      if (accessOk2 && brokerOk2 && mergeOk) {
+        try { await removeLegacyTokens(); } catch (e) {}
+      }
+      return merged;
+    });
   }
   if (accountEpoch() !== epoch) return stored;
   var legacy = emptyBundle();
@@ -2482,7 +2512,7 @@ if (typeof Pebble !== 'undefined') {
         now, settings.activeHoursGoal, units);
       // Partial summaries are cached too, so a manual refresh is not repeated per cycle.
       var wrote = cacheWriteUnlessNewer(key, { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
-      if (wrote === 'newer') {
+      if (wrote === 'newer' || wrote === 'rev') {
         var cached = getCached(key, now, false);
         if (cached) {
           respond.data(envelope(buildProperties(cached.value.values, stepGoal(),
@@ -2535,7 +2565,7 @@ if (typeof Pebble !== 'undefined') {
       var wroteAction = cacheWriteUnlessNewer(cacheKey(now, settings.heartDevice),
         { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
       var answerValues = summary.values;
-      if (wroteAction === 'newer') {
+      if (wroteAction === 'newer' || wroteAction === 'rev') {
         var cachedAction = getCached(cacheKey(now, settings.heartDevice), now, false);
         if (cachedAction) answerValues = cachedAction.value.values;
       }
@@ -2696,8 +2726,11 @@ if (typeof Pebble !== 'undefined') {
                   // Fence fetches captured at restoreEpoch during the failed attempt:
                   // their cache writes carry the pre-restore settings revision, so the
                   // bump refuses them and the cache drops the attempted account rows.
-                  try { localStorage.setItem(SETTINGS_REV_KEY, String(settingsRevNow() + 1)); } catch (e) {}
+                  var revNow = settingsRevNow();
+                  try { localStorage.setItem(SETTINGS_REV_KEY, String(revNow + 1)); } catch (e) { settingsRevLocal = revNow + 1; }
                   clearCache();
+                  try { localStorage.removeItem(WATCH_BLOB_KEY); } catch (e) {}
+                  try { localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
                 }
               }
               // The live epoch now holds the restored bundle (or its newer rotation). The
@@ -2856,7 +2889,11 @@ if (typeof Pebble !== 'undefined') {
             };
             var firstSweepBound = accountEpoch();
             for (var epoch = 0; epoch <= firstSweepBound; epoch += 1) await sweepEpoch(epoch);
-            await removeLegacyTokens();
+            try {
+              await removeLegacyTokens();
+            } catch (e) {
+              sweepIncomplete = true;
+            }
             // Same second bump as connect: a request that started while the switch was in
             // flight must fail its final check, not answer the old account's readings.
             bumpedSecond = bumpAccountEpoch();
