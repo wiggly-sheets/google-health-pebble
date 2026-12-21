@@ -30,7 +30,7 @@ The settings page (Pebble app → Pebble Health Connect) controls:
 - **Heartbeat animation** — on by default. Turn it off to keep the heart icon still.
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
 - **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables the metrics your account actually returned, plus any whose first fetch failed transiently or was refused (403) and is still pending; after that your choice is kept. *Use detected values* restores that detected set.
-- **Text size** — Compact fits more on screen (small watches), Regular is the default, Large is easier to read and shows less.
+- **Text size** — Compact fits more on screen (small watches), Regular is the default, Large and Extra large are easier to read and show less.
 - **Figure font** — Bitham (default), LECO, or Roboto for the big headline numbers. Text size controls body text; headline figures shrink only with Compact on Bitham and LECO (Roboto stays one size).
 - **Theme** — Auto (the dark look), Always dark, or Always light.
 - **Heart-rate accent** — colour of the heart BPM figure: Auto, white, green, orange, blue, or pink. Monochrome watches draw it as ink.
@@ -144,7 +144,7 @@ npm test
 
 ## Status
 
-Version 1.1.1 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186, under zebulonmikula@gmail.com), which already has 1.0.0 and 1.1.0 releases. The build is green.
+Version 1.1.2 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186, under zebulonmikula@gmail.com), which already has 1.0.0, 1.1.0 and 1.1.1 releases. The build is green.
 
 Known limits:
 

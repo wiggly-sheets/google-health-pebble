@@ -217,7 +217,7 @@ void storage_sanitize(Summary *record) {
   }
 #if CAP_LOOK
   if (record->theme > 2) record->theme = 0;
-  if (record->text_size > 2) record->text_size = 1;
+  if (record->text_size > 3) record->text_size = 1;
   if (record->font > 2) record->font = 1;
   if (record->accent > 5) record->accent = 0;
 #else

@@ -21,7 +21,7 @@ var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
 var TAPS = ['bottom', 'anywhere', 'off'];
 var UNITS = ['auto', 'metric', 'imperial'];
-var TEXTS = ['compact', 'regular', 'large'];
+var TEXTS = ['compact', 'regular', 'large', 'xlarge'];
 var FONTS = ['leco', 'bitham', 'roboto'];
 // gh.settings.metrics keys, in EnabledMask bit order (must match the plugin and storage.h).
 var METRIC_KEYS = [

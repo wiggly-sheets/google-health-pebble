@@ -529,7 +529,11 @@ int main(void) {
   fm_reset();
   fm_int(MESSAGE_KEY_TextSize, 3);
   deliver();
-  CHECK(health_summary()->text_size == (CAP_LOOK ? 2 : 1));
+  CHECK(health_summary()->text_size == (CAP_LOOK ? 3 : 1));
+  fm_reset();
+  fm_int(MESSAGE_KEY_TextSize, 4);
+  deliver();
+  CHECK(health_summary()->text_size == (CAP_LOOK ? 3 : 1));
   fm_reset();
   fm_int(MESSAGE_KEY_Font, 2);
   deliver();

@@ -305,7 +305,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
       touched = true;
     }
   }
-  READ_FIELD(iter, MESSAGE_KEY_TextSize, 0, 2, false, s_summary.text_size);
+  READ_FIELD(iter, MESSAGE_KEY_TextSize, 0, 3, false, s_summary.text_size);
   READ_FIELD(iter, MESSAGE_KEY_Font, 0, 2, false, s_summary.font);
   // Only a real 1..24 is a goal; a value outside it falls back to the default, as storage does.
   if (read_number(iter, MESSAGE_KEY_ActiveHoursGoal, 1, LIMIT_ACTIVE_HOURS, false, &value)) {

@@ -326,7 +326,7 @@ test('pkjs: settings ride with every payload', () => {
   h.store.set(SETTINGS_KEY, JSON.stringify(settings({
     pages: ['heart', 'sleep', 'today', 'overview'],
     dots: false, time: true, battery: false,
-    theme: 'light', accent: 'blue', textSize: 'large', font: 'roboto',
+    theme: 'light', accent: 'blue', textSize: 'xlarge', font: 'roboto',
     swipe: 'both', tap: 'off', units: 'imperial',
     metrics: { distance: true, spo2: true },
   })));
@@ -337,7 +337,7 @@ test('pkjs: settings ride with every payload', () => {
   assert.strictEqual(payload.OverviewRows, 'SLHAUF');
   assert.strictEqual(payload.Theme, 2);
   assert.strictEqual(payload.Accent, 4);
-  assert.strictEqual(payload.TextSize, 2);
+  assert.strictEqual(payload.TextSize, 3);
   assert.strictEqual(payload.Font, 2);
   assert.strictEqual(payload.Swipe, 2);
   assert.strictEqual(payload.Tap, 2);
@@ -1607,13 +1607,13 @@ test('enums: plugin index arrays match the C meaning order', () => {
   assert.deepStrictEqual(grab('ACCENTS'), ['auto', 'white', 'green', 'orange', 'blue', 'pink']);
   assert.deepStrictEqual(grab('SWIPES'), ['horizontal', 'vertical', 'both']);
   assert.deepStrictEqual(grab('TAPS'), ['bottom', 'anywhere', 'off']);
-  assert.deepStrictEqual(grab('TEXTS'), ['compact', 'regular', 'large']);
+  assert.deepStrictEqual(grab('TEXTS'), ['compact', 'regular', 'large', 'xlarge']);
   assert.deepStrictEqual(grab('FONTS'), ['leco', 'bitham', 'roboto']);
   assert.deepStrictEqual(grab('UNITS'), ['auto', 'metric', 'imperial']);
   const storageH = fs.readFileSync(path.join(__dirname, '../../src/c/storage.h'), 'utf8');
   for (const token of [
     '0 auto, 1 dark, 2 light',
-    '0 compact, 1 regular, 2 large',
+    '0 compact, 1 regular, 2 large, 3 extra large',
     '0 LECO, 1 Bitham, 2 Roboto',
     '0 auto, 1 white, 2 green, 3 orange, 4 blue, 5 pink',
     '0 horizontal, 1 vertical, 2 both',

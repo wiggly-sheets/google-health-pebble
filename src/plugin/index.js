@@ -45,7 +45,7 @@ var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
 var TAPS = ['bottom', 'anywhere', 'off'];
 var UNITS = ['auto', 'metric', 'imperial'];
-var TEXTS = ['compact', 'regular', 'large'];
+var TEXTS = ['compact', 'regular', 'large', 'xlarge'];
 var FONTS = ['leco', 'bitham', 'roboto'];
 var CONNECTIONS = ['managed', 'custom'];
 // gh.settings.metrics keys, in EnabledMask bit order. Everything else is always shown.

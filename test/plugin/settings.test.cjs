@@ -185,9 +185,10 @@ test('settings: read and write share the gh.settings key', () => {
   }
 });
 
-test('settings: text size accepts only the three named sizes', () => {
+test('settings: text size accepts only the four named sizes', () => {
   assert.strictEqual(health.normalizeSettings({ textSize: 'compact' }).textSize, 'compact');
   assert.strictEqual(health.normalizeSettings({ textSize: 'large' }).textSize, 'large');
+  assert.strictEqual(health.normalizeSettings({ textSize: 'xlarge' }).textSize, 'xlarge');
   for (const textSize of ['Compact', 'big', '', 0, null, ['large'], {}]) {
     assert.strictEqual(health.normalizeSettings({ textSize }).textSize, 'regular');
   }

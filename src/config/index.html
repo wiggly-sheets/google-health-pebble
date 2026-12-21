@@ -198,6 +198,7 @@
       <option value="compact">Compact (fits more)</option>
       <option value="regular">Regular</option>
       <option value="large">Large (easier to read)</option>
+      <option value="xlarge">Extra large (largest)</option>
     </select>
     <label for="accent">Heart-rate accent</label>
     <select id="accent" class="settings-input">
@@ -309,7 +310,7 @@
 
   // Not injected by the build: bump this with package.json on every release (test/plugin/
   // config-static.test.cjs fails when the two disagree).
-  var VERSION = '1.1.1';
+  var VERSION = '1.1.2';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
@@ -327,7 +328,7 @@
   var OVERVIEW_ROW_DEFAULT = 'SLHAUF';
   var THEMES = ['auto', 'dark', 'light'];
   var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
-  var TEXTS = ['compact', 'regular', 'large'];
+  var TEXTS = ['compact', 'regular', 'large', 'xlarge'];
   var FONTS = ['leco', 'bitham', 'roboto'];
   var SWIPES = ['horizontal', 'vertical', 'both'];
   var TAPS = ['bottom', 'anywhere', 'off'];

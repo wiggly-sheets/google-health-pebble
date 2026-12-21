@@ -55,7 +55,7 @@ static AppTimer *s_beat_timer;
 // needs a redraw.
 static GColor s_ink = GColorWhite;
 static GColor s_muted = GColorWhite;
-// 0 compact, 1 regular, 2 large; set from the stored setting on every draw.
+// 0 compact, 1 regular, 2 large, 3 extra large; set from the stored setting on every draw.
 static uint8_t s_text = 1;
 static uint8_t s_font = 0;
 static GColor s_accent = GColorWhite;
@@ -103,7 +103,7 @@ static GColor accent_color(uint8_t accent) {
 static void theme_colors(void) {
   bool light = theme_is_light();
 #if CAP_LOOK
-  s_text = health_summary()->text_size <= 2 ? health_summary()->text_size : 1;
+  s_text = health_summary()->text_size <= 3 ? health_summary()->text_size : 1;
   s_font = health_summary()->font <= 2 ? health_summary()->font : 1;
 #else
   s_text = 1;
@@ -220,6 +220,7 @@ GFont small_font(bool big) {
 #if CAP_LOOK
   if (s_text == 0) return fonts_get_system_font(FONT_KEY_GOTHIC_14);
   if (s_text == 2) return fonts_get_system_font(FONT_KEY_GOTHIC_18);
+  if (s_text == 3) return fonts_get_system_font(FONT_KEY_GOTHIC_24);
 #endif
   return fonts_get_system_font(big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
 }
@@ -233,6 +234,10 @@ GFont body_font(bool big, bool tight) {
     if (big) return fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
     if (tight) return fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
     return fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  }
+  if (s_text == 3) {
+    if (tight) return fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+    return fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
   }
 #endif
   if (big) return fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
@@ -393,7 +398,7 @@ static Layout layout_for(GRect bounds) {
   bool tight = inner.size.h < 140;
   // The text size setting shifts every text line, so rows and boxes follow the same step.
   uint8_t text = LOOK_TEXT;
-  if (text > 2) text = 1;
+  if (text > 3) text = 1;
   int small = big ? 22 : 18;
   int body = big ? 28 : (tight ? 18 : 22);
   if (text == 0) {
@@ -402,6 +407,9 @@ static Layout layout_for(GRect bounds) {
   } else if (text == 2) {
     small += 4;
     body += 4;
+  } else if (text == 3) {
+    small += 8;
+    body += tight ? 12 : 8;
   }
   return (Layout){
       .inner = inner,
@@ -756,6 +764,7 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
 #if CAP_LOOK
   if (s_text == 0) base = layout.big ? 22 : 20;
   if (s_text == 2) base = layout.big ? 28 : 22;
+  if (s_text == 3) base = layout.big ? 38 : 32;
 #endif
   // Fit every cell when the space allows it: rows shrink and then the font steps down before
   // a stat is hidden behind +N.
@@ -764,11 +773,21 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
   // The row height picks the size and nothing below steps it back up, so a cramped row never
   // widens a value that already fits small.
 #if CAP_LOOK
-  int size = (s_text == 2 || layout.big) ? 18 : 14;
+  int size = s_text == 3 ? 24 : (s_text == 2 || layout.big) ? 18 : 14;
 #else
   int size = layout.big ? 18 : 14;  // Aplite text size is fixed regular.
 #endif
   int row_min = 16;
+#if CAP_LOOK
+  if (s_text == 3) {
+    size = 24;
+    row_min = 28;
+    if (fit < row_min) {
+      size = 18;
+      row_min = 16;
+    }
+  }
+#endif
   if (fit < 16) {
     size = 14;
     row_min = 14;
@@ -777,9 +796,10 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
     size = 9;
     row_min = 10;
   }
-  GFont font = fonts_get_system_font(size == 9 ? FONT_KEY_GOTHIC_09
+  GFont font = fonts_get_system_font(size == 9    ? FONT_KEY_GOTHIC_09
                                      : size == 14 ? FONT_KEY_GOTHIC_14
-                                                  : FONT_KEY_GOTHIC_18);
+                                     : size == 18 ? FONT_KEY_GOTHIC_18
+                                                  : FONT_KEY_GOTHIC_24);
   int row_h = fit;
   if (row_h > base) row_h = base;
   if (row_h < row_min) row_h = row_min;
@@ -811,11 +831,24 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
     // down from the row's, so neither half widens what it already measured. Aplite keeps the
     // base size and lets long text ellipsis instead; the segment has no room for the re-measure.
 #if !PBL_PLATFORM_APLITE
+    if (label.w + value.w + 4 > cell_w && label_size > 18) {
+      label_size = 18;
+      label_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+      label = graphics_text_layout_get_content_size(
+          cells[i].label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+    }
     if (label.w + value.w + 4 > cell_w && label_size > 14) {
       label_size = 14;
       label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
       label = graphics_text_layout_get_content_size(
           cells[i].label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
+    }
+    if (label.w + value.w + 4 > cell_w && value_size > 18) {
+      value_size = 18;
+      value_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+      value = graphics_text_layout_get_content_size(
+          cells[i].value, value_font, measure, GTextOverflowModeTrailingEllipsis,
+          GTextAlignmentRight);
     }
     if (label.w + value.w + 4 > cell_w && value_size > 14) {
       value_size = 14;
@@ -976,6 +1009,11 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   GRect measure = GRect(0, 0, 2000, row_h);
   // A short row cannot hold the large font, so the row height picks the type size.
   GFont label_font = row_h >= 24 ? small_font(layout.big) : fonts_get_system_font(FONT_KEY_GOTHIC_14);
+#if CAP_LOOK
+  if (s_text == 3 && row_h < 30) {
+    label_font = fonts_get_system_font(row_h >= 22 ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  }
+#endif
   GFont value_font = body_font(layout.big, layout.tight);
 #if !PBL_PLATFORM_APLITE
   if (row_h < 20) {
@@ -983,6 +1021,11 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   } else if (row_h < 26) {
     value_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   }
+#if CAP_LOOK
+  else if (s_text == 3 && row_h < 32) {
+    value_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  }
+#endif
 #endif
   GSize name = graphics_text_layout_get_content_size(
       label, label_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
@@ -1064,7 +1107,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
   // Compact text needs a 20 px row, so every fit test uses the same floor the row itself
   // needs. A fixed 16 let the rows run past the footer.
 #if CAP_LOOK
-  int row_min = s_text == 0 ? 20 : 14;
+  int row_min = s_text == 0 ? 20 : s_text == 3 ? 28 : 14;
 #else
   int row_min = 14;  // Aplite text size is fixed regular.
 #endif
@@ -1099,6 +1142,7 @@ static void draw_overview(GContext *ctx, Layout layout) {
 #if CAP_LOOK
   if (s_text == 0) row_cap = layout.big ? 24 : 20;
   if (s_text == 2) row_cap = layout.big ? 34 : 28;
+  if (s_text == 3) row_cap = layout.big ? 38 : 32;
 #endif
   if (row_h > row_cap) row_h = row_cap;
 
@@ -1395,7 +1439,7 @@ static void draw_today(GContext *ctx, Layout layout) {
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
 
   // The week strip sits on the footer's shoulder, but only when the stats still fit above it.
-  const int row_min = 16;
+  const int row_min = (CAP_LOOK && s_text == 3) ? 28 : 16;
   int strip_h = layout.big ? 28 : 22;
   if (metric_on(METRIC_EXERCISE_DAYS) && summary->exercise_days >= 0 &&
       bottom - y - (strip_h + 2) >= need_rows * row_min + goal_h) {
@@ -1594,7 +1638,7 @@ static void draw_battery(GContext *ctx, Layout layout) {
   }
   int bottom = inner.origin.y + inner.size.h - (alert ? footer_line_h(layout) : 0);
 
-  int figure_h = layout.big ? 40 : 32;
+  int figure_h = (layout.big || s_text == 3) ? 40 : 32;
   int body_h = layout.big ? 26 : 18;
   int gap = layout.big ? 10 : 6;
   bool show_sync = true;

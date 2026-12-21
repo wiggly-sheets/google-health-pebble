@@ -397,11 +397,11 @@ static void check_sanitize(void) {
 #if CAP_LOOK
   record = base_record();
   record.theme = 2;
-  record.text_size = 2;
+  record.text_size = 3;
   record.font = 2;
   record.accent = 5;
   storage_sanitize(&record);
-  CHECK(record.theme == 2 && record.text_size == 2 && record.font == 2 && record.accent == 5);
+  CHECK(record.theme == 2 && record.text_size == 3 && record.font == 2 && record.accent == 5);
   record = base_record();
   record.theme = 9;
   record.text_size = 9;
