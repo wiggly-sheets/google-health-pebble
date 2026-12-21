@@ -221,7 +221,7 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
 7. Publish:
    `pebble publish --pbw build/google-health-pebble.pbw --replace-screenshots`. Add
    `--release-notes` for the listing, and `--is-published` when the release should be visible
-   immediately (the app is released unlisted).
+   immediately (the app is publicly listed).
 
 ## Known SDK limits
 

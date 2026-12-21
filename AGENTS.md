@@ -15,7 +15,7 @@ Project: Pebble watchapp and phone plugin showing Google Health data. See README
 - `npm test` runs the plugin unit tests with the Node test runner.
 - `pebble doctor` checks the project manifest and resources.
 - Emulator flow: `pebble install --emulator flint`, wait about 12 seconds, inject data with `pebble send-app-message`, then `pebble screenshot --no-open`. Message key IDs are in `build/appinfo.json`.
-- Publishing: `pebble publish --pbw build/google-health-pebble.pbw ...`. The app is on the RePebble store and released unlisted.
+- Publishing: `pebble publish --pbw build/google-health-pebble.pbw ...`. The app is publicly listed on the RePebble store.
 
 ## Pebble documentation for agents
 
