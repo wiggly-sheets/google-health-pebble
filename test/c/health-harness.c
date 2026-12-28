@@ -582,7 +582,11 @@ int main(void) {
   fm_reset();
   fm_int(MESSAGE_KEY_Flags, 0x1F);
   deliver();
-  CHECK(health_summary()->flags == 5);
+  CHECK(health_summary()->flags == 0x1F);
+  fm_reset();
+  fm_int(MESSAGE_KEY_Flags, 0x3F);
+  deliver();
+  CHECK(health_summary()->flags == 0x1F);
   fm_reset();
   fm_int(MESSAGE_KEY_Swipe, 1);
   fm_int(MESSAGE_KEY_Tap, 2);

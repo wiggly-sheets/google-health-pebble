@@ -390,7 +390,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   {
     const struct { uint32_t key; int32_t high; uint8_t off; } tail[] = {
-      {MESSAGE_KEY_Flags, 0x0F, offsetof(Summary, flags)},
+      {MESSAGE_KEY_Flags, 0x1F, offsetof(Summary, flags)},
       {MESSAGE_KEY_Swipe, 2, offsetof(Summary, swipe)},
       {MESSAGE_KEY_Tap, 2, offsetof(Summary, tap)},
       {MESSAGE_KEY_Units, 2, offsetof(Summary, units)},

@@ -301,7 +301,7 @@ static void check_sanitize(void) {
   record = base_record();
   record.flags = 0xFF;
   storage_sanitize(&record);
-  CHECK(record.flags == 0x0F);
+  CHECK(record.flags == 0x1F);
   record = base_record();
   record.battery_status = BATTERY_STATUS_RECONNECT + 4;
   storage_sanitize(&record);

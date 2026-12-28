@@ -205,7 +205,12 @@ void workouts_draw(GContext *ctx, Layout layout) {
 
   session_length(total, line, sizeof(line));
   text_box(ctx, line, body_font(layout.big, layout.tight),
-           GRect(x, y, w, layout.line_body + 6), accent_reading());
+           GRect(x, y, w, layout.line_body + 6),
+#if CAP_LOOK
+           ui_high_contrast() ? ui_ink() : accent_reading());
+#else
+           accent_reading());
+#endif
   y += layout.line_body + 8;
 
   snprintf(line, sizeof(line), "%d workout%s this week", count, count == 1 ? "" : "s");

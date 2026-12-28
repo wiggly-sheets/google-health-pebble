@@ -319,6 +319,7 @@ function normalizeSettings(raw) {
     hiddenPages: hiddenPageList(source.hiddenPages),
     metrics: normalizeMetrics(source.metrics),
     pageStats: normalizePageStats(source.pageStats),
+    highContrast: typeof source.highContrast === 'boolean' ? source.highContrast : false,
   };
 }
 

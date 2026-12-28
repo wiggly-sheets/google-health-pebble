@@ -103,7 +103,7 @@ typedef struct {
   int8_t sleep_efficiency;  // percent, -1 when unknown
   int8_t active_hours;      // local hours today with 250+ steps, -1 unknown
   int8_t active_hours_goal;  // hours to reach, 9 by default
-  uint8_t flags;       // bit 1 dots, bit 2 time, bit 4 battery, bit 8 heartbeat
+  uint8_t flags;       // bit 1 dots, bit 2 time, bit 4 battery, bit 8 heartbeat, bit 16 high contrast
   uint8_t theme;       // 0 auto, 1 dark, 2 light
   uint8_t text_size;  // 0 compact, 1 regular, 2 large, 3 extra large, 4 huge
   uint8_t font;        // 0 LECO, 1 Bitham, 2 Roboto

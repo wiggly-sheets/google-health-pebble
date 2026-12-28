@@ -205,7 +205,7 @@ void storage_sanitize(Summary *record) {
     record->skin_temp_delta = INT16_MIN;
   }
   record->enabled_mask &= (uint16_t)((1u << METRIC_COUNT) - 1u);
-  record->flags &= 0x0F;
+  record->flags &= 0x1F;
   record->battery_level = (int8_t)clamped(record->battery_level, -1, LIMIT_BATTERY_LEVEL);
   record->battery_sync = clamped(record->battery_sync, 0, LIMIT_BATTERY_SYNC);
   // A status code past the last word would sit on the Battery page as if it meant something.

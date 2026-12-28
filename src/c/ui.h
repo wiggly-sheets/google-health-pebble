@@ -34,4 +34,5 @@ GColor ui_background_color(void);
 
 // Status line shared with the workouts page footer slot.
 bool ui_status_is_alert(void);
+bool ui_high_contrast(void);
 const char *ui_status_line_text(Layout layout);

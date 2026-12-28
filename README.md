@@ -27,6 +27,7 @@ The settings page (Pebble app → Pebble Health Connect) controls:
 - **Pages** — Overview is always the first page. Turn Today, Sleep, Heart, Battery, and Workouts on or off, and drag or use the up/down buttons to order the enabled pages. Changing pages slides the new page in, like the stock menu; Aplite jumps straight to it.
 - **Overview rows** — which of Steps, Sleep, Heart, Active minutes, Active hours, and Floors appear on Overview, and their order. One row always stays on.
 - **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle.
+- **Display and style** — MIP-aware Light, Dark, and Auto themes (Auto uses light by day and dark at night), a High contrast toggle (pure ink, heavier bars and lines, accent only on key readings), and Style presets Minimal, Classic, and Bold that set pages, text size, and readings while leaving appearance choices alone. The accent picker hides on monochrome watches (diorite and flint).
 - **Look details** — the active page marker takes the heart-rate accent, units are smaller and muted beside figures, the step bar is rounded with a goal tick and a 7-day step strip, the Today line shows steps to go or a goal-hit streak, empty pages show placeholder bars while syncing, sleep stages use rounded colored segments with legend dots, the heart graph has a soft fill, 2px line, and last-point dot, workout rows and details have type icons plus 7-day activity dots, and the battery uses rounded fill with a sync clock.
 - **Heartbeat animation** — on by default. Turn it off to keep the heart icon still.
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
@@ -141,7 +142,7 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-393 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
+397 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 

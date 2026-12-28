@@ -1008,3 +1008,35 @@ test('config: every id the script queries exists in the page', () => {
     assert.ok(PAGE.includes('id="' + id + '"'), '#' + id + ' present in page');
   }
 });
+
+
+test('config: MIP themes and high contrast are wired in the page', () => {
+  assert.match(PAGE, /<option value="auto">Auto \(light day, dark night\)<\/option>/);
+  assert.match(PAGE, /<div id="accentRow">/);
+  assert.match(PAGE, /<div class="row look-only" id="highContrastRow">/);
+  assert.match(PAGE, /<input id="highContrast" type="checkbox" class="settings-input">/);
+  const defaults = SCRIPT.match(/var DEFAULT_SETTINGS = \{[\s\S]*?\n  \};/)[0];
+  assert.match(defaults, /highContrast: false/);
+  assert.match(SCRIPT, /highContrast: source\.highContrast === true/);
+  assert.match(SCRIPT, /highContrastEl\.checked = settings\.highContrast === true;/);
+  assert.match(SCRIPT, /settings\.highContrast = highContrastEl\.checked === true;/);
+  assert.match(SCRIPT, /accentRow\.hidden = limited \|\| platform === 'diorite' \|\| platform === 'flint';/);
+});
+
+test('config: style presets apply pages, text and readings', () => {
+  assert.match(PAGE, /id="stylePresets"/);
+  for (const [name, label] of [['minimal', 'Minimal'], ['classic', 'Classic'], ['bold', 'Bold']]) {
+    assert.match(PAGE, new RegExp('data-preset="' + name + '">' + label + '<\\/button>'));
+  }
+  const presets = SCRIPT.match(/var STYLE_PRESETS = \{[\s\S]*?\n  \};/)[0];
+  assert.match(presets, /minimal:/);
+  assert.match(presets, /classic:/);
+  assert.match(presets, /bold:/);
+  assert.match(SCRIPT, /function applyPreset\(name\)/);
+  assert.match(SCRIPT, /var next = cloneSettings\(settings\);/);
+  assert.match(SCRIPT, /next\.hiddenPages = preset\.hiddenPages\.slice\(\);/);
+  assert.match(SCRIPT, /next\.overviewRows = preset\.overviewRows;/);
+  assert.match(SCRIPT, /next\.textSize = preset\.textSize;/);
+  assert.match(SCRIPT, /next\.metrics = metrics;/);
+  assert.match(SCRIPT, /applyPreset\(btn\.dataset\.preset\)/);
+});

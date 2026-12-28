@@ -126,7 +126,8 @@ Rules:
   the worst inbound message, plus a 236-byte `WatchBlob`) is about 920 bytes on the error-replay
   path (about 875 bytes on the data path), inside the 1024 ask.
 - `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Aplite compiles the Battery page out, so `B` is dropped for it. `Flags` packs the display
-  choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
+  choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation, bit 16
+  high contrast.
 - `TextSize` is 0 Compact through 4 Huge. `PageStats` packs the three per-page main-stat
   choices into three nibbles (Today bits 0-3, Sleep bits 4-7, Heart bits 8-11; defaults all 0).
   Aplite ignores `PageStats` and resets it to 0.
@@ -134,7 +135,8 @@ Rules:
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
   `settings.readonly` scope reaches the watch.
 - The Battery page colours its fill by level on colour watches: red at 20% or below, orange at
-  50% or below, green above 50%. Monochrome watches draw the same bar in ink.
+  50% or below, green above 50%. Monochrome watches draw the same bar in ink. High contrast uses
+  ink fill and a heavier outline.
 
 ## Storage on the watch
 
@@ -248,7 +250,11 @@ reads as up to date.
 - The Google app is In production, unverified, for personal use. The 100-user cap and the
   unverified warning remain, and broker refresh tokens no longer expire after 7 days. A public
   listing still needs OAuth verification and a CASA security assessment.
-- Theme "auto" currently draws dark. `ui.c` only picks the light palette when the stored theme
-  is 2 (light); SDK 4.44 has no appearance API to ask whether the system is light.
+- Theme "auto" draws light during local day hours (07:00-18:59) and dark at night; theme 1 is
+  always dark and theme 2 always light. SDK 4.44 has no appearance API to ask the system.
+  High contrast (Flags bit 16) removes muted gray, thickens bars and lines, and keeps the accent
+  on key readings. Monochrome watches (diorite, flint) hide the accent picker. Style presets
+  Minimal, Classic and Bold are config-only shortcuts that fill existing page, stat and text
+  settings. Aplite compiles theme, high contrast and presets' appearance choices out.
 - The watch reads no sensor of its own. All readings come from Google Health, and the Heart page
   says so.

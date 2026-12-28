@@ -70,6 +70,7 @@ const DEFAULTS = {
   overviewRows: 'SLHAUF',
   metrics: undefined,
   pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' },
+  highContrast: false,
 };
 
 function heartBody(points) {
@@ -3815,5 +3816,14 @@ test('status: a fenced revoked refresh is not connected', async () => {
     global.fetch = realFetch;
     delete global.Pebble;
     delete global.localStorage;
+  }
+});
+
+
+test('settings: high contrast is a boolean', () => {
+  assert.strictEqual(health.normalizeSettings({ highContrast: true }).highContrast, true);
+  assert.strictEqual(health.normalizeSettings({ highContrast: false }).highContrast, false);
+  for (const highContrast of [1, 'true', null, {}, []]) {
+    assert.strictEqual(health.normalizeSettings({ highContrast }).highContrast, false);
   }
 });

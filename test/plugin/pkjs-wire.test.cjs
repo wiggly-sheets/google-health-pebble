@@ -1842,3 +1842,16 @@ test('watch C maps page letters, row letters and battery words in the pinned ord
     ['""', '"Walk"', '"Run"', '"Bike"', '"Swim"', '"Hike"', '"Weights"', '"Yoga"', '"Workout"']);
 });
 
+
+
+test('pkjs: high contrast rides in Flags bit 16', () => {
+  const bare = harness();
+  bare.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(bare.lastSent().Flags & 16, 0);
+
+  const on = harness();
+  on.store.set(SETTINGS_KEY, JSON.stringify(settings({ highContrast: true })));
+  on.start().data({ status: { shortText: { text: 'ok' } } });
+  assert.strictEqual(on.lastSent().Flags & 16, 16);
+  assert.strictEqual(on.lastSent().Flags, 15 | 16);
+});

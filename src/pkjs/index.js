@@ -248,6 +248,7 @@ function readSettings() {
     hiddenPages: hiddenPageList(raw.hiddenPages),
     metrics: normalizeMetrics(raw.metrics),
     pageStats: normalizePageStats(raw.pageStats),
+    highContrast: typeof raw.highContrast === 'boolean' ? raw.highContrast : false,
   };
 }
 
@@ -323,7 +324,7 @@ function settingsPayload() {
   var payload = {
     PageOrder: order,
     Flags: (settings.dots ? 1 : 0) | (settings.time ? 2 : 0) | (settings.battery ? 4 : 0) |
-      (settings.heartbeat ? 8 : 0),
+      (settings.heartbeat ? 8 : 0) | (settings.highContrast ? 16 : 0),
     Theme: THEMES.indexOf(settings.theme),
     Accent: ACCENTS.indexOf(settings.accent),
     TextSize: TEXTS.indexOf(settings.textSize),

@@ -102,6 +102,8 @@
   .row label { margin: 0; }
   .row input[type=checkbox] { width: 22px; height: 22px; flex: none; }
   .row select { flex: 1; min-width: 0; margin: 0; }
+  .preset-buttons { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .preset-buttons button { margin: 0; padding: 6px 10px; }
   @media (prefers-reduced-motion: no-preference) {
     button { transition: background-color .12s ease, border-color .12s ease; }
   }
@@ -181,10 +183,19 @@
       <label for="heartbeat">Heartbeat animation</label>
       <input id="heartbeat" class="settings-input" type="checkbox">
     </div>
+    <div class="row" id="stylePresets">
+      <label>Style</label>
+      <div class="preset-buttons">
+        <button type="button" class="secondary" data-preset="minimal">Minimal</button>
+        <button type="button" class="secondary" data-preset="classic">Classic</button>
+        <button type="button" class="secondary" data-preset="bold">Bold</button>
+      </div>
+    </div>
+    <p class="hint">Presets set pages, text size and readings. Fine-tune anything below.</p>
     <div id="lookFields">
     <label for="theme">Theme</label>
     <select id="theme" class="settings-input">
-      <option value="auto">Auto (dark)</option>
+      <option value="auto">Auto (light day, dark night)</option>
       <option value="dark">Always dark</option>
       <option value="light">Always light</option>
     </select>
@@ -202,6 +213,7 @@
       <option value="xlarge">Extra large</option>
       <option value="huge">Huge (largest, less on screen)</option>
     </select>
+    <div id="accentRow">
     <label for="accent">Heart-rate accent</label>
     <select id="accent" class="settings-input">
       <option value="auto">Auto</option>
@@ -211,6 +223,11 @@
       <option value="blue">Blue</option>
       <option value="pink">Pink</option>
     </select>
+    </div>
+    <div class="row look-only" id="highContrastRow">
+      <label for="highContrast">High contrast</label>
+      <input id="highContrast" type="checkbox" class="settings-input">
+    </div>
     </div>
     <label for="units">Units</label>
     <select id="units" class="settings-input">
@@ -365,6 +382,18 @@
     bpm: 'Latest heart rate', resting_heart_rate: 'Resting heart rate',
     hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max'
   };
+  var STYLE_PRESETS = {
+    minimal: { hiddenPages: ['battery', 'workouts'], overviewRows: 'SLH', textSize: 'large',
+      heartbeat: false, dots: true, time: true, battery: true, metrics: [],
+      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } },
+    classic: { hiddenPages: [], overviewRows: 'SLHAUF', textSize: 'regular',
+      heartbeat: true, dots: true, time: true, battery: true, metrics: [],
+      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } },
+    bold: { hiddenPages: [], overviewRows: 'SLHAUF', textSize: 'xlarge',
+      heartbeat: true, dots: true, time: true, battery: true,
+      metrics: ['active_minutes', 'calories', 'sleep_stages', 'resting_heart_rate'],
+      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } }
+  };
   var METRIC_GROUPS = [
     { title: 'Today', host: 'statsToday', page: 'today', statId: 'todayStat',
       keys: ['distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
@@ -379,7 +408,7 @@
     overviewRows: OVERVIEW_ROW_DEFAULT,
     theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham', heartDevice: '',
     swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined,
-    pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' }
+    pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' }, highContrast: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -423,6 +452,9 @@
   var textSizeEl = $('textSize');
   var fontEl = $('font');
   var accentEl = $('accent');
+  var highContrastEl = $('highContrast');
+  var accentRow = $('accentRow');
+  var presetBtns = document.querySelectorAll('[data-preset]');
   var unitsEl = $('units');
   var statsEl = document.getElementById('statsToday').parentElement;
   var useDetectedBtn = $('useDetected');
@@ -597,6 +629,7 @@
     heartbeatRow.hidden = limited;
     gesturesCard.hidden = limited;
     capsNote.hidden = !limited;
+    accentRow.hidden = limited || platform === 'diorite' || platform === 'flint';
   }
   var devices = [];
   var detected = {};
@@ -632,7 +665,8 @@
       metrics: value.metrics ? cloneMetrics(value.metrics) : undefined,
       pageStats: {
         today: value.pageStats.today, sleep: value.pageStats.sleep, heart: value.pageStats.heart
-      }
+      },
+      highContrast: value.highContrast
     };
   }
 
@@ -691,7 +725,8 @@
       units: UNITS.indexOf(source.units) >= 0 ? source.units : 'auto',
       activeHoursGoal: wholeInRange(source.activeHoursGoal, 1, 24, 9),
       metrics: normaliseMetrics(source.metrics),
-      pageStats: normalisePageStats(source.pageStats)
+      pageStats: normalisePageStats(source.pageStats),
+      highContrast: source.highContrast === true
     };
   }
 
@@ -970,6 +1005,7 @@
     heartbeatEl.checked = settings.heartbeat;
     themeEl.value = settings.theme;
     accentEl.value = settings.accent;
+    highContrastEl.checked = settings.highContrast === true;
     textSizeEl.value = settings.textSize;
     fontEl.value = settings.font;
     unitsEl.value = settings.units;
@@ -977,6 +1013,7 @@
       hoursGoalEl.value = String(settings.activeHoursGoal);
     }
     renderStats();
+    Array.prototype.forEach.call(presetBtns, function (btn) { btn.disabled = !settingsReady; });
     swipeEl.value = settings.swipe;
     tapEl.value = settings.tap;
     renderDevices();
@@ -1178,6 +1215,33 @@
   accentEl.addEventListener('change', function () {
     settings.accent = accentEl.value;
     queueSettingsSave();
+  });
+  highContrastEl.addEventListener('change', function () {
+    settings.highContrast = highContrastEl.checked === true;
+    queueSettingsSave();
+  });
+  function applyPreset(name) {
+    var preset = STYLE_PRESETS[name];
+    if (!preset || !settingsReady) return;
+    var next = cloneSettings(settings);
+    next.pages = PAGE_IDS.slice();
+    next.hiddenPages = preset.hiddenPages.slice();
+    next.dots = preset.dots; next.time = preset.time; next.battery = preset.battery;
+    next.heartbeat = preset.heartbeat;
+    next.overviewRows = preset.overviewRows;
+    next.textSize = preset.textSize;
+    var metrics = {};
+    METRIC_KEYS.forEach(function (key) { metrics[key] = preset.metrics.indexOf(key) >= 0; });
+    next.metrics = metrics;
+    next.pageStats = { today: preset.pageStats.today, sleep: preset.pageStats.sleep,
+      heart: preset.pageStats.heart };
+    settings = next;
+    renderSettings();
+    renderStats();
+    queueSettingsSave();
+  }
+  Array.prototype.forEach.call(presetBtns, function (btn) {
+    btn.addEventListener('click', function () { applyPreset(btn.dataset.preset); });
   });
   fontEl.addEventListener('change', function () {
     settings.font = fontEl.value;

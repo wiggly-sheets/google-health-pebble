@@ -73,7 +73,7 @@ static AppTimer *s_beat_timer;
 // needs a redraw.
 static GColor s_ink = GColorWhite;
 static GColor s_muted = GColorWhite;
-// 0 compact, 1 regular, 2 large, 3 extra large; set from the stored setting on every draw.
+// 0 compact, 1 regular, 2 large, 3 extra large, 4 huge; set from the stored setting on every draw.
 static uint8_t s_text = 1;
 static uint8_t s_font = 0;
 static GColor s_accent = GColorWhite;
@@ -93,7 +93,24 @@ static bool s_background_set;
 #endif
 
 static bool theme_is_light(void) {
+#if CAP_LOOK
+  if (LOOK_THEME == 2) return true;
+  if (LOOK_THEME == 1) return false;
+  time_t now = time(NULL);
+  struct tm *local = localtime(&now);
+  int hour = local ? local->tm_hour : 8;
+  return hour >= 7 && hour < 19;
+#else
   return LOOK_THEME == 2;
+#endif
+}
+
+bool ui_high_contrast(void) {
+#if CAP_LOOK
+  return (health_summary()->flags & 0x10) != 0;
+#else
+  return false;
+#endif
 }
 
 static GColor accent_color(uint8_t accent) {
@@ -134,6 +151,9 @@ static void theme_colors(void) {
 #else
   s_muted = s_ink;
 #endif
+#if CAP_LOOK
+  if (ui_high_contrast()) s_muted = s_ink;
+#endif
   s_accent = accent_color(LOOK_ACCENT);
 }
 
@@ -157,6 +177,9 @@ GColor ui_background_color(void) {
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 /** Step goal intensity: red under a third, orange under two thirds, green at or above. */
 static GColor progress_color(int percent) {
+#if CAP_LOOK
+  if (ui_high_contrast()) return s_ink;
+#endif
 #if defined(PBL_COLOR)
   if (percent < 34) return GColorRed;
   if (percent < 67) return GColorOrange;
@@ -737,7 +760,7 @@ static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds, int page)
     GPoint dot = GPoint(cx, cy + (i - count / 2) * gap);
     if (i == page) {
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-      graphics_context_set_fill_color(ctx, accent_reading());
+      graphics_context_set_fill_color(ctx, ui_high_contrast() ? s_ink : accent_reading());
       graphics_fill_rect(ctx, GRect(cx - radius, dot.y - radius - radius / 2, radius * 2,
                                     radius * 3), radius, GCornersAll);
 #else
@@ -754,7 +777,7 @@ static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds, int page)
 static void draw_progress(GContext *ctx, GRect bar, int percent) {
   int radius = bar.size.h >= 6 ? bar.size.h / 2 : 2;
   graphics_context_set_stroke_color(ctx, s_ink);
-  graphics_context_set_stroke_width(ctx, 1);
+  graphics_context_set_stroke_width(ctx, ui_high_contrast() ? 2 : 1);
   graphics_draw_round_rect(ctx, bar, radius);
   if (percent > 100) percent = 100;
   if (percent < 0) percent = 0;
@@ -770,8 +793,8 @@ static void draw_progress(GContext *ctx, GRect bar, int percent) {
     }
   }
   // Goal marker at the full end of the track.
-  graphics_context_set_stroke_color(ctx, accent_reading());
-  graphics_context_set_stroke_width(ctx, 2);
+  graphics_context_set_stroke_color(ctx, ui_high_contrast() ? s_ink : accent_reading());
+  graphics_context_set_stroke_width(ctx, ui_high_contrast() ? 3 : 2);
   int end_x = bar.origin.x + bar.size.w;
   graphics_draw_line(ctx, GPoint(end_x, bar.origin.y - 2), GPoint(end_x, bar.origin.y + bar.size.h + 2));
 }
@@ -1716,7 +1739,7 @@ static int draw_heart_graph(GContext *ctx, GRect box) {
     point.x = plot.origin.x + i * (plot.size.w - 1) / steps;
     point.y = plot.origin.y + pad + (hi - bpm) * span / (hi - lo);
 #if defined(PBL_COLOR)
-    if (have_previous) {
+    if (have_previous && !ui_high_contrast()) {
       int top = previous.y < point.y ? previous.y : point.y;
       graphics_context_set_fill_color(ctx, theme_is_light() ? GColorLightGray : GColorDarkGray);
       graphics_fill_rect(ctx, GRect(previous.x, top, point.x - previous.x + 1,
@@ -1727,7 +1750,7 @@ static int draw_heart_graph(GContext *ctx, GRect box) {
     have_previous = true;
   }
   graphics_context_set_stroke_color(ctx, accent_reading());
-  graphics_context_set_stroke_width(ctx, 2);
+  graphics_context_set_stroke_width(ctx, ui_high_contrast() ? 3 : 2);
   previous = GPointZero;
   have_previous = false;
   GPoint last_point = GPointZero;
@@ -2410,7 +2433,11 @@ static PAGE_DRAW_NOINLINE void draw_battery(GContext *ctx, Layout layout) {
   if (body_w > w - 6) body_w = w - 6;
   GRect body = GRect(x + (w - body_w - 3) / 2, y, body_w, body_h);
   graphics_context_set_stroke_color(ctx, s_ink);
+#if CAP_LOOK
+  graphics_context_set_stroke_width(ctx, ui_high_contrast() ? 2 : 1);
+#else
   graphics_context_set_stroke_width(ctx, 1);
+#endif
 #if defined(PBL_PLATFORM_APLITE)
   graphics_draw_rect(ctx, body);
   graphics_context_set_fill_color(ctx, s_ink);
@@ -2429,8 +2456,17 @@ static PAGE_DRAW_NOINLINE void draw_battery(GContext *ctx, Layout layout) {
     int filled = (body_w - 4) * level / 100;
 #if defined(PBL_COLOR)
     // Colour watches grade the fill; a mono screen lets its length speak instead.
+#if CAP_LOOK
+    if (ui_high_contrast()) {
+      graphics_context_set_fill_color(ctx, s_ink);
+    } else {
+      graphics_context_set_fill_color(
+          ctx, level <= 20 ? GColorRed : level <= 50 ? GColorOrange : GColorGreen);
+    }
+#else
     graphics_context_set_fill_color(
         ctx, level <= 20 ? GColorRed : level <= 50 ? GColorOrange : GColorGreen);
+#endif
 #else
     graphics_context_set_fill_color(ctx, s_ink);
 #endif
