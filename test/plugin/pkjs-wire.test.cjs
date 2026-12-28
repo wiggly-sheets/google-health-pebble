@@ -226,6 +226,27 @@ const FULL = {
   heart_series: { longText: { text: 'aa'.repeat(24) } },
 };
 
+test('pkjs: hidden internal properties are read from shared storage', () => {
+  const h = harness();
+  const hidden = {
+    ...FULL,
+    units: { numericValue: { value: 1 }, shortText: { text: 'metric' } },
+  };
+  h.store.set('gh.watchInternal', JSON.stringify(hidden));
+  h.start().data({
+    steps: numeric(100),
+    latest_heart_rate: FULL.latest_heart_rate,
+  });
+  const payload = h.lastSent();
+  assert.strictEqual(payload.Steps, 100, 'visible property wins over the hidden copy');
+  assert.strictEqual(payload.LatestHeartRate, 61);
+  assert.strictEqual(payload.UpdatedAt, 1733700000);
+  assert.strictEqual(payload.Status, 'ok');
+  assert.strictEqual(payload.Units, 1);
+  assert.strictEqual(payload.Source, 'Fitbit Air');
+  assert.deepStrictEqual(series(payload), new Array(24).fill(170));
+});
+
 test('pkjs: one AppMessage key per source property', () => {
   const h = harness();
   h.start().data(FULL);
@@ -493,7 +514,7 @@ test('pkjs: a refused permission is an error, not an offline watch', () => {
   h.error({ code: 'PERMISSION_DENIED' });
   const payload = h.lastSent();
   assert.strictEqual(payload.Status, 'error');
-  assert.strictEqual(payload.StatusDetail, 'Allow Internet for Google Health');
+  assert.strictEqual(payload.StatusDetail, 'Allow access in Pebble app');
   assert.ok(payload.StatusDetail.length <= 39, 'the watch keeps 39 characters plus a NUL');
 });
 
@@ -502,7 +523,7 @@ test('pkjs: every status detail fits the watch buffer', () => {
     [{ code: 'AUTH_REQUIRED' }, 'auth', 'Reconnect Google Health in Pebble app'],
     [{ code: 'NETWORK_DOWN' }, 'offline', 'NETWORK_DOWN'],
     [{ code: 'RATE_LIMITED' }, 'error', 'RATE_LIMITED'],
-    [{ code: 'PERMISSION_DENIED' }, 'error', 'Allow Internet for Google Health'],
+    [{ code: 'PERMISSION_DENIED' }, 'error', 'Allow access in Pebble app'],
     [{ code: 'PLUGIN_UNAVAILABLE' }, 'error', 'Update the Pebble app'],
     [{ code: 'NOT_LINKED' }, 'auth', 'Set up Google Health, then connect'],
     [{ code: 'SCOPE_INSUFFICIENT' }, 'auth', 'Reconnect to allow all Health data'],

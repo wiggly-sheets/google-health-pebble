@@ -44,8 +44,18 @@ happens to publish the same source.
    so the stored value survives a bad message.
 
 While the watchapp runs, the subscription also refreshes at
-`suggestedRefreshIntervalSec` (300 s in `package.json`). Fresh data runs the same PKJS to watch
-path.
+`suggestedRefreshIntervalSec` (300 s in `package.json`), matching `CACHE_TTL_MS`. Fresh data
+runs the same PKJS to watch path.
+
+The plugin source schema in `package.json` lists only face-friendly complication readings.
+`buildProperties()` still builds the full internal record; `sourceVisible()` stores that full
+record in shared `localStorage` under `gh.watchInternal` and returns only declared properties in
+the plugin envelope. PKJS merges the hidden record with the visible envelope before mapping
+AppMessage keys, so the watch keeps status, timestamps, source names, units, the exercise-day
+bitmask and the hourly heart series without exposing them in the complication picker. Clearing
+account state removes `gh.watchInternal`. The plugin defines a read permission named
+`HealthData`; `googlehealth/summary` and the `refresh` action require it, and the app declares
+it as a required permission. Hidden internal fields are not available to watchfaces.
 
 ### Manual refresh
 
@@ -252,7 +262,7 @@ and the Battery page shows its hint, never a stale level.
 PKJS maps the code to the watch vocabulary: `AUTH_REQUIRED`, `DISCONNECTED`,
 `NOT_LINKED` and `SCOPE_INSUFFICIENT` become `auth`; a code matching `NETWORK`, `OFFLINE` or
 `CONNECTION` becomes `offline`; everything else, including `PERMISSION_DENIED` and
-`RATE_LIMITED`, becomes `error`. `PERMISSION_DENIED` gets a friendly allow-Internet detail,
+`RATE_LIMITED`, becomes `error`. `PERMISSION_DENIED` gets 'Allow access in Pebble app',
 `AUTH_REQUIRED` gets 'Reconnect Google Health in Pebble app', `NOT_LINKED` gets 'Set up Google
 Health, then connect', `SCOPE_INSUFFICIENT` gets 'Reconnect to allow all Health data',
 `SERVICE_DISABLED` gets 'Google Health is unavailable', other codes use the code as detail, and
@@ -273,6 +283,7 @@ reads as up to date.
   on Aplite). Partial results are kept; nothing is
   retried automatically.
 - No background sync. Data moves only while the watchapp is open or when the user refreshes.
+- Watchface complications use the plugin source `googlehealth/summary` and require the plugin-defined `HealthData` read permission. The phone settings page remains the only place to sign in.
 - The Google app is In production, unverified, for personal use. The 100-user cap and the
   unverified warning remain, and broker refresh tokens no longer expire after 7 days. A public
   listing still needs OAuth verification and a CASA security assessment. The managed

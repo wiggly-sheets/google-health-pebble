@@ -754,14 +754,14 @@ test('properties: the newer metrics use their contract units and text', () => {
   const properties = health.buildProperties(values, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32));
 
   assert.deepStrictEqual(properties.distance.numericValue, { value: 5.235, unit: 'kilometers' });
-  assert.strictEqual(properties.distance.shortText.text, '5.2 km');
+  assert.strictEqual(properties.distance.shortText.text, '5.2km');
   assert.deepStrictEqual(properties.floors.numericValue, { value: 12, unit: 'floors' });
   assert.deepStrictEqual(properties.active_minutes.numericValue, { value: 45, unit: 'minutes' });
   assert.deepStrictEqual(properties.calories.numericValue, { value: 512, unit: 'kilocalories' });
   assert.deepStrictEqual(properties.respiratory_rate.numericValue,
     { value: 14.5, unit: 'breaths_per_minute' });
   assert.deepStrictEqual(properties.hrv.numericValue, { value: 42, unit: 'milliseconds' });
-  assert.strictEqual(properties.weight.shortText.text, '72.4 kg');
+  assert.strictEqual(properties.weight.shortText.text, '72.4kg');
   assert.deepStrictEqual(properties.vo2_max.numericValue, { value: 44.3, unit: 'ml/kg/min' });
 });
 
@@ -1382,6 +1382,44 @@ test('properties: active hours and exercise days use the contract text', () => {
   assert.deepStrictEqual(properties.exercise_days.numericValue,
     { value: 69, unit: 'days', min: 0, max: 127 });
   assert.strictEqual(properties.exercise_days.shortText.text, '3/7');
+  assert.deepStrictEqual(properties.exercise_day_count.numericValue,
+    { value: 3, unit: 'days', min: 0, max: 7 });
+  assert.strictEqual(properties.exercise_day_count.shortText.text, '3/7');
+  assert.strictEqual(properties.active_hours_goal.shortText.text, '9h');
+});
+
+test('properties: workouts expose 7-day totals and latest session', () => {
+  const properties = health.buildProperties({
+    steps: 0,
+    workouts: [
+      { type: 'RUNNING', durationMin: 42 },
+      { type: 'WALKING', durationMin: 30 },
+    ],
+  }, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32));
+  assert.deepStrictEqual(properties.workout_minutes.numericValue, { value: 72, unit: 'minutes', min: 0 });
+  assert.strictEqual(properties.workout_minutes.shortText.text, '1h12m');
+  assert.deepStrictEqual(properties.workout_count.numericValue, { value: 2, unit: 'workouts', min: 0, max: 25 });
+  assert.strictEqual(properties.workout_count.shortText.text, '2/7d');
+  assert.strictEqual(properties.latest_workout_type.shortText.text, 'Run');
+  assert.deepStrictEqual(properties.latest_workout_minutes.numericValue, { value: 42, unit: 'minutes', min: 0 });
+  assert.strictEqual(properties.latest_workout_minutes.shortText.text, '42m');
+  const empty = health.buildProperties({ steps: 0, workouts: [] }, 10000, 'ok', Date.now());
+  assert.strictEqual(empty.workout_minutes.shortText.text, '0m');
+  assert.strictEqual(empty.workout_count.shortText.text, '0/7d');
+  assert.strictEqual(empty.latest_workout_type, undefined);
+  const failed = health.buildProperties({ steps: 0, workouts: null }, 10000, 'ok', Date.now());
+  assert.strictEqual(failed.workout_minutes, undefined);
+});
+
+test('properties: short texts stay compact for complications', () => {
+  const properties = health.buildProperties({
+    steps: 0, distanceM: 12345, calories: 1234, respiratoryRate: 145, weightG: 72400,
+  }, 10000, 'ok', Date.now());
+  assert.strictEqual(properties.name.shortText.text, 'Google Health');
+  assert.strictEqual(properties.distance.shortText.text, '12.3km');
+  assert.strictEqual(properties.calories.shortText.text, '1.2k');
+  assert.strictEqual(properties.respiratory_rate.shortText.text, '14.5/m');
+  assert.strictEqual(properties.weight.shortText.text, '72.4kg');
 });
 
 test('properties: no hourly or exercise reading omits the property and its goal', () => {

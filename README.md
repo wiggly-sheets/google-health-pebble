@@ -121,6 +121,10 @@ It needs a project, one OAuth client, and a refresh token. The full walkthrough,
 screenshots and troubleshooting, is in [docs/byo-oauth.md](docs/byo-oauth.md); the token helper
 is `tools/byo-token.mjs`.
 
+## Watchface complications
+
+Pebble OS watchfaces that support Pebble Plugins can show readings from this app without opening it. The plugin source is `googlehealth/summary`; users pick readings in the Pebble app under Settings -> Plugins -> Complications (up to five). The app asks for the `HealthData` read permission. Visible readings include steps, step goal, active minutes and hours, active-zone minutes, sleep, heart rate, resting heart rate, HRV, SpO2, skin temperature, distance, floors, calories, respiratory rate, weight, VO2 max, exercise-day count, battery level, 7-day workout minutes and count, latest workout type and duration, and the source name. Internal fields such as status, source names, timestamps, units and the hourly heart series stay in shared storage for the watchapp and are not shown in the complications picker. The source refresh interval is 300 s, matching the phone cache TTL; the watchapp can still refresh manually.
+
 ## Refresh and offline behaviour
 
 - One summary blob is cached on the phone for 5 minutes, keyed by local date and heart-rate device. There is no per-metric cache.
@@ -143,11 +147,11 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-417 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, token-expiry decisions, and sign-in error handling against recorded fixtures. They never call the live API.
+421 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, token-expiry decisions, and sign-in error handling against recorded fixtures. They never call the live API.
 
 ## Status
 
-Version 1.2.6 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
+Version 1.2.7 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
 
 Known limits:
 

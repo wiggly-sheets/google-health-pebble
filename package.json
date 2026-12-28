@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "private": true,
   "license": "MIT",
   "keywords": [
@@ -108,6 +108,12 @@
         },
         "reason": "To read your health summary from Google Health, refresh a custom OAuth client if you connect one, and show which Google account is signed in.",
         "required": true
+      },
+      {
+        "name": "HealthData",
+        "plugin": "35824d8f-34cc-4aec-baba-dbda9c043abc",
+        "reason": "To read your health summary from Google Health and show it on the watch",
+        "required": true
       }
     ],
     "plugin": {
@@ -122,6 +128,9 @@
             "summary"
           ],
           "properties": {
+            "name": [
+              "shortText"
+            ],
             "steps": [
               "numericValue",
               "shortText"
@@ -170,6 +179,14 @@
               "numericValue",
               "shortText"
             ],
+            "latest_heart_rate": [
+              "numericValue",
+              "shortText"
+            ],
+            "resting_heart_rate": [
+              "numericValue",
+              "shortText"
+            ],
             "spo2": [
               "numericValue",
               "shortText"
@@ -214,63 +231,42 @@
               "numericValue",
               "shortText"
             ],
-            "latest_heart_rate": [
-              "numericValue",
-              "shortText"
-            ],
-            "resting_heart_rate": [
-              "numericValue",
-              "shortText"
-            ],
-            "updated_at": [
-              "timestamp",
-              "shortText"
-            ],
-            "status": [
-              "shortText"
-            ],
-            "source": [
-              "shortText"
-            ],
-            "heart_series": [
-              "longText",
-              "series.numericValue"
-            ],
-            "resting_source": [
-              "shortText"
-            ],
             "active_hours": [
               "numericValue",
               "shortText"
             ],
             "active_hours_goal": [
-              "numericValue"
-            ],
-            "exercise_days": [
               "numericValue",
               "shortText"
             ],
-            "units": [
+            "exercise_day_count": [
+              "numericValue",
+              "shortText"
+            ],
+            "workout_minutes": [
+              "numericValue",
+              "shortText"
+            ],
+            "workout_count": [
+              "numericValue",
+              "shortText"
+            ],
+            "latest_workout_type": [
+              "shortText"
+            ],
+            "latest_workout_minutes": [
               "numericValue",
               "shortText"
             ],
             "battery_level": [
               "numericValue",
               "shortText"
-            ],
-            "battery_status": [
-              "shortText"
-            ],
-            "battery_sync": [
-              "timestamp",
-              "shortText"
-            ],
-            "battery_name": [
-              "shortText"
             ]
           },
           "supportsMultiple": false,
-          "callerPermissions": [],
+          "callerPermissions": [
+            "HealthData"
+          ],
           "suggestedRefreshIntervalSec": 300
         }
       ],
@@ -288,13 +284,22 @@
           ],
           "destructive": false,
           "requiresConfirmation": false,
-          "callerPermissions": []
+          "callerPermissions": [
+            "HealthData"
+          ]
         }
       ],
       "oauth": {
         "google-health": {}
-      }
+      },
+      "definesPermissions": [
+        {
+          "name": "HealthData",
+          "label": "Read your Google Health data",
+          "kind": "read"
+        }
+      ]
     },
-    "version": "1.2.6"
+    "version": "1.2.7"
   }
 }

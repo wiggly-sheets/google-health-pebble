@@ -38,6 +38,16 @@ var LAST_MESSAGE_KEY = 'gh.lastAppMessage';
 // The packed workout bytes PKJS forwards; written by each fetch, cleared with the account.
 var WATCH_BLOB_KEY = 'gh.watchBlob';
 var WATCH_BLOB_DATES_KEY = 'gh.watchBlobDates';
+// Source properties PKJS needs but watchface complications should not offer.
+var WATCH_INTERNAL_KEY = 'gh.watchInternal';
+var SOURCE_VISIBLE_PROPERTIES = [
+  'name', 'steps', 'step_goal', 'active_zone_minutes', 'zone_fat_burn', 'zone_cardio', 'zone_peak',
+  'sleep_minutes', 'sleep_efficiency', 'sleep_light', 'sleep_deep', 'sleep_rem', 'sleep_awake',
+  'latest_heart_rate', 'resting_heart_rate', 'spo2', 'skin_temp', 'skin_temp_delta',
+  'distance', 'floors', 'active_minutes', 'calories', 'respiratory_rate', 'hrv', 'weight',
+  'vo2_max', 'active_hours', 'active_hours_goal', 'exercise_day_count', 'workout_minutes',
+  'workout_count', 'latest_workout_type', 'latest_workout_minutes', 'battery_level',
+];
 
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
 // A stored order saved before the Battery page existed, or one naming an unknown page.
@@ -530,7 +540,8 @@ function clearAccountState() {
   try { clearCache(); } catch (e) {}
   try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
   try { localStorage.removeItem(WATCH_BLOB_KEY);
-    localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
+    localStorage.removeItem(WATCH_BLOB_DATES_KEY);
+    localStorage.removeItem(WATCH_INTERNAL_KEY); } catch (e) {}
   try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
   try { localStorage.removeItem(DETECTED_KEY); } catch (e) {}
   try {
@@ -2546,6 +2557,23 @@ function heartSeriesStart(ms) {
   return Math.floor(date.getTime() / 1000);
 }
 
+var WORKOUT_SHORT_NAMES = ['', 'Walk', 'Run', 'Bike', 'Swim', 'Hike', 'Weights', 'Yoga', 'Workout'];
+
+/** A short display number without a trailing .0 and over-long unit padding. */
+function compactDecimal(value, digits, unit) {
+  var text = value.toFixed(digits);
+  if (digits > 0 && text.indexOf('.') >= 0) text = text.replace(/\.0+$/, '');
+  return text + (unit || '');
+}
+
+function compactMinutes(minutes) {
+  var value = Math.max(0, Math.round(minutes || 0));
+  if (value < 60) return value + 'm';
+  var h = Math.floor(value / 60);
+  var m = value % 60;
+  return h + 'h' + (m ? m + 'm' : '');
+}
+
 /** 0 auto, 1 metric, 2 imperial, as the watch's Units setting and the settings page expect. */
 function unitsProperty(resolved) {
   var value = wholeInRange(resolved, 0, 2, 0);
@@ -2563,6 +2591,7 @@ function known(value) {
 function buildProperties(values, goal, status, updatedAtMs, hoursGoal, units) {
   var hoursToReach = hoursGoal || DEFAULT_ACTIVE_HOURS_GOAL;
   var properties = {};
+  properties.name = { shortText: { text: 'Google Health' } };
   if (values.steps !== null) {
     properties.steps = numericProperty(values.steps, 'steps', thousands(values.steps));
   }
@@ -2610,7 +2639,7 @@ function buildProperties(values, goal, status, updatedAtMs, hoursGoal, units) {
     var km = values.distanceM / 1000;
     properties.distance = {
       numericValue: { value: km, unit: 'kilometers' },
-      shortText: { text: km.toFixed(1) + ' km' },
+      shortText: { text: compactDecimal(km, km >= 100 ? 0 : 1, 'km') },
     };
   }
   if (known(values.floors)) {
@@ -2621,12 +2650,13 @@ function buildProperties(values, goal, status, updatedAtMs, hoursGoal, units) {
       values.activeMinutes, 'minutes', values.activeMinutes + ' min');
   }
   if (known(values.calories)) {
-    properties.calories = numericProperty(values.calories, 'kilocalories', values.calories + ' kcal');
+    properties.calories = numericProperty(values.calories, 'kilocalories',
+      values.calories >= 1000 ? compactDecimal(values.calories / 1000, 1, 'k') : values.calories + 'kcal');
   }
   if (known(values.respiratoryRate)) {
     properties.respiratory_rate = {
       numericValue: { value: values.respiratoryRate / 10, unit: 'breaths_per_minute' },
-      shortText: { text: (values.respiratoryRate / 10).toFixed(1) + '/min' },
+      shortText: { text: compactDecimal(values.respiratoryRate / 10, 1, '/m') },
     };
   }
   if (Array.isArray(values.heartSeries)) {
@@ -2648,7 +2678,7 @@ function buildProperties(values, goal, status, updatedAtMs, hoursGoal, units) {
   if (known(values.weightG)) {
     properties.weight = {
       numericValue: { value: values.weightG / 1000, unit: 'kilograms' },
-      shortText: { text: (values.weightG / 1000).toFixed(1) + ' kg' },
+      shortText: { text: compactDecimal(values.weightG / 1000, values.weightG >= 100000 ? 0 : 1, 'kg') },
     };
   }
   if (known(values.activeHours)) {
@@ -2658,13 +2688,45 @@ function buildProperties(values, goal, status, updatedAtMs, hoursGoal, units) {
     };
     properties.active_hours_goal = {
       numericValue: { value: hoursToReach, unit: 'hours', max: MAX_ACTIVE_HOURS },
+      shortText: { text: hoursToReach + 'h' },
     };
   }
   if (known(values.exerciseDays)) {
+    var exerciseCount = popcount(values.exerciseDays);
     properties.exercise_days = {
       numericValue: { value: values.exerciseDays, unit: 'days', min: 0, max: 127 },
-      shortText: { text: popcount(values.exerciseDays) + '/7' },
+      shortText: { text: exerciseCount + '/7' },
     };
+    properties.exercise_day_count = {
+      numericValue: { value: exerciseCount, unit: 'days', min: 0, max: 7 },
+      shortText: { text: exerciseCount + '/7' },
+    };
+  }
+  if (Array.isArray(values.workouts)) {
+    var totalWorkoutMinutes = 0;
+    values.workouts.forEach(function (workout) {
+      var minutes = Number(workout && workout.durationMin);
+      if (isFinite(minutes) && minutes > 0) totalWorkoutMinutes += Math.round(minutes);
+    });
+    properties.workout_minutes = {
+      numericValue: { value: totalWorkoutMinutes, unit: 'minutes', min: 0 },
+      shortText: { text: compactMinutes(totalWorkoutMinutes) },
+    };
+    properties.workout_count = {
+      numericValue: { value: values.workouts.length, unit: 'workouts', min: 0, max: 25 },
+      shortText: { text: values.workouts.length + '/7d' },
+    };
+    if (values.workouts.length) {
+      var latestWorkout = values.workouts[0] || {};
+      var latestMinutes = Math.max(0, Math.round(Number(latestWorkout.durationMin) || 0));
+      properties.latest_workout_type = {
+        shortText: { text: WORKOUT_SHORT_NAMES[watchTypeId(latestWorkout.type)] || 'Workout' },
+      };
+      properties.latest_workout_minutes = {
+        numericValue: { value: latestMinutes, unit: 'minutes', min: 0 },
+        shortText: { text: compactMinutes(latestMinutes) },
+      };
+    }
   }
   if (known(values.vo2Max)) {
     properties.vo2_max = {
@@ -2722,6 +2784,20 @@ function buildProperties(values, goal, status, updatedAtMs, hoursGoal, units) {
   // Resolved once per fetch: a preference the bridge can read, or auto for the locale.
   properties.units = unitsProperty(units);
   return properties;
+}
+
+function sourceVisible(full) {
+  var visible = {};
+  SOURCE_VISIBLE_PROPERTIES.forEach(function (name) {
+    if (full[name]) visible[name] = full[name];
+  });
+  // PKJS shares this storage and merges the watch-only fields back in.
+  try { localStorage.setItem(WATCH_INTERNAL_KEY, JSON.stringify(full)); } catch (e) {}
+  return visible;
+}
+
+function respondSource(respond, full) {
+  respond.data(envelope(sourceVisible(full)));
 }
 
 function envelope(properties) {
@@ -2878,8 +2954,8 @@ if (typeof Pebble !== 'undefined') {
     if (cached && settingsRevNow() === revAtStart) {
       // The goal and units are rebuilt from their current settings; the readings are cached.
       var cachedStatus = cached.stale ? 'stale' : 'ok';
-      respond.data(envelope(buildProperties(cached.value.values, stepGoal(), cachedStatus,
-        cached.value.updatedAtMs, settings.activeHoursGoal, units)));
+      respondSource(respond, buildProperties(cached.value.values, stepGoal(), cachedStatus,
+        cached.value.updatedAtMs, settings.activeHoursGoal, units));
       return;
     }
 
@@ -2901,13 +2977,13 @@ if (typeof Pebble !== 'undefined') {
       if (wrote === 'newer' || wrote === 'rev') {
         var cached = getCached(key, now, false);
         if (cached) {
-          respond.data(envelope(buildProperties(cached.value.values, stepGoal(),
-            cached.stale ? 'stale' : 'ok', cached.value.updatedAtMs, settings.activeHoursGoal, units)));
+          respondSource(respond, buildProperties(cached.value.values, stepGoal(),
+            cached.stale ? 'stale' : 'ok', cached.value.updatedAtMs, settings.activeHoursGoal, units));
           return;
         }
         if (wrote === 'rev') { respond.error('AUTH_REQUIRED'); return; }
       }
-      respond.data(envelope(properties));
+      respondSource(respond, properties);
     } catch (error) {
       respond.error((error && error.code) || 'UNKNOWN');
     }
@@ -3655,6 +3731,7 @@ if (typeof module !== 'undefined' && module.exports) {
     accountEpoch: accountEpoch,
     bumpAccountEpoch: bumpAccountEpoch,
     withTimeout: withTimeout,
+    sourceVisible: sourceVisible,
     saneTime: saneTime,
     saneDate: saneDate,
     tokenKey: tokenKey,

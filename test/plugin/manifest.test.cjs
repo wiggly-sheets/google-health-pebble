@@ -43,25 +43,73 @@ const FULL_VALUES = {
   heartSeries: new Array(24).fill(0),
   heartSource: 'Fitbit Air',
   restingSource: 'Fitbit Air',
+  batteryLevel: 82,
+  batteryStatus: 'High',
+  batterySync: 1733700000,
+  batteryName: 'Fitbit Air',
+  workouts: [
+    { type: 'RUNNING', durationMin: 42 },
+    { type: 'WALKING', durationMin: 30 },
+  ],
 };
 
-test('manifest: every emitted property is declared in the source schema', () => {
-  const properties = health.buildProperties(
-    FULL_VALUES, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32), 9, 2);
-  // Exact equality both ways, and the count pinned so a dropped or extra key is visible.
-  assert.strictEqual(declared.length, 38);
-  assert.strictEqual(Object.keys(properties).length, 38);
-  assert.deepStrictEqual(Object.keys(properties).sort(), declared);
+const INTERNAL_PROPERTIES = ['updated_at', 'status', 'source', 'heart_series', 'resting_source',
+  'exercise_days', 'units', 'battery_status', 'battery_sync', 'battery_name'];
+
+function fakeStore() {
+  const items = new Map();
+  return {
+    items,
+    getItem: (key) => (items.has(key) ? items.get(key) : null),
+    setItem: (key, value) => items.set(key, String(value)),
+    removeItem: (key) => items.delete(key),
+  };
+}
+
+test('manifest: the source exposes only its declared visible properties', () => {
+  const store = fakeStore();
+  global.localStorage = store;
+  try {
+    const properties = health.buildProperties(
+      FULL_VALUES, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32), 9, 2);
+    const visible = health.sourceVisible(properties);
+    assert.strictEqual(declared.length, 34);
+    assert.strictEqual(Object.keys(visible).length, 34);
+    assert.deepStrictEqual(Object.keys(visible).sort(), declared);
+    const hidden = JSON.parse(store.getItem('gh.watchInternal'));
+    for (const key of INTERNAL_PROPERTIES) {
+      assert.strictEqual(visible[key], undefined, key + ' is hidden from the complication picker');
+      assert.ok(hidden[key], key + ' is kept for PKJS and the watch');
+    }
+    assert.strictEqual(hidden.steps.numericValue.value, FULL_VALUES.steps);
+  } finally {
+    delete global.localStorage;
+  }
 });
 
-test('manifest: the battery and overview properties are declared', () => {
-  for (const name of ['battery_level', 'battery_status', 'battery_sync', 'battery_name']) {
+test('manifest: visible readings and hidden watch fields are separated', () => {
+  for (const name of ['name', 'battery_level', 'active_hours_goal', 'exercise_day_count',
+    'workout_minutes', 'workout_count', 'latest_workout_type', 'latest_workout_minutes']) {
     assert.ok(source.properties[name], name + ' is missing from the source schema');
   }
+  assert.deepStrictEqual(source.properties.name, ['shortText']);
   assert.deepStrictEqual(source.properties.battery_level, ['numericValue', 'shortText']);
-  assert.deepStrictEqual(source.properties.battery_status, ['shortText']);
-  assert.deepStrictEqual(source.properties.battery_sync, ['timestamp', 'shortText']);
-  assert.deepStrictEqual(source.properties.battery_name, ['shortText']);
+  for (const name of ['battery_status', 'battery_sync', 'battery_name']) {
+    assert.strictEqual(source.properties[name], undefined, name + ' stays hidden');
+  }
+});
+
+test('manifest: the health source requires its plugin permission', () => {
+  const plugin = manifest.pebble.plugin;
+  assert.deepStrictEqual(plugin.definesPermissions,
+    [{ name: 'HealthData', label: 'Read your Google Health data', kind: 'read' }]);
+  assert.deepStrictEqual(source.callerPermissions, ['HealthData']);
+  assert.deepStrictEqual(plugin.actions[0].callerPermissions, ['HealthData']);
+  const own = manifest.pebble.usesPermissions.find((entry) => entry.name === 'HealthData');
+  assert.ok(own, 'HealthData is declared for the app');
+  assert.strictEqual(own.plugin, manifest.pebble.uuid);
+  assert.strictEqual(own.required, true);
+  assert.ok(own.reason.length > 0);
 });
 
 test('manifest: the PKJS subscription matches the declared properties exactly', () => {
@@ -79,12 +127,11 @@ test('manifest: the declared shapes cover what the plugin emits', () => {
   const properties = health.buildProperties(
     FULL_VALUES, 10000, 'ok', Date.UTC(2026, 11, 8, 14, 32), 9, 2);
 
-  assert.deepStrictEqual(source.properties.heart_series, ['longText', 'series.numericValue']);
-  assert.ok(properties.heart_series.longText, 'heart_series.longText is emitted');
-  assert.ok(properties.heart_series.series.numericValue, 'heart_series.series.numericValue is emitted');
-
-  assert.ok(source.properties.units.includes('numericValue'), 'units declares numericValue');
-  assert.ok(properties.units.numericValue, 'units.numericValue is emitted');
+  assert.strictEqual(source.properties.heart_series, undefined, 'heart_series stays hidden');
+  assert.strictEqual(source.properties.units, undefined, 'units stays hidden');
+  assert.ok(properties.heart_series.longText, 'heart_series.longText is still emitted internally');
+  assert.ok(properties.heart_series.series.numericValue, 'heart_series.series.numericValue is still emitted');
+  assert.ok(properties.units.numericValue, 'units.numericValue is still emitted internally');
 
   for (const name of declared) {
     const shapes = source.properties[name];

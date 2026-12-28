@@ -5,6 +5,7 @@
 var APP_UUID = '35824d8f-34cc-4aec-baba-dbda9c043abc';
 var CACHE_KEY = 'gh.lastAppMessage';
 var SETTINGS_KEY = 'gh.settings';
+var WATCH_INTERNAL_KEY = 'gh.watchInternal';
 // The watch keeps StatusDetail in a 40-byte buffer: 39 characters plus the terminator.
 var DETAIL_MAX = 39;
 var RETRY_MS = 3000;
@@ -444,6 +445,25 @@ function unitsFromProperties(properties) {
   return isNumber(value) && value >= 0 && value <= 2 ? Math.round(value) : null;
 }
 
+/** Merge watch-only fields the plugin saved beside the visible complication properties. */
+function mergeSourceProperties(properties) {
+  var merged = {};
+  var stored = null;
+  try {
+    var raw = localStorage.getItem(WATCH_INTERNAL_KEY);
+    stored = raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    stored = null;
+  }
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+    Object.keys(stored).forEach(function (name) { merged[name] = stored[name]; });
+  }
+  if (properties && typeof properties === 'object') {
+    Object.keys(properties).forEach(function (name) { merged[name] = properties[name]; });
+  }
+  return merged;
+}
+
 function dataPayload(properties) {
   var payload = {};
   Object.keys(NUMERIC).forEach(function (name) {
@@ -490,7 +510,7 @@ function statusFor(code) {
 }
 
 function detailFor(code) {
-  if (code === 'PERMISSION_DENIED') return 'Allow Internet for Google Health';
+  if (code === 'PERMISSION_DENIED') return 'Allow access in Pebble app';
   if (code === 'PLUGIN_UNAVAILABLE') return 'Update the Pebble app';
   if (code === 'UNSUPPORTED') return 'Update the Pebble app';
   if (code === 'AUTH_REQUIRED') return 'Reconnect Google Health in Pebble app';
@@ -681,7 +701,7 @@ function onData(envelope) {
   forgetRemovedCache();
   var instance = instanceOf(envelope);
   if (!instance) return;
-  var payload = dataPayload(instance.properties || {});
+  var payload = dataPayload(mergeSourceProperties(instance.properties || {}));
   // An envelope generated before a disconnect/connect clear must not resurrect the cleared
   // readings: after a clear, drops payloads fetched before the clear landed (UpdatedAt is
   // fetch time in seconds; the disconnect clear payload itself carries 0 and never lands here).
@@ -717,6 +737,7 @@ function subscribe() {
     item: 'summary',
     plugin: APP_UUID,
     properties: [
+      'name',
       'steps',
       'step_goal',
       'active_zone_minutes',
@@ -740,21 +761,16 @@ function subscribe() {
       'calories',
       'respiratory_rate',
       'hrv',
-      'heart_series',
       'weight',
       'vo2_max',
       'active_hours',
       'active_hours_goal',
-      'exercise_days',
-      'updated_at',
-      'status',
-      'source',
-      'resting_source',
-      'units',
+      'exercise_day_count',
+      'workout_minutes',
+      'workout_count',
+      'latest_workout_type',
+      'latest_workout_minutes',
       'battery_level',
-      'battery_status',
-      'battery_sync',
-      'battery_name',
     ],
       onData: onData,
       onError: onError,
@@ -905,6 +921,7 @@ function clearCache(message) {
   // An equal number is a redelivery of a clear already applied, and a smaller one is older:
   // a reading that arrived since must survive both.
   if (wireSeq <= clearSeq) return { ok: true, applied: false, seq: clearSeq };
+  try { localStorage.removeItem(WATCH_INTERNAL_KEY); } catch (e) {}
   var commitClearSeq = function () {
     clearSeq = wireSeq;
     clearedAtMs = Date.now();
