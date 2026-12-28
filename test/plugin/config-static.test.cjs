@@ -386,7 +386,7 @@ test('config: a page behind PKJS adopts its number and retries above it', () => 
 test('config: connectStart is captured before the sign-in is sent', () => {
   const handler = SCRIPT.match(/connectBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
   const start = handler.indexOf('var connectStart = Date.now();');
-  const sent = handler.indexOf("send({ type: 'connect' }, 900000)");
+  const sent = handler.indexOf("send({ type: 'connect' }, 270000)");
   assert.ok(start >= 0, 'the sign-in start is captured');
   assert.ok(sent > start, 'and captured before the request goes out');
 
@@ -1052,4 +1052,9 @@ test('config: presets keep the connection mode and gate matching overview rows',
       if (gated[letter]) assert.match(block, new RegExp("'" + gated[letter] + "'"));
     }
   }
+});
+
+test('config: connect timeouts fit inside the Pebble app 5-minute config window', () => {
+  assert.match(PLUGIN, /var CONNECT_AUTHORIZE_TIMEOUT_MS = 180000;/);
+  assert.match(SCRIPT, /send\(\{ type: 'connect' \}, 270000\)/);
 });

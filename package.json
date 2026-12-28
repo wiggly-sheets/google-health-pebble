@@ -1,7 +1,7 @@
 {
   "name": "google-health-pebble",
   "author": "Zeb",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "license": "MIT",
   "keywords": [
@@ -295,6 +295,6 @@
         "google-health": {}
       }
     },
-    "version": "1.2.0"
+    "version": "1.2.1"
   }
 }

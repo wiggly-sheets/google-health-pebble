@@ -94,11 +94,13 @@ pebble install --emulator emery
 ## Google Cloud setup
 
 1. Create a project in Google Cloud and enable the **Google Health API**.
-2. Configure the OAuth consent screen. Add these four read-only scopes:
+2. Configure the OAuth consent screen. Add these six scopes:
    - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
    - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
    - `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly`
    - `https://www.googleapis.com/auth/googlehealth.settings.readonly`
+   - `openid`
+   - `email`
 3. Create an OAuth client of type **Web application** with this redirect URI:
    `https://appstore-api.repebble.com/api/oauth/broker/callback`
 4. Register the client secret with the Pebble OAuth connector:
@@ -107,7 +109,7 @@ pebble install --emulator emery
    pebble oauth-connector set --slug google-health
    ```
 
-   The plugin manifest already declares `"oauth": {"google-health": {}}`. The secret never ships in the PBW.
+   The plugin manifest already declares `"oauth": {"google-health": {}}`. The secret never ships in the PBW. In the Developer Dashboard connector settings, set the authorization parameters to `access_type=offline` and `prompt=consent`. Google only issues a refresh token when the request asks for offline access; without these parameters managed sessions expire after about an hour.
 5. While the consent screen is in **Testing**, only listed test users can sign in, and broker refresh tokens expire after 7 days. Publish the app to keep refresh tokens valid.
 
 The `settings.readonly` scope is what reads the paired tracker's battery. A user who connected before 1.0.0 must reconnect once to grant it; until then the Battery page shows the reconnect hint.

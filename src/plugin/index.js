@@ -804,7 +804,7 @@ async function holdTokenBundle(epoch, bundle, skipIfMoved) {
  */
 function bundleFromResponse(response, prior, options) {
   var accessToken = String((response && response.access_token) || '').trim();
-  if (!accessToken) throw new Error('No access token returned.');
+  if (!accessToken) throw { code: 'NO_ACCESS_TOKEN' };
   var brokerRefresh = String((response && response.broker_refresh) || '').trim();
   var replaceBroker = !!(options && options.replaceBroker);
   if (!brokerRefresh) {
@@ -1006,6 +1006,11 @@ async function adoptRotationAtLiveEpoch(capturedEpoch, baseBundle, nextBundle) {
 // A broker refresh that never resolves must not hold the lock: disconnect would wait for it
 // for ever. The abandoned call is ignored; nothing writes its result.
 var REFRESH_TIMEOUT_MS = 30000;
+// Sign-in has to answer inside the Pebble app's 5-minute config-request timeout. Leave time
+// for the identity and email lookups that run after the browser closes.
+var CONNECT_AUTHORIZE_TIMEOUT_MS = 180000;
+var CONNECT_LOOKUP_TIMEOUT_MS = 10000;
+var CONNECT_EMAIL_TIMEOUT_MS = 8000;
 
 /** [promise] unless it takes longer than [ms]; the timer never outlives the race. */
 function withTimeout(promise, ms) {
@@ -1200,7 +1205,7 @@ async function checkLinkedAccount(token) {
   try {
     var response = await withTimeout(fetch(API_BASE + '/v4/users/me/identity', {
       headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
-    }), 30000);
+    }), CONNECT_LOOKUP_TIMEOUT_MS);
     if (response.ok) return { ok: true };
     if (response.status === 401) return { ok: false, code: 'AUTH_REQUIRED' };
     if (response.status === 400) return { ok: false, code: 'NOT_LINKED' };
@@ -1219,9 +1224,9 @@ async function fetchAccountEmail(token) {
   try {
     var response = await withTimeout(fetch('https://openidconnect.googleapis.com/v1/userinfo', {
       headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' },
-    }), 30000);
+    }), CONNECT_EMAIL_TIMEOUT_MS);
     if (!response.ok) return '';
-    var json = await withTimeout(response.json(), 30000);
+    var json = await withTimeout(response.json(), CONNECT_EMAIL_TIMEOUT_MS);
     var email = json && typeof json.email === 'string' ? json.email.trim() : '';
     return email.length <= 254 && email.indexOf('@') > 0 ? email : '';
   } catch (e) {
@@ -2557,6 +2562,31 @@ function switchedReply(respond) {
   respond.error('AUTH_REQUIRED', 'Account changed.');
 }
 
+/** User-facing text for a failed managed connect; unknown broker codes stay visible. */
+function connectFailureMessage(error, stillConnected) {
+  var code = error && typeof error.code === 'string' ? error.code : '';
+  if (code === 'NOT_LINKED') return 'No Google Health account for this sign-in. Create one in the Google Health app (formerly Fitbit), then connect again.';
+  if (code === 'AUTH_REQUIRED') {
+    return stillConnected
+      ? 'Google rejected this sign-in. Disconnect, then connect again.'
+      : 'Google rejected this sign-in. Connect again.';
+  }
+  if (code === 'CANCELLED') return 'Sign-in was cancelled.';
+  if (code === 'AUTHORIZE_FAILED') return 'Google sign-in failed. Try again.';
+  if (code === 'TIMEOUT' || code === 'REFRESH_TIMEOUT') return 'Sign-in timed out. Try again.';
+  if (code === 'ACCOUNT_CHANGED') return 'The account changed while connecting. Try again.';
+  if (code === 'INVALID_CODE' || code === 'INVALID_REQUEST' || code === 'INVALID_ARGS') {
+    return 'Google sign-in expired before it finished. Try again.';
+  }
+  if (code === 'PLUGIN_UNAVAILABLE') return 'Google sign-in is not available in this Pebble app version. Update the Pebble app and try again.';
+  if (code === 'PERMISSION_DENIED') return 'Google sign-in was refused. Check the Pebble app Internet permission and try again.';
+  if (code === 'RATE_LIMITED') return 'Google sign-in is busy right now. Wait a moment and try again.';
+  if (code === 'STORAGE_FAILED') return 'Could not save the sign-in on this phone. Try again.';
+  if (code === 'NO_ACCESS_TOKEN') return 'Google did not return a sign-in token. Try again.';
+  var label = code && /^[A-Za-z0-9_]{1,24}$/.test(code) ? ' (' + code.toUpperCase() + ')' : '';
+  return 'Could not connect Google Health' + label + '.';
+}
+
 /**
  * A summary load that retries once with a forced refresh after Google rejects the access
  * token. A temporary refresh failure keeps the stored session and reports offline instead
@@ -2811,10 +2841,23 @@ if (typeof Pebble !== 'undefined') {
         await holdTokenBundle(claimedEpoch, priorBundle, true);
         var switchEpoch = 0;
         var nextBundle = null;
+        var wroteNewBundle = false;
         try {
-          // The authorize waits on the user, so it runs outside the lock (bounded at 600s):
-          // a disconnect must never queue behind it. Nothing is replaced until the lock is held.
-          var authorized = await withTimeout(Pebble.oauth.authorize(OAUTH_SLUG), 540000);
+          if (typeof Pebble.oauth === 'undefined' || !Pebble.oauth ||
+            typeof Pebble.oauth.authorize !== 'function') {
+            throw { code: 'PLUGIN_UNAVAILABLE' };
+          }
+          // The authorize waits on the user, so it runs outside the lock (bounded below the
+          // Pebble app's 5-minute config-request timeout): a disconnect must never queue
+          // behind it. Nothing is replaced until the lock is held.
+          var authorized = null;
+          try {
+            authorized = await withTimeout(Pebble.oauth.authorize(OAUTH_SLUG),
+              CONNECT_AUTHORIZE_TIMEOUT_MS);
+          } catch (e) {
+            if (e && typeof e.code === 'string' && e.code) throw e;
+            throw { code: 'AUTHORIZE_FAILED' };
+          }
           await withTokenLock(async function () {
             // Another instance may have connected or disconnected while the user decided.
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
@@ -2826,7 +2869,9 @@ if (typeof Pebble !== 'undefined') {
             switchEpoch = accountEpoch();
             // Replace, never merge: an authorize belongs to exactly one account.
             nextBundle = bundleFromResponse(authorized, null, { replaceBroker: true });
-            await writeTokenBundle(switchEpoch, nextBundle);
+            try { await writeTokenBundle(switchEpoch, nextBundle); }
+            catch (e) { throw { code: 'STORAGE_FAILED' }; }
+            wroteNewBundle = true;
             // A switch during the write left this bundle on a key nothing reads.
             if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
             // No Health profile means every reading would fail; say so now, not as a blank
@@ -2927,7 +2972,10 @@ if (typeof Pebble !== 'undefined') {
                 } else {
                   liveOk = await holdTokenBundle(restoreEpoch, restoreBundle);
                 }
-                if (liveOk && accountEpoch() === restoreEpoch) {
+                // Only a bundle that reached storage could have exposed the attempted account
+                // to another fetch. A cancelled authorize or failed write touched no live
+                // account, so leave the prior account's cache, devices and settings intact.
+                if (liveOk && wroteNewBundle && accountEpoch() === restoreEpoch) {
                   // Fence fetches captured at restoreEpoch during the failed attempt:
                   // their cache writes carry the pre-restore settings revision, so the
                   // bump refuses them and the cache drops the attempted account rows.
@@ -2942,7 +2990,7 @@ if (typeof Pebble !== 'undefined') {
                     var restoreSettings = readSettings();
                     restoreSettings.metrics = undefined;
                     restoreSettings.heartDevice = '';
-                  restoreSettings.connection = priorConnection;
+                    restoreSettings.connection = priorConnection;
                     localStorage.removeItem(SETTINGS_KEY);
                     writeSettings(restoreSettings);
                   } catch (e) {}
@@ -2996,11 +3044,7 @@ if (typeof Pebble !== 'undefined') {
           // account it started on connected.
           respond({
             connected: stillConnected,
-            error: error && error.code === 'NOT_LINKED'
-              ? 'No Google Health account for this sign-in. Create one in the Google Health app (formerly Fitbit), then connect again.'
-              : error && error.code === 'AUTH_REQUIRED'
-                ? 'Google rejected this sign-in. Disconnect, then connect again.'
-                : 'Could not connect Google Health.',
+            error: connectFailureMessage(error, stillConnected),
           });
           pushStatus();
           return;

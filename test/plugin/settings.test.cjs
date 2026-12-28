@@ -3992,3 +3992,107 @@ test('settings: custom connect succeeds when cleanup fails', async () => {
     delete global.localStorage;
   }
 });
+
+test('settings: failed connects report the real reason and keep the prior account state', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  const items = new Map();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 9999999999999 }, epoch);
+  health.cacheWrite('gh.summary:2026-12-28', { values: { steps: 1234 }, updatedAtMs: Date.now() }, Date.now(), false);
+  health.saveDevices(['Fitbit Air']);
+  health.writeSettings({ heartDevice: 'Fitbit Air', metrics: { spo2: true } });
+  const handlers = { items, refreshes: 0, oauth: { authorize: async () => { throw {}; } } };
+  try {
+    loadPlugin(handlers);
+    const cases = [
+      ['CANCELLED', /Sign-in was cancelled/],
+      ['REFRESH_TIMEOUT', /Sign-in timed out/],
+      ['INVALID_CODE', /expired before it finished/],
+      ['RATE_LIMITED', /busy right now/],
+      ['PERMISSION_DENIED', /Internet permission/],
+      ['PLUGIN_UNAVAILABLE', /Update the Pebble app/],
+      ['ACCOUNT_CHANGED', /account changed/i],
+      ['WEIRD_CODE', /\(WEIRD_CODE\)/],
+    ];
+    for (const [code, pattern] of cases) {
+      handlers.oauth.authorize = async () => { throw { code }; };
+      let reply = null;
+      await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+      assert.strictEqual(reply.connected, true, code + ' leaves the prior account connected');
+      assert.match(reply.error, pattern, code + ' has its own message');
+      assert.strictEqual(storedTokens(items).accessToken, 'old-token', code + ' keeps the prior token');
+      assert.deepStrictEqual(health.readDevices(), ['Fitbit Air'], code + ' keeps the device list');
+      assert.strictEqual(health.readSettings().heartDevice, 'Fitbit Air', code + ' keeps settings');
+      assert.strictEqual(health.readSettings().metrics.spo2, true, code + ' keeps metrics');
+      assert.deepStrictEqual(cacheKeys(), ['gh.summary:2026-12-28'], code + ' keeps the cache');
+    }
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: an authorize with no token reports that instead of a generic failure', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  const items = new Map();
+  const handlers = { items, refreshes: 0, oauth: { authorize: async () => ({}) } };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.match(reply.error, /Google did not return a sign-in token/);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: a secure-storage write failure on connect reports storage and restores the prior account', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  const items = new Map();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const failKey = health.tokenKey(epoch + 2);
+  let failed = false;
+  seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 9999999999999 }, epoch);
+  health.cacheWrite('gh.summary:2026-12-28', { values: { steps: 1234 }, updatedAtMs: Date.now() }, Date.now(), false);
+  const storage = {
+    getItem: async (key) => (items.has(key) ? items.get(key) : null),
+    setItem: async (key, value) => {
+      if (key === failKey && !failed) { failed = true; throw new Error('disk full'); }
+      items.set(key, String(value));
+    },
+    removeItem: async (key) => { items.delete(key); },
+  };
+  const handlers = {
+    items,
+    storage,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => ({ access_token: 'new-token', broker_refresh: 'new-broker', expires_in: 3600 }),
+    },
+  };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, true);
+    assert.match(reply.error, /Could not save the sign-in on this phone/);
+    assert.strictEqual(storedTokens(items, epoch + 2).accessToken, 'old-token');
+    assert.deepStrictEqual(cacheKeys(), ['gh.summary:2026-12-28']);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
