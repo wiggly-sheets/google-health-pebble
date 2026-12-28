@@ -1405,6 +1405,11 @@ test('errors: apiRequest maps known Google failure bodies and leaves empty bodie
     }));
     assert.strictEqual((await health.apiRequest('token', 'GET', '/v4/test')).code, 'SERVICE_DISABLED');
 
+    global.fetch = respond(403, async () => ({
+      error: { code: 403, errors: [{ reason: 'accessNotConfigured', message: 'Google Health API has not been used in project before' }] },
+    }));
+    assert.strictEqual((await health.apiRequest('token', 'GET', '/v4/test')).code, 'SERVICE_DISABLED');
+
     global.fetch = respond(400, async () => ({
       error: { code: 400, status: 'FAILED_PRECONDITION', message: 'The account is not linked to Google Health.' },
     }));
@@ -1637,7 +1642,7 @@ test('errors: a 403 on a core request is unavailable, not auth and not stale', a
 test('errors: a core scope, API or account failure surfaces its own code', async () => {
   global.localStorage = fakeStorage();
   const cases = [
-    [403, { error: { status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } }, 'AUTH_REQUIRED'],
+    [403, { error: { status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } }, 'SCOPE_INSUFFICIENT'],
     [403, { error: { status: 'PERMISSION_DENIED', details: [{ reason: 'SERVICE_DISABLED' }] } }, 'SERVICE_DISABLED'],
     [400, { error: { status: 'FAILED_PRECONDITION', details: [{ reason: 'ACCOUNT_NOT_LINKED' }] } }, 'NOT_LINKED'],
   ];

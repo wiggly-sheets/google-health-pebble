@@ -572,20 +572,21 @@ test('config: a failed connect error survives the status push that follows it', 
   assert.match(SCRIPT, /var connectError = '';/);
   assert.match(SCRIPT, /var connectPending = false;/);
   assert.match(SCRIPT, /var connectOk = false;/);
+  assert.match(SCRIPT, /var connectTimedOut = false;/);
   assert.match(SCRIPT, /if \(wasPending\) \{\n\s*connectError = short\(reply\.error\);/);
   assert.match(SCRIPT, /if \(wasPendingCustom\) \{\n\s*connectError = short\(reply\.error\);/);
   assert.match(SCRIPT, /connectOk = wasPending && reply\.connected === true;/);
   assert.match(SCRIPT, /connectOk = wasPendingCustom && reply\.connected === true;/);
   // A late reply or rejection after Disconnect must not overwrite the Not connected render:
   // every connect-result setState runs only while the connect is still pending.
-  assert.match(SCRIPT, /if \(wasPending\) \{ connectError = 'Sign-in failed\. ' \+ reason\(error\);/);
-  assert.match(SCRIPT, /if \(wasPendingCustom\) \{ connectError = 'Custom connect failed\. ' \+ reason\(error\);/);
+  assert.match(SCRIPT, /if \(wasPending\) \{ connectTimedOut = true; connectError = 'Sign-in failed\. ' \+ reason\(error\);/);
+  assert.match(SCRIPT, /if \(wasPendingCustom\) \{ connectTimedOut = true; connectError = 'Custom connect failed\. ' \+ reason\(error\);/);
   // Only an expired session with no refresh credential is called expired.
   assert.match(SCRIPT, /var refreshable = data\.refreshable === true;/);
   assert.match(SCRIPT, /var expired = connected && !refreshable && expiresAt > 0 && expiresAt <= Date\.now\(\);/);
   // The sticky reason outranks Connected while a prior account stays signed in.
   assert.match(SCRIPT, /if \(connectError\) \{\n\s*label = expired \? 'Sign-in expired' : 'Error';/);
-  assert.match(SCRIPT, /if \(connectOk\) \{ connectError = ''; connectOk = false; \}/);
+  assert.match(SCRIPT, /if \(connectOk \|\| connectTimedOut\) \{ connectError = ''; connectOk = false; connectTimedOut = false; \}/);
   assert.doesNotMatch(SCRIPT, /if \(connected\) \{\n\s*connectError = '';/);
   assert.match(SCRIPT, /connectError = short\(reply\.error\);/);
   assert.match(SCRIPT, /else if \(error \|\| connectError\)/);
@@ -1056,11 +1057,16 @@ test('config: presets keep the connection mode and gate matching overview rows',
 
 test('config: connect timeouts fit inside the Pebble app 5-minute config window', () => {
   assert.match(PLUGIN, /var CONNECT_AUTHORIZE_TIMEOUT_MS = 180000;/);
+  assert.match(PLUGIN, /var CONNECT_TOTAL_TIMEOUT_MS = 240000;/);
+  assert.match(PLUGIN, /var CUSTOM_CONNECT_TOTAL_TIMEOUT_MS = 150000;/);
   assert.match(SCRIPT, /send\(\{ type: 'connect' \}, 270000\)/);
+  assert.match(SCRIPT, /send\(\{ type: 'connectCustom',[\s\S]*?\}, 180000\)/);
 });
 
 test('config: source and action waits finish inside the Pebble app 20-second timeout', () => {
-  assert.match(PLUGIN, /var REFRESH_TIMEOUT_MS = 15000;/);
-  assert.match(PLUGIN, /var API_TIMEOUT_MS = 12000;/);
+  assert.match(PLUGIN, /var REFRESH_TIMEOUT_MS = 8000;/);
+  assert.match(PLUGIN, /var API_TIMEOUT_MS = 6000;/);
+  assert.match(PLUGIN, /var UNITS_TIMEOUT_MS = 3000;/);
+  assert.match(PLUGIN, /var REQUEST_BUDGET_MS = 18000;/);
   assert.match(PKJS, /var ACTION_TIMEOUT_MS = 25000;/);
 });

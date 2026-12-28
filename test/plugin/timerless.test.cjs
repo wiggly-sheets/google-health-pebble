@@ -20,7 +20,8 @@ function fakeStorage() {
 }
 
 /** Load the plugin in a sandbox like the Pebble app's engine: timers throw on access. */
-function loadTimerlessPlugin() {
+function loadTimerlessPlugin(options) {
+  options = options || {};
   const items = new Map();
   const local = fakeStorage();
   const calls = { authorize: [] };
@@ -32,23 +33,23 @@ function loadTimerlessPlugin() {
         setItem: async (key, value) => { items.set(key, String(value)); },
         removeItem: async (key) => { items.delete(key); },
       },
-      readSource: async () => ({ values: {} }),
-      registerSourceHandler: () => {},
-      registerActionHandler: () => {},
+      readSource: options.readSource || (async () => ({ values: {} })),
+      registerSourceHandler: (fn) => { calls.sourceHandler = fn; },
+      registerActionHandler: (fn) => { calls.actionHandler = fn; },
       registerConfigHandler: (fn) => { configHandler = fn; },
       refreshSources: () => {},
       sendConfigMessage: () => Promise.resolve(),
       getActiveWatchInfo: () => ({ platform: 'flint' }),
       oauth: {
-        authorize: async (slug) => {
+        authorize: options.authorize || (async (slug) => {
           calls.authorize.push(slug);
           return { access_token: 'new-token', broker_refresh: 'new-broker', expires_in: 3600 };
-        },
-        refresh: async () => ({ access_token: 'refreshed', expires_in: 3600 }),
+        }),
+        refresh: options.refresh || (async () => ({ access_token: 'refreshed', expires_in: 3600 })),
       },
     },
     localStorage: local,
-    fetch: async (url) => {
+    fetch: options.fetch || (async (url) => {
       const href = String(url);
       if (href.indexOf('/v4/users/me/identity') >= 0) {
         return { ok: true, status: 200, json: async () => ({}) };
@@ -57,7 +58,7 @@ function loadTimerlessPlugin() {
         return { ok: true, status: 200, json: async () => ({ email: 'user@example.com' }) };
       }
       return { ok: false, status: 0, json: async () => null };
-    },
+    }),
     console,
     module: { exports: {} },
     exports: {},
@@ -96,4 +97,49 @@ test('timerless plugin engine: connect completes after authorize instead of fail
   const stored = JSON.parse(items.get('gh.tokens.v1.' + health.accountEpoch()));
   assert.strictEqual(stored.accessToken, 'new-token');
   assert.strictEqual(stored.brokerRefresh, 'new-broker');
+});
+
+test('timerless plugin engine: a contended lock still returns the refreshed token', async () => {
+  const { health, items } = loadTimerlessPlugin({
+    refresh: async () => ({ access_token: 'fresh-token', expires_in: 3600 }),
+  });
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  items.set('gh.tokens.v1.' + epoch, JSON.stringify({
+    accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 0,
+  }));
+  items.set('gh.tokens.v1.' + epoch + '.lock', JSON.stringify({
+    owner: 'another-instance', expiresAt: Date.now() + 60000,
+  }));
+  assert.strictEqual(await health.ensureAccessToken({ force: true }), 'fresh-token');
+});
+
+test('timerless plugin engine: a failed connect restores the prior sign-in', async () => {
+  const { health, config, items } = loadTimerlessPlugin({
+    fetch: async (url) => {
+      if (String(url).includes('/v4/users/me/identity')) {
+        return { ok: false, status: 403, json: async () => ({
+          error: { status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] },
+        }) };
+      }
+      return { ok: false, status: 0, json: async () => null };
+    },
+  });
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  items.set('gh.tokens.v1.' + epoch, JSON.stringify({
+    accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 9999999999999,
+  }));
+  let reply = null;
+  await config({ type: 'connect' }, (value) => { reply = value; });
+  assert.strictEqual(reply.connected, true, 'the prior account stays connected');
+  assert.match(reply.error, /did not grant all the Health permissions/);
+  const restored = JSON.parse(items.get('gh.tokens.v1.' + health.accountEpoch()));
+  assert.strictEqual(restored.accessToken, 'old-token');
+  assert.strictEqual(restored.brokerRefresh, 'old-broker');
+  for (const [key, value] of items) {
+    if (key.startsWith('gh.tokens.v1.') && !key.endsWith('.lock')) {
+      assert.strictEqual(JSON.parse(value).accessToken.includes('new-token'), false, key + ' kept no attempted token');
+    }
+  }
 });

@@ -329,7 +329,7 @@
 
   // Not injected by the build: bump this with package.json on every release (test/plugin/
   // config-static.test.cjs fails when the two disagree).
-  var VERSION = '1.2.3';
+  var VERSION = '1.2.4';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
@@ -613,6 +613,7 @@
   var connectError = '';
   var connectPending = false;
   var connectOk = false;
+  var connectTimedOut = false;
   var connecting = false;
   var savedTimer = 0;
   var settings = cloneSettings(DEFAULT_SETTINGS);
@@ -1540,7 +1541,7 @@
     var label;
 
     if (connected) {
-      if (connectOk) { connectError = ''; connectOk = false; }
+      if (connectOk || connectTimedOut) { connectError = ''; connectOk = false; connectTimedOut = false; }
       // A failed switch keeps the prior account connected, but its reason still shows:
       // the sticky error outranks Connected until a connect succeeds or Disconnect clears it.
       if (connectError) {
@@ -1803,6 +1804,7 @@
     connectError = '';
     connectPending = true;
     connectOk = false;
+    connectTimedOut = false;
     connectBtn.disabled = true;
     connectBtn.textContent = 'Waiting for Google sign-in...';
     setState('Waiting for Google sign-in...', 'Finish signing in with Google in your browser.');
@@ -1843,7 +1845,7 @@
     }, function (error) {
       var wasPending = connectPending;
       connectPending = false;
-      if (wasPending) { connectError = 'Sign-in failed. ' + reason(error); lastDetail = connectError; setState('Error', connectError); }
+      if (wasPending) { connectTimedOut = true; connectError = 'Sign-in failed. ' + reason(error); lastDetail = connectError; setState('Error', connectError); }
       finishConnect();
     });
   });
@@ -1915,7 +1917,7 @@
       // Secrets are not kept in the page whatever the outcome.
       clientSecretEl.value = '';
       refreshTokenEl.value = '';
-      if (wasPendingCustom) { connectError = 'Custom connect failed. ' + reason(error); lastDetail = connectError; setState('Error', connectError); }
+      if (wasPendingCustom) { connectTimedOut = true; connectError = 'Custom connect failed. ' + reason(error); lastDetail = connectError; setState('Error', connectError); }
       finishCustomConnect();
     });
   });

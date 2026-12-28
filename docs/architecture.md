@@ -210,10 +210,15 @@ threw. A 400 or 403 response body is inspected for Google error reasons: missing
 (`SERVICE_DISABLED`) becomes `SERVICE_DISABLED`, and an unlinked account (`ACCOUNT_NOT_LINKED`)
 becomes `NOT_LINKED`; other bodies keep the status-only shape. `errorCodeFor()` maps 401 to
 `AUTH_REQUIRED`, 429 to `RATE_LIMITED`, 0 to `OFFLINE`, `PERMISSION_DENIED` passes through
-unchanged, and anything else to `UNKNOWN`. Requests use a 12 s API timeout, 2 s error-body
-timeout, and 15 s refresh timeout so they stay inside the host's 20 s source/action limit when
-timers exist; the plugin engine on devices has no timers, so the host's own limits (20 s
-source/action, 5 min config) still bound calls there.
+unchanged, and anything else to `UNKNOWN`. Requests use a 6 s API timeout, 1.5 s
+error-body timeout, 3 s units timeout, 8 s refresh timeout, and an 18 s source/action budget so
+they stay inside the host's 20 s limit when timers exist; connect total budgets are 240 s managed
+and 150 s custom, under the config page's 270 s and 180 s waits. The plugin engine on devices has
+no timers, so the host's own limits (20 s source/action, 5 min config) still bound calls there,
+and the wall-clock budgets guard late completion. Token writes, deletes, and bundle locks await
+settlement rather than timing out, and timerless lock contention retries a bounded number of
+times. A single optional request that never settles can still hold the summary until the host's
+20 s timeout because the plugin engine offers no per-request cancellation.
 
 `ensureAccessToken()` keeps a session alive without a new sign-in. A transient refresh failure
 (network error, timeout, malformed broker response, or an incomplete custom token response)

@@ -4059,6 +4059,35 @@ test('settings: custom connect separates transient failures from rejected creden
   }
 });
 
+test('settings: custom connect reports a blocked Pebble Internet permission', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    if (String(url).includes('oauth2.googleapis.com/token')) {
+      const error = new Error('blocked');
+      error.name = 'NotAllowedError';
+      throw error;
+    }
+    return { ok: false, status: 0, json: async () => null };
+  };
+  const items = new Map();
+  const handlers = { items, refreshes: 0 };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config(
+      { type: 'connectCustom', clientId: 'cid', clientSecret: 'secret', refreshToken: 'refresh-token' },
+      (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.match(reply.error, /Internet permission/);
+    assert.strictEqual(items.size, 0);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('settings: custom connect reports a missing Health scope from identity', async () => {
   global.localStorage = fakeStorage();
   const realFetch = global.fetch;

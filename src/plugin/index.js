@@ -376,7 +376,7 @@ async function resolveUnits(settings) {
     return unitsFromPreference(await withTimeout(Pebble.readSource({
       category: 'preferences',
       item: 'units',
-    }), 15000));
+    }), UNITS_TIMEOUT_MS));
   } catch (e) {
     return 0;
   }
@@ -578,9 +578,10 @@ async function secureItem(key) {
   return String((await withTimeout(Pebble.secureStorage.getItem(key), 5000)) || '').trim();
 }
 
-/** Bounded remove: a hung secure-storage delete must not poison lock queues. */
+/** Token and lock deletes settle before continuing: an abandoned delete could land
+ * after a restore and remove its bundle. */
 async function secureRemove(key) {
-  return withTimeout(Pebble.secureStorage.removeItem(key), 5000);
+  return Pebble.secureStorage.removeItem(key);
 }
 
 function shouldRefresh(expiresAt, now) {
@@ -666,6 +667,17 @@ function bundleMoved(current, bundle) {
     (current.accountEmail || '') !== (bundle.accountEmail || '');
 }
 
+/** Same credentials (email is cosmetic), used to spot a failed attempt's stale bundle. */
+function sameBundle(a, b) {
+  if (!a || !b || !hasTokenCredential(a) || !hasTokenCredential(b)) return false;
+  return a.accessToken === b.accessToken &&
+    a.brokerRefresh === b.brokerRefresh &&
+    (a.customRefreshToken || '') === (b.customRefreshToken || '') &&
+    (a.expiresAt || 0) === (b.expiresAt || 0) &&
+    (a.customClientId || '') === (b.customClientId || '') &&
+    (a.customClientSecret || '') === (b.customClientSecret || '');
+}
+
 /** One key, one write: a failure leaves the previous bundle exactly as it was. */
 async function writeTokenBundle(epoch, bundle) {
   var stored = {
@@ -677,7 +689,8 @@ async function writeTokenBundle(epoch, bundle) {
   ['customClientId', 'customClientSecret', 'customRefreshToken', 'accountEmail'].forEach(function (key) {
     if (bundle[key]) stored[key] = bundle[key];
   });
-  await withTimeout(Pebble.secureStorage.setItem(tokenKey(epoch), JSON.stringify(stored)), 5000);
+  // Await settlement: a timed-out write could otherwise land after a restore.
+  await Pebble.secureStorage.setItem(tokenKey(epoch), JSON.stringify(stored));
 }
 
 /** One epoch's bundle, never another's: a late writer stays on the key it captured. */
@@ -853,6 +866,9 @@ async function refreshCustomToken(bundle) {
       body: form,
     });
   } catch (e) {
+    if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) {
+      return { permissionDenied: true };
+    }
     return {};
   }
   if (response.status === 400 || response.status === 401) return { revoked: true };
@@ -899,7 +915,8 @@ function withTokenLock(task) {
 // fencing read and the write landing. When no lock is acquired, the fenced write/delete
 // is skipped entirely and the stored token is handed back as-is.
 var BUNDLE_LOCK_TTL_MS = 30000;
-var BUNDLE_LOCK_WAIT_MS = 12000;
+var BUNDLE_LOCK_WAIT_MS = 5000;
+var NO_TIMER_LOCK_RETRIES = 80;
 var bundleLockCounter = 0;
 
 // The Pebble app's plugin JS engine exposes no timers (setTimeout throws), so waiting
@@ -940,17 +957,24 @@ async function readBundleLock(epoch) {
 async function acquireBundleLock(epoch) {
   var owner = bundleLockOwner();
   var deadline = Date.now() + BUNDLE_LOCK_WAIT_MS;
+  var attempts = 0;
   try {
     while (Date.now() < deadline) {
+      attempts += 1;
       var held = await readBundleLock(epoch);
       if (!held || held.expiresAt <= Date.now()) {
-        await withTimeout(Pebble.secureStorage.setItem(bundleLockKey(epoch),
-          JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS })), 5000);
+        await Pebble.secureStorage.setItem(bundleLockKey(epoch),
+          JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS }));
         var confirm = await readBundleLock(epoch);
         if (confirm && confirm.owner === owner && confirm.expiresAt > Date.now()) return owner;
       }
-      // Without timers there is no paced retry: one attempt, and callers skip fenced writes.
-      if (!HAS_TIMERS) return null;
+      // No timers on device: yield through the host bridge for a bounded number of
+      // retries so a brief concurrent holder can release its lock.
+      if (!HAS_TIMERS) {
+        if (attempts >= NO_TIMER_LOCK_RETRIES) return null;
+        await Promise.resolve();
+        continue;
+      }
       await lockDelay(25);
     }
     return null;
@@ -978,8 +1002,8 @@ async function refreshBundleLock(epoch, owner) {
   try {
     var held = await readBundleLock(epoch);
     if (!held || held.owner !== owner) return false;
-    await withTimeout(Pebble.secureStorage.setItem(bundleLockKey(epoch),
-      JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS })), 5000);
+    await Pebble.secureStorage.setItem(bundleLockKey(epoch),
+      JSON.stringify({ owner: owner, expiresAt: Date.now() + BUNDLE_LOCK_TTL_MS }));
     var confirm = await readBundleLock(epoch);
     return !!(confirm && confirm.owner === owner && confirm.expiresAt > Date.now());
   } catch (e) { return false; }
@@ -1032,14 +1056,19 @@ async function adoptRotationAtLiveEpoch(capturedEpoch, baseBundle, nextBundle) {
 // The Pebble app abandons source and action requests at 20 seconds; every wait inside
 // them has to finish earlier. On device the plugin engine has no timers, so these only
 // bound emulator and test runs; the host timeout is the real limit there.
-var REFRESH_TIMEOUT_MS = 15000;
-var API_TIMEOUT_MS = 12000;
-var ERROR_BODY_TIMEOUT_MS = 2000;
-// Sign-in has to answer inside the Pebble app's 5-minute config-request timeout. Leave time
-// for the identity and email lookups that run after the browser closes.
+var REFRESH_TIMEOUT_MS = 8000;
+var API_TIMEOUT_MS = 6000;
+var ERROR_BODY_TIMEOUT_MS = 1500;
+var UNITS_TIMEOUT_MS = 3000;
+var REQUEST_BUDGET_MS = 18000;
+// Sign-in has to answer inside the Pebble app's 5-minute config-request timeout. The
+// total budgets sit under the config page's own 270 s and 180 s waits even when the
+// plugin engine has no timers to enforce the per-step timeouts.
 var CONNECT_AUTHORIZE_TIMEOUT_MS = 180000;
-var CONNECT_LOOKUP_TIMEOUT_MS = 10000;
-var CONNECT_EMAIL_TIMEOUT_MS = 8000;
+var CONNECT_TOTAL_TIMEOUT_MS = 240000;
+var CONNECT_LOOKUP_TIMEOUT_MS = 8000;
+var CONNECT_EMAIL_TIMEOUT_MS = 4000;
+var CUSTOM_CONNECT_TOTAL_TIMEOUT_MS = 150000;
 
 /** [promise] unless it takes longer than [ms]; the timer never outlives the race. */
 function withTimeout(promise, ms) {
@@ -1068,55 +1097,67 @@ async function ensureAccessToken(options) {
   var force = !!(options && options.force);
   var expectedEpoch = options && options.epoch;
   var state = options && options.state;
-  return withTokenLock(async function () {
-    var epoch = accountEpoch();
-    if (expectedEpoch !== undefined && epoch !== expectedEpoch) return '';
-    var bundle = await readTokenBundle(epoch);
-    var token = bundle.accessToken;
-    if (!force && token && !shouldRefresh(bundle.expiresAt, Date.now())) {
+  var deadline = options && options.deadline;
+  var epoch = accountEpoch();
+  if (expectedEpoch !== undefined && epoch !== expectedEpoch) return '';
+  var bundle = await readTokenBundle(epoch);
+  var token = bundle.accessToken;
+  if (!force && token && !shouldRefresh(bundle.expiresAt, Date.now())) {
+    return accountChanged(epoch) ? '' : token;
+  }
+  if (!HAS_TIMERS && deadline && Date.now() >= deadline) return accountChanged(epoch) ? '' : token;
+  if (bundle.customRefreshToken) {
+    var custom = null;
+    try {
+      custom = await withTimeout(refreshCustomToken(bundle), REFRESH_TIMEOUT_MS);
+    } catch (e) {
       return accountChanged(epoch) ? '' : token;
     }
-    if (bundle.customRefreshToken) {
-      var custom = null;
-      try {
-        custom = await withTimeout(refreshCustomToken(bundle), REFRESH_TIMEOUT_MS);
-      } catch (e) {
-        return accountChanged(epoch) ? '' : token;
-      }
-      if (custom.revoked) {
-        var revokedCustom = await withBundleLock(epoch, async function (owner) {
+    if (custom.revoked) {
+      var revokedCustom = await withTokenLock(async function () {
+        return await withBundleLock(epoch, async function (owner) {
           var currentCustom;
           try { currentCustom = await readStoredBundleRaw(epoch); } catch (e) { return token; }
           if (bundleMoved(currentCustom, bundle)) return currentCustom.accessToken;
           if (state) state.revoked = true;
           // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
           if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
-            { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
+            var storedNow = null;
+            try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; }
+            return hasTokenCredential(storedNow) ? storedNow.accessToken : '';
           }
           await removeTokenBundle(epoch);
           return '';
         });
-        return accountChanged(epoch) ? '' : revokedCustom;
-      }
-      // Success path enters the lock (and live adoption) even after a switch; the {}
-      // network-failure outcome keeps the account gate.
-      if (!custom.bundle) return accountChanged(epoch) ? '' : token;
-      var refreshedCustom = await withBundleLock(epoch, async function (owner) {
+      });
+      return accountChanged(epoch) ? '' : revokedCustom;
+    }
+    // Success path enters the lock (and live adoption) even after a switch; the {}
+    // network-failure outcome keeps the account gate.
+    if (!custom.bundle) return accountChanged(epoch) ? '' : token;
+    var refreshedCustom = await withTokenLock(async function () {
+      return await withBundleLock(epoch, async function (owner) {
         var currentCustomWrite;
         try { currentCustomWrite = await readStoredBundleRaw(epoch); } catch (e) { return token; }
         if (bundleMoved(currentCustomWrite, bundle)) return currentCustomWrite.accessToken;
         // Handoff: write at the captured epoch even if it just stopped being live. A
         // cancelled connect's restore adopts this rotation; the outer gate below still
-        // returns '' on a switch. Fenced out (no lock/lost lock): never write.
-        if (!owner || !(await lockStillHeld(epoch, owner))) {
-          { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
+        // returns '' on a switch. If no lock is available, keep the fresh token for this
+        // call; a lock that was held and then lost must not reuse a stale result.
+        if (!owner) return custom.bundle.accessToken;
+        if (!(await lockStillHeld(epoch, owner))) {
+          var lostStored = null;
+          try { lostStored = await readStoredBundleRaw(epoch); } catch (e) { return token; }
+          return hasTokenCredential(lostStored) ? lostStored.accessToken : '';
         }
         if (accountChanged(epoch)) {
           await adoptRotationAtLiveEpoch(epoch, bundle, custom.bundle);
         }
         // Adoption may have waited out this lock's TTL: re-fence before the captured write.
         if (!(await lockStillHeld(epoch, owner))) {
-          { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
+          var lostStored2 = null;
+          try { lostStored2 = await readStoredBundleRaw(epoch); } catch (e) { return token; }
+          return hasTokenCredential(lostStored2) ? lostStored2.accessToken : '';
         }
         if (accountChanged(epoch) && !(currentCustomWrite && (currentCustomWrite.accessToken || currentCustomWrite.brokerRefresh || currentCustomWrite.customRefreshToken))) return token;
         try {
@@ -1126,60 +1167,72 @@ async function ensureAccessToken(options) {
         }
         return custom.bundle.accessToken;
       });
-      return accountChanged(epoch) ? '' : refreshedCustom;
-    }
-    if (!bundle.brokerRefresh) return accountChanged(epoch) ? '' : token;
+    });
+    return accountChanged(epoch) ? '' : refreshedCustom;
+  }
+  if (!bundle.brokerRefresh) return accountChanged(epoch) ? '' : token;
 
-    var response = null;
-    try {
-      response = await withTimeout(Pebble.oauth.refresh(OAUTH_SLUG, bundle.brokerRefresh),
-        REFRESH_TIMEOUT_MS);
-    } catch (error) {
-      // A switched account gets nothing back, and its tokens are not ours to clear.
-      if (accountChanged(epoch)) return '';
-      if (error && error.code === 'REFRESH_REVOKED') {
-        var revokedBroker = await withBundleLock(epoch, async function (owner) {
+  var response = null;
+  try {
+    response = await withTimeout(Pebble.oauth.refresh(OAUTH_SLUG, bundle.brokerRefresh),
+      REFRESH_TIMEOUT_MS);
+  } catch (error) {
+    // A switched account gets nothing back, and its tokens are not ours to clear.
+    if (accountChanged(epoch)) return '';
+    if (error && error.code === 'REFRESH_REVOKED') {
+      var revokedBroker = await withTokenLock(async function () {
+        return await withBundleLock(epoch, async function (owner) {
           var currentBroker;
           try { currentBroker = await readStoredBundleRaw(epoch); } catch (e) { return token; }
           if (bundleMoved(currentBroker, bundle)) return currentBroker.accessToken;
           if (state) state.revoked = true;
           // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
           if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
-            { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
+            var storedNow = null;
+            try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; }
+            return hasTokenCredential(storedNow) ? storedNow.accessToken : '';
           }
           // Only this epoch's bundle: another account's tokens are another key.
           await removeTokenBundle(epoch);
           await removeLegacyTokens();
           return '';
         });
-        return accountChanged(epoch) ? '' : revokedBroker;
-      }
-      return token;
+      });
+      return accountChanged(epoch) ? '' : revokedBroker;
     }
-    var next = null;
-    try {
-      next = bundleFromResponse(response, bundle, { replaceBroker: false });
-    } catch (e) {
-      if (accountChanged(epoch)) return '';
-      // A malformed refresh response leaves the stored token in place like a network fault.
-      return token;
-    }
-    var refreshedBroker = await withBundleLock(epoch, async function (owner) {
+    return token;
+  }
+  var next = null;
+  try {
+    next = bundleFromResponse(response, bundle, { replaceBroker: false });
+  } catch (e) {
+    if (accountChanged(epoch)) return '';
+    // A malformed refresh response leaves the stored token in place like a network fault.
+    return token;
+  }
+  var refreshedBroker = await withTokenLock(async function () {
+    return await withBundleLock(epoch, async function (owner) {
       var currentBrokerWrite;
       try { currentBrokerWrite = await readStoredBundleRaw(epoch); } catch (e) { return token; }
       if (bundleMoved(currentBrokerWrite, bundle)) return currentBrokerWrite.accessToken;
       // Handoff: write at the captured epoch even if it just stopped being live. A
       // cancelled connect's restore adopts this rotation; the outer gate below still
-      // returns '' on a switch. Fenced out (no lock/lost lock): never write.
-      if (!owner || !(await lockStillHeld(epoch, owner))) {
-        { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
+      // returns '' on a switch. If no lock is available, keep the fresh token for this
+      // call; a lock that was held and then lost must not reuse a stale result.
+      if (!owner) return next.accessToken;
+      if (!(await lockStillHeld(epoch, owner))) {
+        var lostStoredBroker = null;
+        try { lostStoredBroker = await readStoredBundleRaw(epoch); } catch (e) { return token; }
+        return hasTokenCredential(lostStoredBroker) ? lostStoredBroker.accessToken : '';
       }
       if (accountChanged(epoch)) {
         await adoptRotationAtLiveEpoch(epoch, bundle, next);
       }
       // Adoption may have waited out this lock's TTL: re-fence before the captured write.
       if (!(await lockStillHeld(epoch, owner))) {
-        { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
+        var lostStoredBroker2 = null;
+        try { lostStoredBroker2 = await readStoredBundleRaw(epoch); } catch (e) { return token; }
+        return hasTokenCredential(lostStoredBroker2) ? lostStoredBroker2.accessToken : '';
       }
       if (accountChanged(epoch) && !(currentBrokerWrite && (currentBrokerWrite.accessToken || currentBrokerWrite.brokerRefresh || currentBrokerWrite.customRefreshToken))) return token;
       try {
@@ -1190,9 +1243,9 @@ async function ensureAccessToken(options) {
       }
       return next.accessToken;
     });
-    // A write that lost the account landed on the old epoch's key, which nothing reads.
-    return accountChanged(epoch) ? '' : refreshedBroker;
   });
+  // A write that lost the account landed on the old epoch's key, which nothing reads.
+  return accountChanged(epoch) ? '' : refreshedBroker;
 }
 
 // ---------------------------------------------------------------- API
@@ -1219,7 +1272,10 @@ async function googleFailureCode(response) {
     var text = reasons.join(' ') + ' ' + String(err.status || '') + ' ' + String(err.message || '');
     if (/ACCOUNT_NOT_LINKED/i.test(text) || /not linked to Google Health/i.test(text)) return 'NOT_LINKED';
     if (/ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(text)) return 'SCOPE_INSUFFICIENT';
-    if (/SERVICE_DISABLED/i.test(text)) return 'SERVICE_DISABLED';
+    if (/SERVICE_DISABLED/i.test(text) || /accessNotConfigured/i.test(text) ||
+      /API[^.]*not enabled/i.test(text) || /has not been used in project/i.test(text)) {
+      return 'SERVICE_DISABLED';
+    }
   } catch (e) {}
   return '';
 }
@@ -1282,6 +1338,9 @@ async function checkLinkedAccount(token) {
     }
     return { ok: false, code: 'UNKNOWN' };
   } catch (e) {
+    if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) {
+      return { ok: false, code: 'PERMISSION_DENIED' };
+    }
     return { ok: false, code: 'UNKNOWN' };
   }
 }
@@ -2129,6 +2188,8 @@ async function loadSummary(token, now, settings, epoch) {
       !gates.some(function (key) { return metrics[key] === true; })) return;
     wanted.push(index);
   });
+  // shortcut: the timerless plugin engine cannot time out one optional request; host
+  // 20 s request timeout bounds the whole handler instead. Upgrade if host exposes timers/cancel.
   var settled = await Promise.allSettled(wanted.map(function (index) {
     return apiRequest(token, plan[index][0], plan[index][1], plan[index][2]);
   }));
@@ -2166,8 +2227,7 @@ async function loadSummary(token, now, settings, epoch) {
       coreOk = false;
       failed = true;
       REQUEST_METRICS[index].forEach(function (key) { pending[key] = true; });
-      if (failure === 'SCOPE_INSUFFICIENT') auth = true;
-      else if (!fatal) fatal = failure;
+      if (!fatal) fatal = failure;
       return null;
     }
     // A refusal is final for that reading: unavailable here, never an auth abort, never stale.
@@ -2683,6 +2743,7 @@ function customFailureMessage(error) {
   if (code === 'STORAGE_FAILED') return 'Could not save the sign-in on this phone. Try again.';
   if (code === 'SCOPE_INSUFFICIENT') return 'Google did not grant all the Health permissions. Connect again and allow every permission.';
   if (code === 'SERVICE_DISABLED') return 'Google Health API is not enabled for this app. Try again later.';
+  if (code === 'TIMEOUT' || code === 'REFRESH_TIMEOUT') return 'Sign-in timed out. Try again.';
   if (code === 'PERMISSION_DENIED') return 'Google sign-in was refused. Check the Pebble app Internet permission and try again.';
   return 'Google rejected these credentials.';
 }
@@ -2692,17 +2753,20 @@ function customFailureMessage(error) {
  * token. A temporary refresh failure keeps the stored session and reports offline instead
  * of asking the user to sign in again.
  */
-async function loadSummaryWithRefresh(token, now, settings, startEpoch) {
+async function loadSummaryWithRefresh(token, now, settings, startEpoch, deadline) {
   try {
     return await loadSummary(token, now, settings, startEpoch);
   } catch (error) {
     if (!error || error.code !== 'AUTH_REQUIRED' || accountChanged(startEpoch)) throw error;
+    if (!HAS_TIMERS && deadline && Date.now() >= deadline - REFRESH_TIMEOUT_MS) throw error;
     var bundle = await readTokenBundle(startEpoch);
     if (!hasRefreshCredential(bundle)) throw error;
     var refreshState = {};
     var next = '';
     try {
-      next = await ensureAccessToken({ force: true, epoch: startEpoch, state: refreshState });
+      next = await ensureAccessToken({
+        force: true, epoch: startEpoch, state: refreshState, deadline: deadline,
+      });
     } catch (e) {
       next = '';
     }
@@ -2713,6 +2777,7 @@ async function loadSummaryWithRefresh(token, now, settings, startEpoch) {
       if (hasTokenCredential(current)) throw { code: 'OFFLINE' };
       throw error;
     }
+    if (!HAS_TIMERS && deadline && Date.now() >= deadline) throw { code: 'TIMEOUT' };
     return await loadSummary(next, now, settings, startEpoch);
   }
 }
@@ -2721,10 +2786,11 @@ if (typeof Pebble !== 'undefined') {
   Pebble.registerSourceHandler(async function (request, respond) {
     // Everything below may write account state; the account must still be this one then.
     var startEpoch = accountEpoch();
+    var deadline = Date.now() + REQUEST_BUDGET_MS;
     var revAtStart = 0;
     var token = '';
     try {
-      token = await ensureAccessToken();
+      token = await ensureAccessToken({ deadline: deadline });
     } catch (e) {
       token = '';
     }
@@ -2753,6 +2819,10 @@ if (typeof Pebble !== 'undefined') {
       }
       revAtStart = revBeforeUnits2;
     }
+    if (!HAS_TIMERS && Date.now() >= deadline) {
+      respond.error('TIMEOUT');
+      return;
+    }
     if (accountChanged(startEpoch)) {
       switchedReply(respond);
       return;
@@ -2768,7 +2838,7 @@ if (typeof Pebble !== 'undefined') {
     }
 
     try {
-      var summary = await loadSummaryWithRefresh(token, now, settings, startEpoch);
+      var summary = await loadSummaryWithRefresh(token, now, settings, startEpoch, deadline);
       // A switch during the fetch owns none of these readings: no detection, no cache, no
       // reply built from the old account.
       if (accountChanged(startEpoch)) {
@@ -2803,10 +2873,11 @@ if (typeof Pebble !== 'undefined') {
       return;
     }
     var startEpoch = accountEpoch();
+    var deadline = Date.now() + REQUEST_BUDGET_MS;
     var revAtStart = 0;
     var token = '';
     try {
-      token = await ensureAccessToken();
+      token = await ensureAccessToken({ deadline: deadline });
     } catch (e) {
       token = '';
     }
@@ -2839,12 +2910,16 @@ if (typeof Pebble !== 'undefined') {
       }
       revAtStart = revBeforeUnits2;
     }
+    if (!HAS_TIMERS && Date.now() >= deadline) {
+      respond.error('TIMEOUT', 'Google Health refresh timed out.');
+      return;
+    }
     if (accountChanged(startEpoch)) {
       switchedReply(respond);
       return;
     }
     try {
-      var summary = await loadSummaryWithRefresh(token, now, settings, startEpoch);
+      var summary = await loadSummaryWithRefresh(token, now, settings, startEpoch, deadline);
       if (accountChanged(startEpoch)) {
         switchedReply(respond);
         return;
@@ -2938,10 +3013,13 @@ if (typeof Pebble !== 'undefined') {
         // tolerated: bundleMoved gates keep old work from overwriting the new bundle.
         bumpAccountEpoch();
         var claimedEpoch = accountEpoch();
-        await holdTokenBundle(claimedEpoch, priorBundle, true);
+        await withBundleLock(claimedEpoch, async function () {
+          await holdTokenBundle(claimedEpoch, priorBundle, true);
+        });
         var switchEpoch = 0;
         var nextBundle = null;
         var wroteNewBundle = false;
+        var connectStart = Date.now();
         try {
           if (typeof Pebble.oauth === 'undefined' || !Pebble.oauth ||
             typeof Pebble.oauth.authorize !== 'function') {
@@ -2958,6 +3036,7 @@ if (typeof Pebble !== 'undefined') {
             if (e && typeof e.code === 'string' && e.code) throw e;
             throw { code: 'AUTHORIZE_FAILED' };
           }
+          if (Date.now() - connectStart > CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
           await withTokenLock(async function () {
             // Another instance may have connected or disconnected while the user decided.
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
@@ -2969,11 +3048,26 @@ if (typeof Pebble !== 'undefined') {
             switchEpoch = accountEpoch();
             // Replace, never merge: an authorize belongs to exactly one account.
             nextBundle = bundleFromResponse(authorized, null, { replaceBroker: true });
-            try { await writeTokenBundle(switchEpoch, nextBundle); }
-            catch (e) { throw { code: 'STORAGE_FAILED' }; }
-            wroteNewBundle = true;
-            // A switch during the write left this bundle on a key nothing reads.
-            if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
+            if (Date.now() - connectStart > CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
+            await withBundleLock(switchEpoch, async function (owner) {
+              if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
+              if (!owner || !(await lockStillHeld(switchEpoch, owner))) throw { code: 'STORAGE_FAILED' };
+              try { await writeTokenBundle(switchEpoch, nextBundle); }
+              catch (e) {
+                try {
+                  if (sameBundle(await readStoredBundleRaw(switchEpoch), nextBundle)) wroteNewBundle = true;
+                } catch (e2) {}
+                throw { code: 'STORAGE_FAILED' };
+              }
+              wroteNewBundle = true;
+              // A switch during the write left this bundle on a key nothing reads.
+              if (accountEpoch() !== switchEpoch) {
+                try {
+                  if (sameBundle(await readStoredBundleRaw(switchEpoch), nextBundle)) await removeTokenBundle(switchEpoch);
+                } catch (e2) {}
+                throw { code: 'ACCOUNT_CHANGED' };
+              }
+            });
             // No Health profile means every reading would fail; say so now, not as a blank
             // watch after a successful sign-in.
             var link = await checkLinkedAccount(nextBundle.accessToken);
@@ -2983,12 +3077,20 @@ if (typeof Pebble !== 'undefined') {
               await removeTokenBundle(switchEpoch);
               throw { code: link.code };
             }
+            if (Date.now() - connectStart > CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
             var accountEmail = await fetchAccountEmail(nextBundle.accessToken);
             if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
+            if (Date.now() - connectStart > CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
             if (accountEmail) {
-              nextBundle.accountEmail = accountEmail;
-              // Storing the email is cosmetic: a failed write must not discard the sign-in.
-              try { await writeTokenBundle(switchEpoch, nextBundle); } catch (e) {}
+              await withBundleLock(switchEpoch, async function (owner) {
+                if (!owner || !(await lockStillHeld(switchEpoch, owner))) return;
+                var curEmail;
+                try { curEmail = await readStoredBundleRaw(switchEpoch); } catch (e) { return; }
+                if (!sameBundle(curEmail, nextBundle)) return;
+                nextBundle.accountEmail = accountEmail;
+                // Storing the email is cosmetic: a failed write must not discard the sign-in.
+                try { await writeTokenBundle(switchEpoch, nextBundle); } catch (e) {}
+              });
               if (accountEpoch() !== switchEpoch) throw { code: 'ACCOUNT_CHANGED' };
             }
             // A new account owns none of the old account's readings, devices or detection.
@@ -3049,25 +3151,38 @@ if (typeof Pebble !== 'undefined') {
               // epoch. The claimed lock is held (ascending order below), so a rotation landing
               // at the claimed epoch during the authorize serializes with this re-read
               // and with the adopted-bundle delete at the end of restoreTask.
+              var currentIsAttempt = !!(nextBundle && sameBundle(currentRestore, nextBundle));
               if (claimedEpoch !== restoreEpoch) {
                 var claimedCurrent = await rawForRestore(claimedEpoch);
-                if (bundleMoved(claimedCurrent, priorBundle)) {
+                if (!(nextBundle && sameBundle(claimedCurrent, nextBundle)) &&
+                  bundleMoved(claimedCurrent, priorBundle)) {
                   restoreBundle = claimedCurrent;
                 }
               }
-              var rotatedAtClaim = restoreEpoch === claimedEpoch &&
+              var rotatedAtClaim = restoreEpoch === claimedEpoch && !currentIsAttempt &&
                 bundleMoved(currentRestore, priorBundle);
-              // Fencing: no restore write under a lost or never-taken lock.
+              // Fencing: no restore write under a lost or never-taken lock. If no lock is
+              // held at all (timerless contention or a dead owner), restore directly so the
+              // prior session is not stranded.
+              var restoreHeld = false;
+              if (owner) {
+                restoreHeld = await lockStillHeld(restoreEpoch, owner);
+              } else {
+                var restoreLock = null;
+                try { restoreLock = await readBundleLock(restoreEpoch); } catch (e) {}
+                restoreHeld = !restoreLock || restoreLock.expiresAt <= Date.now();
+              }
+              var exposedAttempt = wroteNewBundle || currentIsAttempt;
               var liveOk = rotatedAtClaim && restoreReadOk;
-              if (!rotatedAtClaim && restoreReadOk && owner &&
-                await lockStillHeld(restoreEpoch, owner)) {
+              if (!rotatedAtClaim && restoreReadOk && restoreHeld) {
                 // Overwrite this attempt's own bundle or an empty key, but never a newer
                 // rotation that landed here after the lock check: a rotation differs from
                 // both the restored bundle and this attempt's bundle.
                 var curNow = null;
                 try { curNow = await readStoredBundleRaw(restoreEpoch); } catch (e) { curNow = null; }
+                if (curNow && nextBundle && sameBundle(curNow, nextBundle)) exposedAttempt = true;
                 if (curNow && bundleMoved(curNow, restoreBundle) &&
-                  nextBundle && bundleMoved(curNow, nextBundle)) {
+                  nextBundle && !sameBundle(curNow, nextBundle)) {
                   liveOk = false;
                 } else {
                   liveOk = await holdTokenBundle(restoreEpoch, restoreBundle);
@@ -3075,7 +3190,7 @@ if (typeof Pebble !== 'undefined') {
                 // Only a bundle that reached storage could have exposed the attempted account
                 // to another fetch. A cancelled authorize or failed write touched no live
                 // account, so leave the prior account's cache, devices and settings intact.
-                if (liveOk && wroteNewBundle && accountEpoch() === restoreEpoch) {
+                if (liveOk && exposedAttempt && accountEpoch() === restoreEpoch) {
                   // Fence fetches captured at restoreEpoch during the failed attempt:
                   // their cache writes carry the pre-restore settings revision, so the
                   // bump refuses them and the cache drops the attempted account rows.
@@ -3137,6 +3252,18 @@ if (typeof Pebble !== 'undefined') {
               });
             };
             await runRestoreLocked(0);
+          } else {
+            var abandoned = [claimedEpoch, switchEpoch]
+              .filter(function (epoch, index, all) { return epoch > 0 && all.indexOf(epoch) === index; });
+            for (var ai = 0; ai < abandoned.length; ai++) {
+              var abandonedEpoch = abandoned[ai];
+              await withBundleLock(abandonedEpoch, async function (owner) {
+                if (!owner || !(await lockStillHeld(abandonedEpoch, owner))) return;
+                var dead;
+                try { dead = await readStoredBundleRaw(abandonedEpoch); } catch (e) { return; }
+                if (nextBundle && sameBundle(dead, nextBundle)) await removeTokenBundle(abandonedEpoch);
+              });
+            }
           }
           var stillConnected = false;
           try { stillConnected = hasTokenCredential(await readTokenBundle(accountEpoch())); } catch (e) {}
@@ -3174,18 +3301,23 @@ if (typeof Pebble !== 'undefined') {
         } catch (e) {}
         var claimedEpoch = accountEpoch();
         var customEpoch = claimedEpoch;
+        var customStart = Date.now();
         var wroteCustomBundle = false;
         try {
           var exchanged = await withTimeout(refreshCustomToken(custom), REFRESH_TIMEOUT_MS);
           if (!exchanged.bundle) {
-            throw { code: exchanged.revoked ? 'CUSTOM_DENIED' : 'CUSTOM_UNAVAILABLE' };
+            throw { code: exchanged.permissionDenied ? 'PERMISSION_DENIED' :
+              (exchanged.revoked ? 'CUSTOM_DENIED' : 'CUSTOM_UNAVAILABLE') };
           }
+          if (Date.now() - customStart > CUSTOM_CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
           custom = exchanged.bundle;
           var customLink = await checkLinkedAccount(custom.accessToken);
           if (!customLink.ok && customLink.code !== 'UNKNOWN') {
             throw { code: customLink.code };
           }
+          if (Date.now() - customStart > CUSTOM_CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
           var customEmail = await fetchAccountEmail(custom.accessToken);
+          if (Date.now() - customStart > CUSTOM_CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
           if (customEmail) custom.accountEmail = customEmail;
           // Claimed under the lock like the managed connect: a disconnect that landed
           // during the exchange bumped the epoch, and this connect must not undo it.
@@ -3193,9 +3325,25 @@ if (typeof Pebble !== 'undefined') {
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
             bumpAccountEpoch();
             customEpoch = accountEpoch();
-            try { await writeTokenBundle(customEpoch, custom); }
-            catch (e) { throw { code: 'STORAGE_FAILED' }; }
-            wroteCustomBundle = true;
+            if (Date.now() - customStart > CUSTOM_CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
+            await withBundleLock(customEpoch, async function (owner) {
+              if (accountEpoch() !== customEpoch) throw { code: 'ACCOUNT_CHANGED' };
+              if (!owner || !(await lockStillHeld(customEpoch, owner))) throw { code: 'STORAGE_FAILED' };
+              try { await writeTokenBundle(customEpoch, custom); }
+              catch (e) {
+                try {
+                  if (sameBundle(await readStoredBundleRaw(customEpoch), custom)) wroteCustomBundle = true;
+                } catch (e2) {}
+                throw { code: 'STORAGE_FAILED' };
+              }
+              wroteCustomBundle = true;
+              if (accountEpoch() !== customEpoch) {
+                try {
+                  if (sameBundle(await readStoredBundleRaw(customEpoch), custom)) await removeTokenBundle(customEpoch);
+                } catch (e2) {}
+                throw { code: 'ACCOUNT_CHANGED' };
+              }
+            });
             if (accountEpoch() !== customEpoch) throw { code: 'ACCOUNT_CHANGED' };
             try { clearAccountState(); } catch (e) {}
             try {
@@ -3224,15 +3372,24 @@ if (typeof Pebble !== 'undefined') {
           if (restoreEpoch === claimedEpoch || restoreEpoch === customEpoch) {
             try {
               await withBundleLock(restoreEpoch, async function (owner) {
-                if (!owner || !(await lockStillHeld(restoreEpoch, owner)) || accountEpoch() !== restoreEpoch) return;
+                var customRestoreHeld = false;
+                if (owner) {
+                  customRestoreHeld = await lockStillHeld(restoreEpoch, owner);
+                } else {
+                  var customLock = null;
+                  try { customLock = await readBundleLock(restoreEpoch); } catch (e) {}
+                  customRestoreHeld = !customLock || customLock.expiresAt <= Date.now();
+                }
+                if (!customRestoreHeld || accountEpoch() !== restoreEpoch) return;
                 var curRestore;
                 try { curRestore = await readStoredBundleRaw(restoreEpoch); } catch (e) { return; }
                 if (!curRestore.accessToken && !curRestore.brokerRefresh && !curRestore.customRefreshToken) return;
-                if (bundleMoved(curRestore, custom)) return;
+                var customExposed = wroteCustomBundle || sameBundle(curRestore, custom);
+                if (bundleMoved(curRestore, existing) && !sameBundle(curRestore, custom)) return;
                 var liveOk = await holdTokenBundle(restoreEpoch, existing);
                 if (!liveOk || accountEpoch() !== restoreEpoch) return;
                 // A failed exchange or write touched no live account: leave its state intact.
-                if (!wroteCustomBundle) return;
+                if (!customExposed) return;
                 settingsRevBump();
                 try { clearCache(); } catch (e) {}
                 try { localStorage.removeItem(WATCH_BLOB_KEY); localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
@@ -3249,6 +3406,18 @@ if (typeof Pebble !== 'undefined') {
                 } catch (e) {}
               });
             } catch (e) {}
+          } else {
+            var customAbandoned = [claimedEpoch, customEpoch]
+              .filter(function (epoch, index, all) { return epoch > 0 && all.indexOf(epoch) === index; });
+            for (var ci = 0; ci < customAbandoned.length; ci++) {
+              var customAbandonedEpoch = customAbandoned[ci];
+              await withBundleLock(customAbandonedEpoch, async function (owner) {
+                if (!owner || !(await lockStillHeld(customAbandonedEpoch, owner))) return;
+                var deadCustom;
+                try { deadCustom = await readStoredBundleRaw(customAbandonedEpoch); } catch (e) { return; }
+                if (sameBundle(deadCustom, custom)) await removeTokenBundle(customAbandonedEpoch);
+              });
+            }
           }
           var stillConnected = false;
           try { stillConnected = hasTokenCredential(await readTokenBundle(accountEpoch())); } catch (e) {}
