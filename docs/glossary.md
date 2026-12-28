@@ -59,8 +59,9 @@ draws it as a MTWTFSS strip.
 
 **flexible binary** — One binary that adapts to several platforms at launch (colour, touch).
 This app ships one binary per platform instead, so `pebble doctor` flexible-binary advisories
-are expected; `pebble-doctor: ignore` comments cover 12 of the 30 `PBL_PLATFORM_APLITE` sites (the rest
-are in `src/c/ui.c` and `src/c/workouts.c`).
+are expected; 30 of the 65 `PBL_PLATFORM_APLITE` sites carry `pebble-doctor: ignore` (in
+`caps.h`, `health.c`, `icons.c`, `ui.c` and `workouts.c`), and the 35 without an ignore are in
+`ui.c`, `storage.c` and `workouts.c`. The 10 `PBL_COLOR`/`PBL_TOUCH` sites are all in `ui.c`.
 
 **heartbeat flag** — Bit 8 of `Flags`. Set when the heartbeat animation is on, which is the
 default; the settings page exposes it as one checkbox.
@@ -122,7 +123,8 @@ removed. Nothing outside the plugin can read any of it.
 
 **segment** — The Aplite app segment: one 24 KiB region holding code, data, BSS and the
 heap pool together, so flash and RAM headroom are the same budget. `heap_bytes_free()`
-reports the pool left inside it; this app's Aplite build leaves under 1 KiB of the segment.
+reports the pool left inside it; the current Aplite build uses 22,920 bytes, leaving 1,656
+bytes (about 1.6 KiB).
 
 **settings.readonly** — `https://www.googleapis.com/auth/googlehealth.settings.readonly`.
 The scope that lets the plugin read paired devices and their battery. Missing it makes the
