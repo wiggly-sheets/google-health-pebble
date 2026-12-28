@@ -249,7 +249,9 @@ reads as up to date.
 - No background sync. Data moves only while the watchapp is open or when the user refreshes.
 - The Google app is In production, unverified, for personal use. The 100-user cap and the
   unverified warning remain, and broker refresh tokens no longer expire after 7 days. A public
-  listing still needs OAuth verification and a CASA security assessment.
+  listing still needs OAuth verification and a CASA security assessment. The managed
+  `google-health` connector requests `access_type=offline` and `prompt=consent`; without those
+  parameters Google returns access-only tokens that expire after about an hour.
 - Theme "auto" draws light during local day hours (07:00-18:59) and dark at night; theme 1 is
   always dark and theme 2 always light. SDK 4.44 has no appearance API to ask the system.
   High contrast (Flags bit 16) removes muted gray, thickens bars and lines, and keeps the accent

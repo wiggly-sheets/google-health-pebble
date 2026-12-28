@@ -233,7 +233,9 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
 7. Publish:
    `pebble publish --pbw build/google-health-pebble.pbw --replace-screenshots`. Add
    `--release-notes` for the listing, and `--is-published` when the release should be visible
-   immediately (the app is publicly listed).
+   immediately (the app is publicly listed). Before releasing managed OAuth, check that the
+   `google-health` connector has `access_type=offline` and `prompt=consent` in its authorization
+   parameters; without them Google returns access-only tokens that expire after about an hour.
 
 ## Known SDK limits
 
