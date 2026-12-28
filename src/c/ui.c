@@ -266,6 +266,43 @@ GFont ui_fit_body_font(const char *text, bool big, bool tight, int max_w, int he
 }
 #endif
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+/** Splits a trailing unit from a value so the unit can draw muted and smaller. */
+static const char *split_unit_suffix(const char *value, char *main, size_t main_size) {
+  if (!value || !value[0] || strstr(value, " \xC2\xB7 ")) return NULL;
+  const char *suffix = NULL;
+  const char *percent = strchr(value, '%');
+  if (percent && percent != value && percent[1] == '\0') {
+    suffix = percent;
+  } else {
+    const char *degree = strstr(value, "\xC2\xB0");
+    if (degree && degree != value && (degree[2] == 'C' || degree[2] == 'F') && degree[3] == '\0') {
+      suffix = degree;
+    }
+  }
+  if (!suffix) {
+    const char *space = strrchr(value, ' ');
+    if (!space || space == value || space[1] == '\0') return NULL;
+    static const char *const units[] = {"min", "ms", "km", "mi", "kg", "lb", "kcal", "bpm"};
+    bool known = false;
+    for (size_t i = 0; i < sizeof(units) / sizeof(units[0]); i++) {
+      if (strcmp(space + 1, units[i]) == 0) {
+        known = true;
+        break;
+      }
+    }
+    if (!known) return NULL;
+    suffix = space + 1;
+  }
+  size_t len = (size_t)(suffix - value);
+  while (len > 0 && value[len - 1] == ' ') len--;
+  if (len == 0 || len >= main_size) return NULL;
+  memcpy(main, value, len);
+  main[len] = '\0';
+  return suffix;
+}
+#endif
+
 GFont small_font(bool big) {
 #if CAP_LOOK
   if (s_text == 0) return fonts_get_system_font(FONT_KEY_GOTHIC_14);
@@ -667,7 +704,13 @@ static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds, int page)
   for (int i = 0; i < count; i++) {
     GPoint dot = GPoint(cx, cy + (i - count / 2) * gap);
     if (i == page) {
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+      graphics_context_set_fill_color(ctx, accent_reading());
+      graphics_fill_rect(ctx, GRect(cx - radius, dot.y - radius - radius / 2, radius * 2,
+                                    radius * 3), radius, GCornersAll);
+#else
       graphics_fill_circle(ctx, dot, radius);
+#endif
     } else {
       graphics_draw_circle(ctx, dot, radius);
     }
@@ -677,21 +720,28 @@ static void draw_page_dots(GContext *ctx, Layout layout, GRect bounds, int page)
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 static void draw_progress(GContext *ctx, GRect bar, int percent) {
+  int radius = bar.size.h >= 6 ? bar.size.h / 2 : 2;
   graphics_context_set_stroke_color(ctx, s_ink);
   graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_rect(ctx, bar);
-  if (bar.size.h < 4 || bar.size.w < 4 || percent <= 0) return;
-  // Clamp here, not at the call site: an over-goal day must not spill past the outline, and
-  // the multiply stays inside an int.
+  graphics_draw_round_rect(ctx, bar, radius);
   if (percent > 100) percent = 100;
-  // The tight 4 px bar cannot spare a 2 px inset on every side, or the fill disappears.
-  int inset = bar.size.h >= 6 ? 2 : 1;
-  int filled = (bar.size.w - inset * 2) * percent / 100;
-  if (filled <= 0) return;
-  graphics_context_set_fill_color(ctx, progress_color(percent));
-  graphics_fill_rect(
-      ctx, GRect(bar.origin.x + inset, bar.origin.y + inset, filled, bar.size.h - inset * 2), 0,
-      GCornerNone);
+  if (percent < 0) percent = 0;
+  if (bar.size.h >= 4 && bar.size.w >= 4 && percent > 0) {
+    // The tight 4 px bar cannot spare a 2 px inset on every side, or the fill disappears.
+    int inset = bar.size.h >= 6 ? 2 : 1;
+    int track_h = bar.size.h - inset * 2;
+    int filled = (bar.size.w - inset * 2) * percent / 100;
+    if (filled > 0) {
+      graphics_context_set_fill_color(ctx, progress_color(percent));
+      graphics_fill_rect(ctx, GRect(bar.origin.x + inset, bar.origin.y + inset, filled, track_h),
+                         track_h >= 3 ? track_h / 2 : 0, GCornersAll);
+    }
+  }
+  // Goal marker at the full end of the track.
+  graphics_context_set_stroke_color(ctx, accent_reading());
+  graphics_context_set_stroke_width(ctx, 2);
+  int end_x = bar.origin.x + bar.size.w;
+  graphics_draw_line(ctx, GPoint(end_x, bar.origin.y - 2), GPoint(end_x, bar.origin.y + bar.size.h + 2));
 }
 #endif
 #endif
@@ -825,6 +875,26 @@ static int draw_labeled_hero(GContext *ctx, Layout layout, int x, int y, int w,
   if (label_h + figure.height > avail) return y;
   text_box(ctx, label, label_font, GRect(x, y, w, label_h), s_muted);
   y += label_h;
+  char main_value[24];
+  const char *unit = split_unit_suffix(value, main_value, sizeof(main_value));
+  if (unit) {
+    GSize main_size = measure_text(main_value, figure.font, figure.height);
+    GFont unit_font = fonts_get_system_font(figure.height >= 26 ? (figure.height >= 30 ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14) : FONT_KEY_GOTHIC_14);
+    int unit_h = figure.height >= 30 ? 18 : 14;
+    GSize unit_size = measure_text(unit, unit_font, unit_h);
+    if (main_size.w + 3 + unit_size.w <= max_w) {
+      int unit_y = y + main_size.h - unit_size.h;
+      if (unit_y < y) unit_y = y;
+      graphics_context_set_text_color(ctx, s_ink);
+      graphics_draw_text(ctx, main_value, figure.font, GRect(x, y, main_size.w + 4, figure.height),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      graphics_context_set_text_color(ctx, s_muted);
+      graphics_draw_text(ctx, unit, unit_font,
+                         GRect(x + main_size.w + 3, unit_y, unit_size.w + 4, unit_h),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      return y + figure.height;
+    }
+  }
   text_box(ctx, value, figure.font, GRect(x, y, w, figure.height), s_ink);
   return y + figure.height;
 }
@@ -1044,6 +1114,30 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
       graphics_draw_text(ctx, cells[i].label, label_font, box, GTextOverflowModeTrailingEllipsis,
                          GTextAlignmentLeft, NULL);
     }
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+    char main_value[12];
+    const char *unit = split_unit_suffix(cells[i].value, main_value, sizeof(main_value));
+    if (unit) {
+      GFont unit_font = fonts_get_system_font(
+          value_size >= 24 ? FONT_KEY_GOTHIC_18
+                           : value_size >= 18 ? FONT_KEY_GOTHIC_14 : FONT_KEY_GOTHIC_09);
+      int unit_h = value_size >= 24 ? 18 : value_size >= 18 ? 14 : 10;
+      GSize unit_size = graphics_text_layout_get_content_size(
+          unit, unit_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
+      int unit_y = box.origin.y + value.h - unit_size.h;
+      if (unit_y < box.origin.y) unit_y = box.origin.y;
+      graphics_context_set_text_color(ctx, s_ink);
+      graphics_draw_text(ctx, main_value, value_font,
+                         GRect(box.origin.x, box.origin.y, box.size.w - unit_size.w - 2,
+                               box.size.h),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+      graphics_context_set_text_color(ctx, s_muted);
+      graphics_draw_text(ctx, unit, unit_font,
+                         GRect(box.origin.x, unit_y, box.size.w, unit_h),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+      continue;
+    }
+#endif
     graphics_context_set_text_color(ctx, s_ink);
     graphics_draw_text(ctx, cells[i].value, value_font, box, GTextOverflowModeTrailingEllipsis,
                        GTextAlignmentRight, NULL);
@@ -1248,6 +1342,27 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
     graphics_draw_text(ctx, label, label_font, GRect(x, y, w - number.w - 4, row_h),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  char main_value[20];
+  const char *unit = split_unit_suffix(value, main_value, sizeof(main_value));
+  if (unit) {
+    GFont unit_font = fonts_get_system_font(row_h >= 28 ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+    int unit_h = row_h >= 28 ? 18 : 14;
+    GSize unit_size = graphics_text_layout_get_content_size(
+        unit, unit_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
+    int unit_y = y + number.h - unit_size.h;
+    if (unit_y < y) unit_y = y;
+    graphics_context_set_text_color(ctx, s_ink);
+    graphics_draw_text(ctx, main_value, value_font,
+                       GRect(x, y, w - unit_size.w - 2, row_h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    graphics_context_set_text_color(ctx, s_muted);
+    graphics_draw_text(ctx, unit, unit_font,
+                       GRect(x, unit_y, w, unit_h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    return y + row_h;
+  }
+#endif
   graphics_context_set_text_color(ctx, s_ink);
   graphics_draw_text(ctx, value, value_font, GRect(x, y, w, row_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
@@ -1279,8 +1394,8 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
   int y = inner.origin.y + header_h(layout) + inner.size.h / (layout.tight ? 22 : 14);
   // Keep clear of the page dots, which sit in the right gutter.
   if (show_dots()) w -= layout.big ? 14 : 10;
-  char value[56];
-  char compact[40];
+  char value[32];
+  char compact[24];
 
   char rows[6];
   int want = overview_rows_on(rows);
@@ -1310,7 +1425,7 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
 #endif
 
   // Rows share what the footer and the bar leave, so a sixth row cannot push the footer off.
-  char footer_probe[64];
+  char footer_probe[48];
   int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
   int available = bottom - y;
@@ -1674,6 +1789,32 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   y += steps.height;
 
   char goal[32];
+#if CAP_LOOK
+  if (summary->step_goal > 0 && summary->steps >= 0) {
+    if (summary->steps >= summary->step_goal) {
+      int streak = 0;
+      if (summary->exercise_days >= 0) {
+        time_t now = time(NULL);
+        struct tm *local = localtime(&now);
+        int today = local ? (local->tm_wday + 6) % 7 : 6;
+        for (int i = today; i >= 0 && (summary->exercise_days & (1 << i)); i--) streak++;
+      }
+      if (streak > 1) snprintf(goal, sizeof(goal), "Goal hit \xC2\xB7 %d-day streak", streak);
+      else snprintf(goal, sizeof(goal), "Goal hit");
+    } else {
+      char remaining[16];
+      int left = summary->step_goal - summary->steps;
+      format_number(remaining, sizeof(remaining), left, left >= 10000);
+      snprintf(goal, sizeof(goal), "%s to go", remaining);
+    }
+  } else if (summary->step_goal > 0) {
+    char goal_number[16];
+    format_number(goal_number, sizeof(goal_number), summary->step_goal, summary->step_goal >= 10000);
+    snprintf(goal, sizeof(goal), "of %s steps", goal_number);
+  } else {
+    snprintf(goal, sizeof(goal), "goal unknown");
+  }
+#else
   if (summary->step_goal > 0) {
     char goal_number[16];
     format_number(goal_number, sizeof(goal_number), summary->step_goal, summary->step_goal >= 10000);
@@ -1681,6 +1822,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   } else {
     snprintf(goal, sizeof(goal), "goal unknown");
   }
+#endif
 
   MetricCell *cells = s_cells();
   int count = today_cells(cells, layout.big CELLS_SKIP_CALL(-1));
@@ -2237,9 +2379,13 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
     graphics_draw_text(ctx, number, value.font, GRect(group_x, y, group_w, value.height),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     graphics_context_set_text_color(ctx, s_muted);
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+    int unit_y = y + value.height - layout.line_small;
+#else
+    int unit_y = y + (value.height - layout.line_small) / 2;
+#endif
     graphics_draw_text(ctx, "bpm", unit_font,
-                       GRect(group_x + figure_size.w + unit_gap,
-                             y + (value.height - layout.line_small) / 2, unit_size.w + 4,
+                       GRect(group_x + figure_size.w + unit_gap, unit_y, unit_size.w + 4,
                              layout.line_small),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     y += value.height;
@@ -2359,9 +2505,29 @@ static PAGE_DRAW_NOINLINE void draw_empty(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;
   int w = inner.size.w;
   int x = inner.origin.x;
-  int y = inner.origin.y + header_h(layout) + inner.size.h / 4;
-
+  int y = inner.origin.y + header_h(layout);
+#if defined(PBL_PLATFORM_APLITE)
+  y += inner.size.h / 4;
+#else
+  y += inner.size.h / 8;
+#endif
+#if defined(PBL_PLATFORM_APLITE)
   text_box(ctx, "No data", body_font(layout.big, layout.tight),
+           GRect(x, y, w, layout.line_body + 6), s_ink);
+  y += layout.line_body + 10;
+  if (status_is_alert()) {
+    draw_status_alert(ctx, layout, GRect(x, y, w, layout.line_small), status_line_text(layout));
+    return;
+  }
+  if (health_is_updating()) {
+    text_box(ctx, "Updating", small_font(layout.big), GRect(x, y, w, layout.line_small), s_muted);
+    return;
+  }
+  text_wrapped(ctx, "Open Pebble settings to connect", small_font(layout.big),
+               GRect(x, y, w, 54), s_muted);
+#else
+  bool syncing = health_is_updating();
+  text_box(ctx, syncing ? "Syncing..." : "No data", body_font(layout.big, layout.tight),
            GRect(x, y, w, layout.line_body + 6), s_ink);
   y += layout.line_body + 10;
 
@@ -2370,20 +2536,33 @@ static PAGE_DRAW_NOINLINE void draw_empty(GContext *ctx, Layout layout) {
     draw_status_alert(ctx, layout, GRect(x, y, w, layout.line_small), status_line_text(layout));
     return;
   }
-  // Select works on this screen, so it has to show that it did something.
-  if (health_is_updating()) {
-    text_box(ctx, "Updating", small_font(layout.big), GRect(x, y, w, layout.line_small), s_muted);
-    return;
+  int hint_h = (CAP_LOOK && s_text == 4) ? 36 : layout.line_small * 2 + 8;
+  int hint_top = inner.origin.y + inner.size.h - hint_h;
+  int bar_h = 8;
+  int bar_gap = layout.big ? 5 : 4;
+  int bar_x = x + w / 8;
+  int bar_w = w - (w / 8) * 2;
+  const int widths[3] = {64, 82, 48};
+  int limit = syncing ? inner.origin.y + inner.size.h : hint_top;
+  for (int i = 0; i < 3; i++) {
+    if (y + bar_h > limit) break;
+    int width = bar_w * widths[i] / 100;
+    GRect bar = GRect(bar_x, y, width, bar_h);
+    graphics_context_set_fill_color(ctx, s_muted);
+    graphics_fill_rect(ctx, bar, bar_h / 2, GCornersAll);
+    y += bar_h + bar_gap;
   }
+  if (syncing) return;
 #if CAP_LOOK
   if (s_text == 4) {
     text_wrapped(ctx, "Open Pebble settings to connect", fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                 GRect(x, y, w, 34), s_muted);
+                 GRect(x, hint_top, w, hint_h), s_muted);
     return;
   }
 #endif
   text_wrapped(ctx, "Open Pebble settings to connect", small_font(layout.big),
-               GRect(x, y, w, 54), s_muted);
+               GRect(x, hint_top, w, hint_h), s_muted);
+#endif
 }
 
 static void draw_page_content(GContext *ctx, Layout layout, int page) {
