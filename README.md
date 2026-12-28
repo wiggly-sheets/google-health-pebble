@@ -48,12 +48,12 @@ Settings are one JSON object in `gh.settings`. The watch stores the encoded valu
 
 Flint (144×168), Chalk (180×180), Emery (200×228), and Gabbro (260×260). All seven platforms are in [docs/screenshots](docs/screenshots).
 
-| Platform | Overview | Today | Sleep | Heart | Battery |
-| --- | --- | --- | --- | --- | --- |
-| Flint | ![](docs/screenshots/flint-overview.png) | ![](docs/screenshots/flint-today.png) | ![](docs/screenshots/flint-sleep.png) | ![](docs/screenshots/flint-heart.png) | ![](docs/screenshots/flint-battery.png) |
-| Chalk | ![](docs/screenshots/chalk-overview.png) | ![](docs/screenshots/chalk-today.png) | ![](docs/screenshots/chalk-sleep.png) | ![](docs/screenshots/chalk-heart.png) | ![](docs/screenshots/chalk-battery.png) |
-| Emery | ![](docs/screenshots/emery-overview.png) | ![](docs/screenshots/emery-today.png) | ![](docs/screenshots/emery-sleep.png) | ![](docs/screenshots/emery-heart.png) | ![](docs/screenshots/emery-battery.png) |
-| Gabbro | ![](docs/screenshots/gabbro-overview.png) | ![](docs/screenshots/gabbro-today.png) | ![](docs/screenshots/gabbro-sleep.png) | ![](docs/screenshots/gabbro-heart.png) | ![](docs/screenshots/gabbro-battery.png) |
+| Platform | Overview | Today | Sleep | Heart | Battery | Workouts |
+| --- | --- | --- | --- | --- | --- | --- |
+| Flint | ![](docs/screenshots/flint-overview.png) | ![](docs/screenshots/flint-today.png) | ![](docs/screenshots/flint-sleep.png) | ![](docs/screenshots/flint-heart.png) | ![](docs/screenshots/flint-battery.png) | ![](docs/screenshots/flint-workouts.png) |
+| Chalk | ![](docs/screenshots/chalk-overview.png) | ![](docs/screenshots/chalk-today.png) | ![](docs/screenshots/chalk-sleep.png) | ![](docs/screenshots/chalk-heart.png) | ![](docs/screenshots/chalk-battery.png) | ![](docs/screenshots/chalk-workouts.png) |
+| Emery | ![](docs/screenshots/emery-overview.png) | ![](docs/screenshots/emery-today.png) | ![](docs/screenshots/emery-sleep.png) | ![](docs/screenshots/emery-heart.png) | ![](docs/screenshots/emery-battery.png) | ![](docs/screenshots/emery-workouts.png) |
+| Gabbro | ![](docs/screenshots/gabbro-overview.png) | ![](docs/screenshots/gabbro-today.png) | ![](docs/screenshots/gabbro-sleep.png) | ![](docs/screenshots/gabbro-heart.png) | ![](docs/screenshots/gabbro-battery.png) | ![](docs/screenshots/gabbro-workouts.png) |
 
 ## Architecture
 
@@ -146,7 +146,7 @@ npm test
 
 ## Status
 
-Version 1.1.3 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186), which already has 1.0.0, 1.1.0, 1.1.1 and 1.1.2 releases. The build is green.
+Version 1.2.0 is the current release candidate; 1.1.3 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186), which already has 1.0.0, 1.1.0, 1.1.1 and 1.1.2 releases. The build is green.
 
 Known limits:
 
