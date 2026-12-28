@@ -209,9 +209,9 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
 3. `pebble doctor` — manifest and resource checks. Flexible-binary advisories are expected
-   for every platform-conditional in the C code: 60 `PBL_PLATFORM_APLITE` sites (25 carry
+   for every platform-conditional in the C code: 65 `PBL_PLATFORM_APLITE` sites (30 carry
    `pebble-doctor: ignore` — one each in `src/c/caps.h` and `src/c/health.c`, six in
-   `src/c/icons.c`, fourteen in `src/c/ui.c`, and three in `src/c/workouts.c`; the 35 without
+   `src/c/icons.c`, fourteen in `src/c/ui.c`, and eight in `src/c/workouts.c`; the 35 without
    an ignore are 26 in `src/c/ui.c`, five in `src/c/storage.c`, and four in
    `src/c/workouts.c`), plus 10 `PBL_COLOR`/`PBL_TOUCH` sites in `src/c/ui.c`.
    Do not chase them: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no

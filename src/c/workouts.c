@@ -24,8 +24,10 @@ static OverlayKind s_overlay;
 static int s_sel;
 static int s_filter_day;  // -1 all sessions, else a day offset
 static char s_forecast_texts[WORKOUT_DAYS][24];  // Own buffer, outside the storage blob/scratch union.
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 static uint8_t s_forecast_cache[WORKOUT_FORECAST_BYTES];
 static int s_forecast_day = -1;
+#endif
 
 static bool forecast_has_data(void);
 
@@ -708,6 +710,7 @@ static bool forecast_has_data(void) {
   return false;
 }
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 static int forecast_day_stamp(void) {
   time_t now = time(NULL);
   struct tm *local = localtime(&now);
@@ -715,12 +718,15 @@ static int forecast_day_stamp(void) {
   // midnight, not UTC midnight. Equality-only comparison.
   return local ? local->tm_year * 372 + local->tm_yday : (int)(now / 86400);
 }
+#endif
 
 static void forecast_precompute(void) {
   const uint8_t *rows = workout_forecast();
   if (!rows) return;
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   // Stamp before the loop: a midnight straddle leaves a stale stamp, so the next refresh rebuilds.
   s_forecast_day = forecast_day_stamp();
+#endif
   for (int day = 0; day < WORKOUT_DAYS; day++) {
     uint16_t steps, active;
     uint8_t avgHr;
@@ -730,7 +736,9 @@ static void forecast_precompute(void) {
     snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s %d %dm %d",
              label, steps, active, avgHr);
   }
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   memcpy(s_forecast_cache, rows, WORKOUT_FORECAST_BYTES);
+#endif
 }
 
 // A blob arriving while the forecast is open must refresh the rows: the strings are only
@@ -743,10 +751,12 @@ void workout_forecast_refresh(void) {
     overlay_reset();
     return;
   }
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   if (s_forecast_day == forecast_day_stamp() &&
       memcmp(rows, s_forecast_cache, WORKOUT_FORECAST_BYTES) == 0) {
     return;
   }
+#endif
   forecast_precompute();
 }
 

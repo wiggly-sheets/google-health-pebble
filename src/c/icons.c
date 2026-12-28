@@ -82,6 +82,29 @@ void icons_draw_clock(GContext *ctx, GPoint origin, int size, GColor colour, GCo
   draw_mask(ctx, origin, size, CLOCK_ROWS, rows, scale);
 }
 
+// Four ascending steps read as floors at 16 px without needing a figure or an arrow.
+static const uint16_t FLOOR_ROWS[] = {
+    0x000e,  // ..........XXX.
+    0x000e,  // ..........XXX.
+    0x000e,  // ..........XXX.
+    0x007e,  // .......XXXXXX.
+    0x007e,  // .......XXXXXX.
+    0x007e,  // .......XXXXXX.
+    0x03fe,  // ....XXXXXXXXX.
+    0x03fe,  // ....XXXXXXXXX.
+    0x03fe,  // ....XXXXXXXXX.
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x1ffe,  // .XXXXXXXXXXXX.
+    0x1ffe,  // .XXXXXXXXXXXX.
+};
+
+void icons_draw_floors(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
+  (void)background;
+  graphics_context_set_fill_color(ctx, colour);
+  int rows = sizeof(FLOOR_ROWS) / sizeof(FLOOR_ROWS[0]);
+  draw_mask(ctx, origin, size, FLOOR_ROWS, rows, size >= rows * 2 ? 2 : 1);
+}
+
 static const uint16_t WARNING_ROWS[] = {
     0x0000,  // ..............
     0x00c0,  // ......XX......

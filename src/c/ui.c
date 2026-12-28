@@ -56,6 +56,13 @@ static char s_heart_number[16];
 // Page transitions slide the whole page, like the stock menu, on every platform except
 // Aplite, which has no room for the second layer and draws the new page at once.
 // One-shot, 240 ms total, only when the user changes page.
+#if CAP_LOOK
+// The flint app stack is too small for full page scratch buffers beside the draw call chain.
+#define UI_DRAW_BUF static
+#else
+#define UI_DRAW_BUF
+#endif
+
 #if PAGE_ANIMATION
 #define TRANSITION_STEP_MS 30
 static AppTimer *s_transition_timer;
@@ -753,7 +760,7 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated, const c
     // An alert takes the whole line, with the age above it.
     draw_status_alert(ctx, layout, status, status_line_text(layout));
     if (with_updated) {
-      char updated[32];
+      UI_DRAW_BUF char updated[32];
       format_updated(updated, sizeof(updated));
 #if CAP_LOOK
       GFont uf = ui_fit_small_font(updated, layout.big, inner.size.w, height);
@@ -778,7 +785,7 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated, const c
       text_box(ctx, one_line, uf, status, s_ink);
       return;
     }
-    char line[64];
+    UI_DRAW_BUF char line[64];
     if (footer_line_text(layout, line, sizeof(line))) {
 #if CAP_LOOK
       GFont uf = ui_fit_small_font(line, layout.big, inner.size.w, height);
@@ -799,7 +806,7 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated, const c
     text_box(ctx, st, uf, status, s_ink);
   }
   if (with_updated) {
-    char text[32];
+    UI_DRAW_BUF char text[32];
     format_updated(text, sizeof(text));
 #if CAP_LOOK
     GFont uf = ui_fit_small_font(text, layout.big, inner.size.w, height);
@@ -1387,7 +1394,7 @@ static int heart_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
   return count;
 }
 
-/** Icon types for an overview row: none, footprint, moon, or heart. */
+/** Icon types for an overview row: none, footprint, moon, heart, barbell, clock, or stairs. */
 typedef void (*IconFn)(GContext *ctx, GPoint origin, int size, GColor colour, GColor background);
 #define ROW_ICON_NONE 0
 #define ROW_ICON_STEPS 1
@@ -1395,6 +1402,7 @@ typedef void (*IconFn)(GContext *ctx, GPoint origin, int size, GColor colour, GC
 #define ROW_ICON_HEART 3
 #define ROW_ICON_ACTIVE 4
 #define ROW_ICON_CLOCK 5
+#define ROW_ICON_FLOORS 6
 
 /** One overview row: muted label left, value right, shrunk a step before anything is dropped. */
 static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const char *label,
@@ -1404,7 +1412,7 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   int icon_gap = icon == ROW_ICON_NONE ? 0 : icon_size + 4;
   if (icon_gap) {
     static const IconFn icons[] = {icons_draw_steps, icons_draw_sleep, icons_draw_heart,
-                                   icons_draw_active, icons_draw_clock};
+                                   icons_draw_active, icons_draw_clock, icons_draw_floors};
     icons[icon - 1](ctx, GPoint(x, y + (row_h - icon_size) / 2), icon_size, s_muted,
                     s_background);
   }
@@ -1527,10 +1535,10 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
   int y = inner.origin.y + header_h(layout) + inner.size.h / (layout.tight ? 22 : 14);
   // Keep clear of the page dots, which sit in the right gutter.
   if (show_dots()) w -= layout.big ? 14 : 10;
-  char value[32];
-  char compact[24];
+  UI_DRAW_BUF char value[32];
+  UI_DRAW_BUF char compact[24];
 
-  char rows[6];
+  UI_DRAW_BUF char rows[6];
   int want = overview_rows_on(rows);
 #if CAP_LOOK
   if (s_text == 4 && want > 3) want = 3;
@@ -1558,7 +1566,7 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
 #endif
 
   // Rows share what the footer and the bar leave, so a sixth row cannot push the footer off.
-  char footer_probe[48];
+  UI_DRAW_BUF char footer_probe[48];
   int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
   int available = bottom - y;
@@ -1595,13 +1603,13 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
   for (int i = 0; i < want; i++) {
     switch (rows[i]) {
       case 'S': {
-        char steps[16];
+        UI_DRAW_BUF char steps[16];
         if (summary->steps >= 0) {
           format_number(steps, sizeof(steps), summary->steps, summary->steps >= 10000);
         } else {
           snprintf(steps, sizeof(steps), "--");
         }
-        char goal[16] = "";
+        UI_DRAW_BUF char goal[16]; goal[0] = '\0';
         if (summary->step_goal > 0) {
           format_number(goal, sizeof(goal), summary->step_goal, summary->step_goal >= 10000);
         }
@@ -1609,11 +1617,11 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
         snprintf(compact, sizeof(compact), "%s", steps);
 #if !PBL_PLATFORM_APLITE
         if (metric_on(METRIC_DISTANCE) && summary->distance_m >= 0) {
-          char distance[16];
+          UI_DRAW_BUF char distance[16];
           // The unit stays even on small screens: "8234 · 3.2" does not say the unit.
           format_distance(distance, sizeof(distance), (int)summary->distance_m, true);
           if (goal[0]) {
-            char joined[40];
+            UI_DRAW_BUF char joined[40];
             join2(joined, sizeof(joined), steps, " / ", goal);
             join2(value, sizeof(value), joined, " \xC2\xB7 ", distance);
           } else {
@@ -1632,13 +1640,13 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
         break;
       }
       case 'L': {
-        char sleep[16];
+        UI_DRAW_BUF char sleep[16];
         if (summary->sleep_minutes >= 0) {
           format_duration(sleep, sizeof(sleep), summary->sleep_minutes);
         } else {
           snprintf(sleep, sizeof(sleep), "--");
         }
-        char efficiency[8] = "";
+        UI_DRAW_BUF char efficiency[8]; efficiency[0] = '\0';
         if (summary->sleep_efficiency >= 0) {
           snprintf(efficiency, sizeof(efficiency), "%d%%", summary->sleep_efficiency);
         }
@@ -1647,8 +1655,8 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
         break;
       }
       case 'H': {
-        char heart[16];
-        char resting[16] = "";
+        UI_DRAW_BUF char heart[16];
+        UI_DRAW_BUF char resting[16]; resting[0] = '\0';
         if (summary->latest_heart_rate > 0) {
           snprintf(heart, sizeof(heart), "%d bpm", summary->latest_heart_rate);
           if (summary->resting_heart_rate > 0) {
@@ -1668,8 +1676,8 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
         break;
       }
       case 'U': {
-        char hours[8];
-        char goal[8] = "";
+        UI_DRAW_BUF char hours[8];
+        UI_DRAW_BUF char goal[8]; goal[0] = '\0';
         if (summary->active_hours >= 0) {
           snprintf(hours, sizeof(hours), "%d", (int)summary->active_hours);
           if (summary->active_hours_goal > 0) {
@@ -1685,14 +1693,14 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
         break;
       }
       default: {
-        // Floors has no cheap glyph of its own, so the label carries it alone.
-        char floors[8];
+        // Floors uses the stairs glyph.
+        UI_DRAW_BUF char floors[8];
         if (summary->floors >= 0) {
           snprintf(floors, sizeof(floors), "%d", summary->floors);
         } else {
           snprintf(floors, sizeof(floors), "--");
         }
-        y = overview_row(ctx, layout, x, w, y, "Floors", floors, floors, ROW_ICON_NONE, row_h);
+        y = overview_row(ctx, layout, x, w, y, "Floors", floors, floors, ROW_ICON_FLOORS, row_h);
         break;
       }
     }
@@ -1896,8 +1904,8 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   int choice = today_headline();
   if (choice != 0) {
     int skip = today_stat_metric(choice);
-    char label[24];
-    char value[24];
+    UI_DRAW_BUF char label[24];
+    UI_DRAW_BUF char value[24];
     if (choice == 1) {
       snprintf(label, sizeof(label), "Distance");
       if (summary->distance_m >= 0) format_distance(value, sizeof(value), (int)summary->distance_m, true);
@@ -1929,7 +1937,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
         snprintf(value, sizeof(value), "--");
       }
     }
-    char footer_probe[64];
+    UI_DRAW_BUF char footer_probe[64];
     int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
     int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
     y = draw_labeled_hero(ctx, layout, x, y, w, label, value, bottom);
@@ -1952,7 +1960,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   int bar_h = layout.big ? 8 : (layout.tight ? 4 : 6);
   bool have_goal = summary->step_goal > 0 && summary->steps >= 0;
 
-  char number[16];
+  UI_DRAW_BUF char number[16];
   int digits = 0;
   if (summary->steps >= 0) {
     digits = format_number(number, sizeof(number), summary->steps, summary->steps >= 10000);
@@ -1972,7 +1980,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   text_box(ctx, number, steps.font, steps_box, s_ink);
   y += steps.height;
 
-  char goal[32];
+  UI_DRAW_BUF char goal[32];
 #if CAP_LOOK
   if (summary->step_goal > 0 && summary->steps >= 0) {
     if (summary->steps >= summary->step_goal) {
@@ -1986,13 +1994,13 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
       if (streak > 1) snprintf(goal, sizeof(goal), "Goal hit \xC2\xB7 %d active days", streak);
       else snprintf(goal, sizeof(goal), "Goal hit");
     } else {
-      char remaining[16];
+      UI_DRAW_BUF char remaining[16];
       int left = summary->step_goal - summary->steps;
       format_number(remaining, sizeof(remaining), left, left >= 10000);
       snprintf(goal, sizeof(goal), "%s to go", remaining);
     }
   } else if (summary->step_goal > 0) {
-    char goal_number[16];
+    UI_DRAW_BUF char goal_number[16];
     format_number(goal_number, sizeof(goal_number), summary->step_goal, summary->step_goal >= 10000);
     snprintf(goal, sizeof(goal), "of %s steps", goal_number);
   } else {
@@ -2000,7 +2008,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   }
 #else
   if (summary->step_goal > 0) {
-    char goal_number[16];
+    UI_DRAW_BUF char goal_number[16];
     format_number(goal_number, sizeof(goal_number), summary->step_goal, summary->step_goal >= 10000);
     snprintf(goal, sizeof(goal), "of %s steps", goal_number);
   } else {
@@ -2009,7 +2017,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
 #endif
 
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-  uint16_t week_steps[7];
+  UI_DRAW_BUF uint16_t week_steps[7];
   bool has_week = false;
   for (int wi = 0; wi < 7; wi++) {
     uint16_t active_minutes = 0;
@@ -2028,7 +2036,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
 
   // Status plus the Updated line stay reserved, so the grid never reaches them. The compact
   // footer normally collapses them onto one line, including on 180x180.
-  char footer_probe[64];
+  UI_DRAW_BUF char footer_probe[64];
   int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
 
