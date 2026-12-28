@@ -160,6 +160,18 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #if CAP_LOOK
   int text_w = w - (layout.big ? 14 : 10);
 #endif
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  uint8_t active_days = 0;
+  for (int day = 0; day < 7; day++) {
+    uint16_t fsteps = 0;
+    uint16_t factive = 0;
+    uint8_t fhr = 0;
+    if (workout_forecast_row((uint8_t)day, &fsteps, &factive, &fhr) &&
+        (fsteps > 0 || factive > 0)) {
+      active_days |= (uint8_t)(1u << day);
+    }
+  }
+#endif
   if (!count) {
     const char *none = "No workouts";
     const char *span = "in the last 7 days";
@@ -235,6 +247,28 @@ void workouts_draw(GContext *ctx, Layout layout) {
   int hint_top = inner.origin.y + inner.size.h - layout.line_small;
 #endif
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  if (active_days && y + layout.line_small + 4 <= hint_top) {
+    int dot_r = layout.big ? 3 : 2;
+    int dot_gap = layout.big ? 12 : 9;
+    int dots_w = 6 * dot_gap + dot_r * 2;
+    int dot_x = x + w - dots_w - (layout.big ? 14 : 10);
+    if (dot_x < x) dot_x = x;
+    int dot_cy = y + layout.line_small / 2;
+    for (int day = 0; day < 7; day++) {
+      GPoint center = GPoint(dot_x + day * dot_gap + dot_r, dot_cy);
+      if (active_days & (1u << day)) {
+        graphics_context_set_fill_color(ctx, day == 6 ? accent_reading() : ui_ink());
+        graphics_fill_circle(ctx, center, dot_r);
+      } else {
+        graphics_context_set_stroke_color(ctx, ui_muted());
+        graphics_draw_circle(ctx, center, dot_r);
+      }
+    }
+    y += layout.line_small + 2;
+  }
+#endif
+
   if (y < hint_top) {
     if (ui_status_is_alert()) {
       text_box(ctx, ui_status_line_text(layout), small,
@@ -245,6 +279,78 @@ void workouts_draw(GContext *ctx, Layout layout) {
     }
   }
 }
+
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+static void draw_workout_icon(GContext *ctx, GPoint center, int size, uint8_t type, GColor ink,
+                              GColor bg) {
+  int r = size / 2;
+  graphics_context_set_stroke_color(ctx, ink);
+  graphics_context_set_fill_color(ctx, ink);
+  graphics_context_set_stroke_width(ctx, 1);
+  switch (type) {
+    case 2:
+      graphics_fill_circle(ctx, GPoint(center.x + 1, center.y - r + 2), 2);
+      graphics_draw_line(ctx, GPoint(center.x - r + 2, center.y + r - 2),
+                         GPoint(center.x + 1, center.y + 1));
+      graphics_draw_line(ctx, GPoint(center.x + 1, center.y + 1),
+                         GPoint(center.x + r - 2, center.y + r - 2));
+      graphics_draw_line(ctx, GPoint(center.x + 1, center.y), GPoint(center.x + r - 2, center.y - 2));
+      graphics_draw_line(ctx, GPoint(center.x, center.y), GPoint(center.x - r + 1, center.y - 1));
+      break;
+    case 1:
+      graphics_fill_circle(ctx, GPoint(center.x, center.y - r + 2), 2);
+      graphics_draw_line(ctx, GPoint(center.x, center.y - r + 4), GPoint(center.x, center.y + 1));
+      graphics_draw_line(ctx, GPoint(center.x, center.y + 1), GPoint(center.x - 2, center.y + r - 1));
+      graphics_draw_line(ctx, GPoint(center.x, center.y + 1), GPoint(center.x + 2, center.y + r - 1));
+      graphics_draw_line(ctx, GPoint(center.x, center.y - r + 5), GPoint(center.x - 3, center.y));
+      graphics_draw_line(ctx, GPoint(center.x, center.y - r + 5), GPoint(center.x + 3, center.y));
+      break;
+    case 3:
+      graphics_draw_circle(ctx, GPoint(center.x - r + 3, center.y + 2), r - 3);
+      graphics_draw_circle(ctx, GPoint(center.x + r - 3, center.y + 2), r - 3);
+      graphics_draw_line(ctx, GPoint(center.x - r + 3, center.y + 2), GPoint(center.x, center.y - 2));
+      graphics_draw_line(ctx, GPoint(center.x, center.y - 2), GPoint(center.x + r - 4, center.y));
+      graphics_draw_line(ctx, GPoint(center.x, center.y - 2), GPoint(center.x + 1, center.y + 2));
+      graphics_draw_line(ctx, GPoint(center.x - 3, center.y + 2), GPoint(center.x + 1, center.y + 2));
+      break;
+    case 4:
+      graphics_draw_line(ctx, GPoint(center.x - r + 1, center.y), GPoint(center.x, center.y - 2));
+      graphics_draw_line(ctx, GPoint(center.x, center.y - 2), GPoint(center.x + r - 1, center.y));
+      graphics_draw_line(ctx, GPoint(center.x - r + 1, center.y + 3), GPoint(center.x, center.y + 1));
+      graphics_draw_line(ctx, GPoint(center.x, center.y + 1), GPoint(center.x + r - 1, center.y + 3));
+      break;
+    case 5:
+      graphics_draw_line(ctx, GPoint(center.x - r + 1, center.y + r - 2),
+                         GPoint(center.x - 1, center.y - r + 1));
+      graphics_draw_line(ctx, GPoint(center.x - 1, center.y - r + 1),
+                         GPoint(center.x + r - 1, center.y + r - 2));
+      graphics_draw_line(ctx, GPoint(center.x - r + 1, center.y + r - 2),
+                         GPoint(center.x + r - 1, center.y + r - 2));
+      graphics_draw_line(ctx, GPoint(center.x + 1, center.y + r - 2), GPoint(center.x + r - 2, center.y));
+      break;
+    case 6:
+      graphics_draw_line(ctx, GPoint(center.x - r + 2, center.y), GPoint(center.x + r - 2, center.y));
+      graphics_fill_rect(ctx, GRect(center.x - r + 1, center.y - r + 3, 3, size - 6), 1, GCornersAll);
+      graphics_fill_rect(ctx, GRect(center.x + r - 4, center.y - r + 3, 3, size - 6), 1, GCornersAll);
+      graphics_fill_rect(ctx, GRect(center.x - r + 4, center.y - r + 4, 2, size - 8), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(center.x + r - 6, center.y - r + 4, 2, size - 8), 0, GCornerNone);
+      break;
+    case 7:
+      graphics_fill_circle(ctx, GPoint(center.x, center.y - r + 3), 2);
+      graphics_draw_line(ctx, GPoint(center.x, center.y - r + 5), GPoint(center.x, center.y + 1));
+      graphics_draw_line(ctx, GPoint(center.x - r + 2, center.y + 3), GPoint(center.x + r - 2, center.y + 3));
+      graphics_draw_line(ctx, GPoint(center.x - r + 2, center.y + 3),
+                         GPoint(center.x - 2, center.y + r - 2));
+      graphics_draw_line(ctx, GPoint(center.x + r - 2, center.y + 3),
+                         GPoint(center.x + 2, center.y + r - 2));
+      break;
+    default:
+      graphics_fill_circle(ctx, center, r - 2);
+      break;
+  }
+  (void)bg;
+}
+#endif
 
 /** One list row: inverted while selected. */
 static void draw_row(GContext *ctx, GRect row, const char *text, GFont font, bool selected) {
@@ -285,7 +391,28 @@ static void draw_list(GContext *ctx, Layout layout) {
     snprintf(text, sizeof(text), "%s %s", session_name(record), length);
     GRect row = GRect(inner.origin.x, inner.origin.y + position * row_h - first * row_h,
                       inner.size.w, row_h);
+#if defined(PBL_PLATFORM_APLITE)
     draw_row(ctx, row, text, body_font(layout.big, layout.tight), position == s_sel);
+#else
+    bool selected = position == s_sel;
+    if (selected) {
+      graphics_context_set_fill_color(ctx, ui_ink());
+      graphics_fill_rect(ctx, row, 3, GCornersAll);
+    }
+    int icon_size = row_h - 4;
+    if (icon_size > 14) icon_size = 14;
+    if (icon_size < 10) icon_size = 10;
+    GPoint icon_center = GPoint(row.origin.x + 4 + icon_size / 2,
+                                row.origin.y + (row_h - icon_size) / 2 + icon_size / 2);
+    draw_workout_icon(ctx, icon_center, icon_size, session_type(record),
+                      selected ? ui_background_color() : ui_ink(),
+                      selected ? ui_ink() : ui_background_color());
+    graphics_context_set_text_color(ctx, selected ? ui_background_color() : ui_ink());
+    graphics_draw_text(ctx, text, body_font(layout.big, layout.tight),
+                       GRect(row.origin.x + 4 + icon_size + 3, row.origin.y,
+                             row.size.w - 8 - icon_size - 3, row.size.h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+#endif
   }
 }
 
@@ -313,8 +440,18 @@ static void draw_detail(GContext *ctx, Layout layout) {
   int y = inner.origin.y;
   GFont small = small_font(layout.big);
 
+#if defined(PBL_PLATFORM_APLITE)
   text_box(ctx, session_name(record), body_font(layout.big, layout.tight),
            GRect(x, y, w, layout.line_body + 6), ui_ink());
+#else
+  int icon_size = layout.line_body + 6;
+  if (icon_size > 16) icon_size = 16;
+  if (icon_size < 12) icon_size = 12;
+  draw_workout_icon(ctx, GPoint(x + icon_size / 2, y + icon_size / 2), icon_size,
+                    session_type(record), ui_ink(), ui_background_color());
+  text_box(ctx, session_name(record), body_font(layout.big, layout.tight),
+           GRect(x + icon_size + 4, y, w - icon_size - 4, layout.line_body + 6), ui_ink());
+#endif
   y += layout.line_body + 8;
 
   char day[16];

@@ -2,6 +2,7 @@
 
 #include "ui.h"
 #include "health.h"
+#include "storage.h"
 #include "icons.h"
 #include "caps.h"
 #include "workouts.h"
@@ -300,6 +301,37 @@ static const char *split_unit_suffix(const char *value, char *main, size_t main_
   memcpy(main, value, len);
   main[len] = '\0';
   return suffix;
+}
+#endif
+
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+static GColor value_color(const char *value) {
+  if (value && strcmp(value, "--") == 0) return s_muted;
+  return s_ink;
+}
+#endif
+
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+static void draw_week_bars(GContext *ctx, int x, int w, int y, int h, const uint16_t *steps) {
+  uint16_t max_steps = 0;
+  for (int i = 0; i < 7; i++) {
+    if (steps[i] > max_steps) max_steps = steps[i];
+  }
+  if (!max_steps) return;
+  int area_x = x + w / 6;
+  int area_w = w - w / 3;
+  int cell = area_w / 7;
+  int bar_w = cell > 2 ? cell - 2 : 1;
+  for (int i = 0; i < 7; i++) {
+    if (steps[i] == 0) continue;
+    int bh = (int)steps[i] * h / max_steps;
+    if (bh < 1) bh = 1;
+    if (bh > h) bh = h;
+    int bx = area_x + i * cell + (cell - bar_w) / 2;
+    graphics_context_set_fill_color(ctx, i == 6 ? accent_reading() : s_muted);
+    graphics_fill_rect(ctx, GRect(bx, y + h - bh, bar_w, bh), bar_w >= 3 ? 1 : 0,
+                       bar_w >= 3 ? GCornersAll : GCornerNone);
+  }
 }
 #endif
 
@@ -1126,7 +1158,11 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
           unit, unit_font, measure, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight);
       int unit_y = box.origin.y + value.h - unit_size.h;
       if (unit_y < box.origin.y) unit_y = box.origin.y;
+#if defined(PBL_PLATFORM_APLITE)
       graphics_context_set_text_color(ctx, s_ink);
+#else
+      graphics_context_set_text_color(ctx, value_color(cells[i].value));
+#endif
       graphics_draw_text(ctx, main_value, value_font,
                          GRect(box.origin.x, box.origin.y, box.size.w - unit_size.w - 2,
                                box.size.h),
@@ -1138,7 +1174,11 @@ static void draw_grid(GContext *ctx, Layout layout, int x, int w, int top, int b
       continue;
     }
 #endif
+#if defined(PBL_PLATFORM_APLITE)
     graphics_context_set_text_color(ctx, s_ink);
+#else
+    graphics_context_set_text_color(ctx, value_color(cells[i].value));
+#endif
     graphics_draw_text(ctx, cells[i].value, value_font, box, GTextOverflowModeTrailingEllipsis,
                        GTextAlignmentRight, NULL);
   }
@@ -1641,6 +1681,7 @@ static int draw_heart_graph(GContext *ctx, GRect box) {
                      GRect(plot.origin.x + plot.size.w - 20, label_y, 20, HR_LABEL_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
 
+#if defined(PBL_PLATFORM_APLITE)
   graphics_context_set_stroke_color(ctx, accent_reading());
   graphics_context_set_stroke_width(ctx, 1);
   GPoint previous = GPointZero;
@@ -1662,6 +1703,56 @@ static int draw_heart_graph(GContext *ctx, GRect box) {
     previous = point;
     have_previous = true;
   }
+#else
+  GPoint previous = GPointZero;
+  bool have_previous = false;
+  for (int i = 0; i < HR_SERIES_HOURS; i++) {
+    int bpm = summary->heart_series[i];
+    if (bpm <= 0) {
+      have_previous = false;
+      continue;
+    }
+    GPoint point;
+    point.x = plot.origin.x + i * (plot.size.w - 1) / steps;
+    point.y = plot.origin.y + pad + (hi - bpm) * span / (hi - lo);
+#if defined(PBL_COLOR)
+    if (have_previous) {
+      int top = previous.y < point.y ? previous.y : point.y;
+      graphics_context_set_fill_color(ctx, theme_is_light() ? GColorLightGray : GColorDarkGray);
+      graphics_fill_rect(ctx, GRect(previous.x, top, point.x - previous.x + 1,
+                                    plot.origin.y + plot.size.h - 1 - top), 0, GCornerNone);
+    }
+#endif
+    previous = point;
+    have_previous = true;
+  }
+  graphics_context_set_stroke_color(ctx, accent_reading());
+  graphics_context_set_stroke_width(ctx, 2);
+  previous = GPointZero;
+  have_previous = false;
+  GPoint last_point = GPointZero;
+  bool have_last = false;
+  for (int i = 0; i < HR_SERIES_HOURS; i++) {
+    int bpm = summary->heart_series[i];
+    if (bpm <= 0) {
+      have_previous = false;
+      continue;
+    }
+    GPoint point;
+    point.x = plot.origin.x + i * (plot.size.w - 1) / steps;
+    point.y = plot.origin.y + pad + (hi - bpm) * span / (hi - lo);
+    if (have_previous) {
+      graphics_draw_line(ctx, previous, point);
+    } else {
+      graphics_fill_circle(ctx, point, 1);
+    }
+    previous = point;
+    have_previous = true;
+    last_point = point;
+    have_last = true;
+  }
+  if (have_last) graphics_fill_circle(ctx, last_point, 2);
+#endif
   return plot.size.h + HR_LABEL_H;
 }
 
@@ -1824,6 +1915,20 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   }
 #endif
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  uint16_t week_steps[7];
+  bool has_week = false;
+  for (int wi = 0; wi < 7; wi++) {
+    uint16_t active_minutes = 0;
+    uint8_t avg_hr = 0;
+    week_steps[wi] = 0;
+    if (workout_forecast_row((uint8_t)wi, &week_steps[wi], &active_minutes, &avg_hr) &&
+        week_steps[wi] > 0) {
+      has_week = true;
+    }
+  }
+#endif
+
   MetricCell *cells = s_cells();
   int count = today_cells(cells, layout.big CELLS_SKIP_CALL(-1));
   int need_rows = grid_need_rows(count);
@@ -1844,16 +1949,38 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
     bottom -= strip_h + 2;
   }
 
-  // Drop the bar, then the goal line, before letting the grid hide a stat behind +N.
+  // Prefer the week bars over the progress bar when space is tight, and drop the goal line
+  // last, before letting the grid hide a stat behind +N.
   bool show_bar = have_goal && !(CAP_LOOK && s_text == 4);
 #if defined(PBL_PLATFORM_APLITE)
   show_bar = false;  // The bar compiles out on Aplite; keep the height for the grid.
 #endif
   int grid_top = y + goal_h + (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  int mini_h = layout.big ? 12 : 10;
+  int mini_gap = 2;
+  bool show_week = has_week && !(CAP_LOOK && s_text == 4);
+  if (show_week) {
+    grid_top = y + goal_h + mini_h + mini_gap +
+               (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
+    if (bottom - grid_top < need_rows * row_min && show_bar) {
+      show_bar = false;
+      grid_top = y + goal_h + mini_h + mini_gap;
+    }
+    if (bottom - grid_top < need_rows * row_min) {
+      show_week = false;
+      grid_top = y + goal_h + (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
+    }
+  } else if (bottom - grid_top < need_rows * row_min) {
+    show_bar = false;
+    grid_top = y + goal_h;
+  }
+#else
   if (bottom - grid_top < need_rows * row_min) {
     show_bar = false;
     grid_top = y + goal_h;
   }
+#endif
   bool show_goal = true;
   if (bottom - grid_top < need_rows * row_min) {
     show_goal = false;
@@ -1877,6 +2004,12 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
     draw_progress(ctx, GRect(x + w / 6, y + goal_h + 2, w - w / 3, bar_h), percent);
 #endif
   }
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  if (show_week) {
+    int week_y = y + goal_h + (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
+    draw_week_bars(ctx, x, w, week_y, mini_h, week_steps);
+  }
+#endif
 
   draw_grid(ctx, layout, x, w, grid_top, bottom, cells, count);
 
@@ -1894,6 +2027,7 @@ static void fill_hatch(GContext *ctx, GRect box) {
 
 /** Proportional stage bar and its legend; returns the y it used up. */
 static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, int bottom) {
+#if defined(PBL_PLATFORM_APLITE)
   const Summary *summary = health_summary();
   int stages[4];
   stages[0] = summary->sleep_light >= 0 ? summary->sleep_light : 0;
@@ -1960,6 +2094,117 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
   if (legend[0]) text_box(ctx, legend, small_font(layout.big), GRect(x, y, w, layout.line_small),
                           s_muted);
   return y + layout.line_small;
+#else
+  const Summary *summary = health_summary();
+  int stages[4] = {
+      summary->sleep_light >= 0 ? summary->sleep_light : 0,
+      summary->sleep_deep >= 0 ? summary->sleep_deep : 0,
+      summary->sleep_rem >= 0 ? summary->sleep_rem : 0,
+      summary->sleep_awake >= 0 ? summary->sleep_awake : 0,
+  };
+  int total = stages[0] + stages[1] + stages[2] + stages[3];
+  if (total <= 0) return y;
+  int bar_h = layout.tight ? 5 : 6;
+  if (y + bar_h > bottom) return y;
+  GRect bar = GRect(x + w / 12, y + 1, w - w / 6, bar_h);
+  graphics_context_set_stroke_color(ctx, s_ink);
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_round_rect(ctx, bar, bar_h / 2);
+  int inner_x = bar.origin.x + 1;
+  int inner_w = bar.size.w - 2;
+  int used = 0;
+  for (int i = 0; i < 4; i++) {
+    int width = inner_w * stages[i] / total;
+    GRect segment = GRect(inner_x + used, bar.origin.y + 1, width, bar.size.h - 2);
+    used += width;
+    if (width <= 0) continue;
+#if defined(PBL_COLOR)
+    GColor color = i == 0 ? GColorCeleste : i == 1 ? GColorVividCerulean
+                  : i == 2 ? GColorLavenderIndigo : GColorOrange;
+    if (i == 3) {
+      graphics_context_set_stroke_color(ctx, color);
+      graphics_draw_round_rect(ctx, segment, 1);
+    } else {
+      graphics_context_set_fill_color(ctx, color);
+      graphics_fill_rect(ctx, segment, 1, GCornersAll);
+    }
+#else
+    if (i == 0) {
+      graphics_context_set_fill_color(ctx, s_ink);
+      graphics_fill_rect(ctx, segment, 1, GCornersAll);
+    } else if (i == 1) {
+      fill_hatch(ctx, segment);
+    } else if (i == 2) {
+      graphics_context_set_stroke_color(ctx, s_ink);
+      graphics_draw_round_rect(ctx, segment, 1);
+    }
+#endif
+  }
+  y += bar_h + 2;
+  if (y + layout.line_small > bottom) return y;
+  GFont legend_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  const int stage_values[4] = {summary->sleep_light, summary->sleep_deep,
+                               summary->sleep_rem, summary->sleep_awake};
+  const char stage_letters[4] = {'L', 'D', 'R', 'A'};
+  int dot = 5;
+  int gap = 4;
+  int total_w = 0;
+  int items = 0;
+  for (int i = 0; i < 4; i++) {
+    if (stage_values[i] < 0) continue;
+    char duration[16];
+    char item[20];
+    format_duration(duration, sizeof(duration), stage_values[i]);
+    snprintf(item, sizeof(item), "%c%s", stage_letters[i], duration);
+    total_w += dot + 3 + measure_text(item, legend_font, layout.line_small).w;
+    items++;
+  }
+  if (items > 1) total_w += (items - 1) * gap;
+  if (total_w > w) gap = 1;
+  int item_x = x;
+  for (int i = 0; i < 4; i++) {
+    if (stage_values[i] < 0) continue;
+    char duration[16];
+    char item[20];
+    format_duration(duration, sizeof(duration), stage_values[i]);
+    snprintf(item, sizeof(item), "%c%s", stage_letters[i], duration);
+    int tw = measure_text(item, legend_font, layout.line_small).w;
+    int item_w = dot + 3 + tw;
+    if (item_x > x && item_x + item_w > x + w) break;
+    GPoint center = GPoint(item_x + dot / 2, y + layout.line_small / 2);
+#if defined(PBL_COLOR)
+    GColor color = i == 0 ? GColorCeleste : i == 1 ? GColorVividCerulean
+                  : i == 2 ? GColorLavenderIndigo : GColorOrange;
+    if (i == 3) {
+      graphics_context_set_stroke_color(ctx, color);
+      graphics_draw_circle(ctx, center, dot / 2);
+    } else {
+      graphics_context_set_fill_color(ctx, color);
+      graphics_fill_circle(ctx, center, dot / 2);
+    }
+#else
+    if (i == 0) {
+      graphics_context_set_fill_color(ctx, s_ink);
+      graphics_fill_circle(ctx, center, dot / 2);
+    } else if (i == 1) {
+      graphics_context_set_fill_color(ctx, s_ink);
+      graphics_fill_rect(ctx, GRect(center.x - 2, center.y - 2, 4, 4), 0, GCornerNone);
+    } else if (i == 2) {
+      graphics_context_set_stroke_color(ctx, s_ink);
+      graphics_draw_circle(ctx, center, dot / 2);
+    } else {
+      graphics_context_set_stroke_color(ctx, s_ink);
+      graphics_draw_rect(ctx, GRect(center.x - 2, center.y - 2, 4, 4));
+    }
+#endif
+    graphics_context_set_text_color(ctx, s_muted);
+    graphics_draw_text(ctx, item, legend_font,
+                       GRect(item_x + dot + 3, y, tw + 4, layout.line_small),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    item_x += item_w + gap;
+  }
+  return y + layout.line_small;
+#endif
 }
 
 static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
@@ -2166,11 +2411,19 @@ static PAGE_DRAW_NOINLINE void draw_battery(GContext *ctx, Layout layout) {
   GRect body = GRect(x + (w - body_w - 3) / 2, y, body_w, body_h);
   graphics_context_set_stroke_color(ctx, s_ink);
   graphics_context_set_stroke_width(ctx, 1);
+#if defined(PBL_PLATFORM_APLITE)
   graphics_draw_rect(ctx, body);
   graphics_context_set_fill_color(ctx, s_ink);
   graphics_fill_rect(ctx, GRect(body.origin.x + body_w, body.origin.y + body_h / 3, 3,
                                 body_h / 3),
                      0, GCornerNone);
+#else
+  graphics_draw_round_rect(ctx, body, 4);
+  graphics_context_set_fill_color(ctx, s_ink);
+  graphics_fill_rect(ctx, GRect(body.origin.x + body_w - 2, body.origin.y + body_h / 4, 3,
+                                body_h / 2),
+                     1, GCornersAll);
+#endif
   if (level > 0) {
     if (level > 100) level = 100;
     int filled = (body_w - 4) * level / 100;
@@ -2182,8 +2435,14 @@ static PAGE_DRAW_NOINLINE void draw_battery(GContext *ctx, Layout layout) {
     graphics_context_set_fill_color(ctx, s_ink);
 #endif
     if (filled > 0) {
+#if defined(PBL_PLATFORM_APLITE)
       graphics_fill_rect(ctx, GRect(body.origin.x + 2, body.origin.y + 2, filled, body_h - 4), 0,
                          GCornerNone);
+#else
+      int radius = (body_h - 4) >= 6 ? 2 : 1;
+      graphics_fill_rect(ctx, GRect(body.origin.x + 2, body.origin.y + 2, filled, body_h - 4),
+                         radius, GCornersAll);
+#endif
     }
   }
   y += body_h + gap;
@@ -2244,12 +2503,26 @@ static PAGE_DRAW_NOINLINE void draw_battery(GContext *ctx, Layout layout) {
         strftime(sync + 7, sizeof(sync) - 7, "%Y-%m-%d", &local_copy);
       }
     }
+#if defined(PBL_PLATFORM_APLITE)
 #if CAP_LOOK
     GFont sync_font = ui_fit_small_font(sync, layout.big, text_w, layout.line_small);
 #else
     GFont sync_font = small;
 #endif
     text_box(ctx, sync, sync_font, GRect(x, y, w, layout.line_small), s_muted);
+#else
+    int icon_size = layout.big ? 14 : 12;
+    icons_draw_clock(ctx, GPoint(x + icon_size / 2, y + layout.line_small / 2), icon_size, s_muted,
+                     s_background);
+#if CAP_LOOK
+    GFont sync_font =
+        ui_fit_small_font(sync, layout.big, text_w - icon_size - 4, layout.line_small);
+#else
+    GFont sync_font = small;
+#endif
+    text_box(ctx, sync, sync_font,
+             GRect(x + icon_size + 4, y, w - icon_size - 4, layout.line_small), s_muted);
+#endif
   }
 }
 
