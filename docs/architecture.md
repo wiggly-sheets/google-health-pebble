@@ -76,6 +76,7 @@ account is connected. See `docs/byo-oauth.md`.
 - The plugin starts fresh for each request. No module state survives. Tokens go to
   `Pebble.secureStorage`, everything else to `localStorage`.
 - `secureStorage` is asynchronous and plugin-private: PKJS and the watch cannot read a token.
+- The Pebble app's plugin JS engine exposes no timers: accessing `setTimeout`/`setInterval` throws. Waiting must not depend on timers; host request timeouts bound calls (20 s actions/sources, 5 min config).
 - `localStorage` is shared between the plugin and PKJS in the same app, which is why both read
   settings from `gh.settings` and PKJS can send settings without calling the plugin.
 - iOS suspends the Pebble app. No timer or background fetch is trustworthy, so every path has to
