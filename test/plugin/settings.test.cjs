@@ -3827,3 +3827,53 @@ test('settings: high contrast is a boolean', () => {
     assert.strictEqual(health.normalizeSettings({ highContrast }).highContrast, false);
   }
 });
+
+test('settings: connect succeeds when old credential cleanup fails', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.indexOf('/v4/users/me/identity') >= 0) return { ok: true, status: 200, json: async () => ({}) };
+    if (u.indexOf('openidconnect.googleapis.com') >= 0) {
+      return { ok: true, status: 200, json: async () => ({ email: 'new@example.com' }) };
+    }
+    return { ok: false, status: 0, json: async () => null };
+  };
+  const items = new Map();
+  health.bumpAccountEpoch();
+  const oldEpoch = health.accountEpoch();
+  seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1 }, oldEpoch);
+  items.set('gh.accessToken', 'legacy');
+  items.set('gh.brokerRefresh', 'legacy-broker');
+  const storage = {
+    async getItem(key) { return items.has(key) ? items.get(key) : null; },
+    async setItem(key, value) { items.set(key, String(value)); },
+    async removeItem(key) {
+      if (key === 'gh.accessToken' || key === 'gh.brokerRefresh' ||
+          key === 'gh.tokens.v1.' + oldEpoch) {
+        throw new Error('delete failed');
+      }
+      items.delete(key);
+    }
+  };
+  const handlers = {
+    items,
+    storage,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => ({ access_token: 'new-token', broker_refresh: 'new-broker', expires_in: 3600 })
+    }
+  };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, true);
+    assert.ok(!reply.error);
+    assert.strictEqual(storedTokens(items).accessToken, 'new-token');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});

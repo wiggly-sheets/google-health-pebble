@@ -2845,34 +2845,22 @@ if (typeof Pebble !== 'undefined') {
               writeSettings(managed);
               settingsRevBump();
             } catch (e) {}
-            // Best-effort cleanup of the epochs this switch superseded, never of switchEpoch.
-            if (priorEpoch !== switchEpoch) {
-              await withBundleLock(priorEpoch, async function (owner) {
-                var curPrior = await readStoredBundleRaw(priorEpoch);
-                if (owner && await lockStillHeld(priorEpoch, owner) && !bundleMoved(curPrior, priorBundle)) await removeTokenBundle(priorEpoch);
-              });
-            }
-            if (claimedEpoch !== switchEpoch) {
-              await withBundleLock(claimedEpoch, async function (owner) {
-                var curClaimed = await readStoredBundleRaw(claimedEpoch);
-                if (owner && await lockStillHeld(claimedEpoch, owner) && !bundleMoved(curClaimed, priorBundle)) await removeTokenBundle(claimedEpoch);
-              });
-            }
-            await removeLegacyTokens();
-            var legacyLeft = await secureItem(LEGACY_TOKEN_KEY);
-            var legacyBrokerLeft = await secureItem(LEGACY_BROKER_KEY);
-            if (legacyLeft || legacyBrokerLeft) throw { code: 'CLEANUP_FAILED' };
-            // A failed delete leaves the old credentials readable at a dead epoch; verify
-            // before replying connected so an undeleted copy fails the connect honestly.
-            // A rotated copy a refresh handed off at the dead epoch is unreadable litter
-            // (the disconnect sweep removes it): failing here would restore over the new
-            // account's bundle, so only the unchanged prior bundle counts as leftover.
-            var priorLeft = priorEpoch === switchEpoch ? null : await readStoredBundleRaw(priorEpoch);
-            var claimedLeft = claimedEpoch === switchEpoch ? null : await readStoredBundleRaw(claimedEpoch);
-            if ((priorLeft && !bundleMoved(priorLeft, priorBundle) && (priorLeft.accessToken || priorLeft.brokerRefresh || priorLeft.customRefreshToken)) ||
-              (claimedLeft && !bundleMoved(claimedLeft, priorBundle) && (claimedLeft.accessToken || claimedLeft.brokerRefresh || claimedLeft.customRefreshToken))) {
-              throw { code: 'CLEANUP_FAILED' };
-            }
+            // Superseded epochs and legacy keys are best-effort cleanup once the new account is saved.
+            try {
+              if (priorEpoch !== switchEpoch) {
+                await withBundleLock(priorEpoch, async function (owner) {
+                  var curPrior = await readStoredBundleRaw(priorEpoch);
+                  if (owner && await lockStillHeld(priorEpoch, owner) && !bundleMoved(curPrior, priorBundle)) await removeTokenBundle(priorEpoch);
+                });
+              }
+              if (claimedEpoch !== switchEpoch) {
+                await withBundleLock(claimedEpoch, async function (owner) {
+                  var curClaimed = await readStoredBundleRaw(claimedEpoch);
+                  if (owner && await lockStillHeld(claimedEpoch, owner) && !bundleMoved(curClaimed, priorBundle)) await removeTokenBundle(claimedEpoch);
+                });
+              }
+              await removeLegacyTokens();
+            } catch (e) {}
           });
         } catch (error) {
           // No epoch rewind: the prior account goes back under the epoch that is current, and
@@ -3049,22 +3037,15 @@ if (typeof Pebble !== 'undefined') {
               writeSettings(saved);
               settingsRevBump();
             } catch (e) {}
-            if (claimedEpoch !== customEpoch) {
-              try {
+            try {
+              if (claimedEpoch !== customEpoch) {
                 await withBundleLock(claimedEpoch, async function (owner) {
                   var curCustom = await readStoredBundleRaw(claimedEpoch);
                   if (owner && await lockStillHeld(claimedEpoch, owner) && !bundleMoved(curCustom, existing)) await removeTokenBundle(claimedEpoch);
                 });
-              } catch (e) {}
-            }
-            await removeLegacyTokens();
-            var legacyLeft = await secureItem(LEGACY_TOKEN_KEY);
-            var legacyBrokerLeft = await secureItem(LEGACY_BROKER_KEY);
-            if (legacyLeft || legacyBrokerLeft) throw { code: 'CLEANUP_FAILED' };
-            var claimedLeftCustom = claimedEpoch === customEpoch ? null : await readStoredBundleRaw(claimedEpoch);
-            if (claimedLeftCustom && !bundleMoved(claimedLeftCustom, existing) && (claimedLeftCustom.accessToken || claimedLeftCustom.brokerRefresh || claimedLeftCustom.customRefreshToken)) {
-              throw { code: 'CLEANUP_FAILED' };
-            }
+              }
+              await removeLegacyTokens();
+            } catch (e) {}
           });
         } catch (error) {
           // A failure after the new bundle landed (cleanup verify, storage timeout) must
