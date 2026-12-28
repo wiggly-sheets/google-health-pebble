@@ -102,7 +102,7 @@ writes them to `build/appinfo.json`; the C code uses `MESSAGE_KEY_<Name>`.
 | Provenance | `Source`, `RestingSource` (string) |
 | Series | `HeartSeries` (24 bytes, today's average bpm per local hour) |
 | Watch blob | `WatchBlob` (≤240 bytes, recent sessions plus the 7-day forecast) |
-| Settings | `PageOrder` (`O` plus enabled letters), `OverviewRows` (row letters), `Flags`, `Theme`, `Accent`, `TextSize`, `Font`, `Swipe`, `Tap`, `Units`, `EnabledMask` |
+| Settings | `PageOrder` (`O` plus enabled letters), `OverviewRows` (row letters), `Flags`, `Theme`, `Accent`, `TextSize`, `Font`, `Swipe`, `Tap`, `Units`, `EnabledMask`, `PageStats` |
 | Battery | `BatteryLevel`, `BatteryStatus`, `BatterySync`, `BatteryName` |
 
 Rules:

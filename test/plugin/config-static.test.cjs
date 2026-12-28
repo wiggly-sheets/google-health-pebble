@@ -1040,3 +1040,16 @@ test('config: style presets apply pages, text and readings', () => {
   assert.match(SCRIPT, /next\.metrics = metrics;/);
   assert.match(SCRIPT, /applyPreset\(btn\.dataset\.preset\)/);
 });
+
+test('config: presets keep the connection mode and gate matching overview rows', () => {
+  assert.match(SCRIPT, /connection: value\.connection/);
+  const presets = SCRIPT.match(/var STYLE_PRESETS = \{[\s\S]*?\n  \};/)[0];
+  const gated = { A: 'active_minutes', U: 'active_hours', F: 'floors' };
+  for (const name of ['minimal', 'classic', 'bold']) {
+    const block = presets.match(new RegExp(name + ": \\{[\\s\\S]*?pageStats"))[0];
+    const rows = block.match(/overviewRows: '([^']*)'/)[1];
+    for (const letter of rows) {
+      if (gated[letter]) assert.match(block, new RegExp("'" + gated[letter] + "'"));
+    }
+  }
+});

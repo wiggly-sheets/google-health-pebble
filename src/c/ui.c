@@ -262,14 +262,22 @@ static GSize measure_text(const char *text, GFont font, int height) {
 GFont ui_fit_small_font(const char *text, bool big, int max_w, int height) {
 #if CAP_LOOK
   GFont font = small_font(big);
-  if (s_text != 4 || measure_text(text, font, height).w <= max_w) return font;
-  font = fonts_get_system_font(FONT_KEY_GOTHIC_24);
   if (measure_text(text, font, height).w <= max_w) return font;
-  font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
-  if (measure_text(text, font, height).w <= max_w) return font;
-  return fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  int base = s_text == 4 ? 28 : s_text == 3 ? 24 : s_text == 2 ? 18 : 14;
+  if (base > 24) {
+    GFont next = fonts_get_system_font(FONT_KEY_GOTHIC_24);
+    if (measure_text(text, next, height).w <= max_w) return next;
+  }
+  if (base > 18) {
+    GFont next = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+    if (measure_text(text, next, height).w <= max_w) return next;
+  }
+  if (base > 14) {
+    GFont next = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+    if (measure_text(text, next, height).w <= max_w) return next;
+  }
+  return font;
 #else
-  (void)text; (void)max_w; (void)height;
   return small_font(big);
 #endif
 }
@@ -277,14 +285,26 @@ GFont ui_fit_small_font(const char *text, bool big, int max_w, int height) {
 GFont ui_fit_body_font(const char *text, bool big, bool tight, int max_w, int height) {
 #if CAP_LOOK
   GFont font = body_font(big, tight);
-  if (s_text != 4 || measure_text(text, font, height).w <= max_w) return font;
-  font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   if (measure_text(text, font, height).w <= max_w) return font;
-  font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-  if (measure_text(text, font, height).w <= max_w) return font;
-  return fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  int base = s_text == 0 ? (big ? 18 : 14)
+           : s_text == 1 ? (big ? 24 : (tight ? 14 : 18))
+           : s_text == 2 ? (big ? 28 : (tight ? 18 : 24))
+           : s_text == 3 ? (tight ? 24 : 28)
+           : 28;
+  if (base > 24) {
+    GFont next = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+    if (measure_text(text, next, height).w <= max_w) return next;
+  }
+  if (base > 18) {
+    GFont next = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+    if (measure_text(text, next, height).w <= max_w) return next;
+  }
+  if (base > 14) {
+    GFont next = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+    if (measure_text(text, next, height).w <= max_w) return next;
+  }
+  return font;
 #else
-  (void)text; (void)max_w; (void)height;
   return body_font(big, tight);
 #endif
 }
@@ -589,13 +609,25 @@ static bool status_is_alert(void) {
 
 /** Inverted bar with a warning glyph: the one footer form that must catch the eye. */
 static void draw_status_alert(GContext *ctx, Layout layout, GRect box, const char *text) {
+#if CAP_LOOK
+  int icon = layout.big ? 18 : 16;
+  int gap = 4;
+  int pad = layout.big ? 8 : 6;
+  int avail = box.size.w - pad * 2 - icon - gap;
+  if (avail < 8) avail = 8;
+  GFont font = ui_fit_small_font(text, layout.big, avail, box.size.h);
+  if (strcmp(text, "Reconnect in settings") == 0 &&
+      measure_text(text, font, box.size.h).w > avail) {
+    text = "Reconnect";
+    font = ui_fit_small_font(text, layout.big, avail, box.size.h);
+  }
+  GSize size = measure_text(text, font, box.size.h);
+#else
   GFont font = small_font(layout.big);
   GSize size = graphics_text_layout_get_content_size(
       text, font, GRect(0, 0, 2000, box.size.h), GTextOverflowModeTrailingEllipsis,
       GTextAlignmentCenter);
 #if PBL_PLATFORM_APLITE
-  /* No glyph on Aplite: the inverted bar alone carries the alert, and omitting the icon
-     lets icons_draw_warning (and its rows) drop out of the segment entirely. */
   int icon = 0;
   int gap = 0;
 #else
@@ -603,6 +635,7 @@ static void draw_status_alert(GContext *ctx, Layout layout, GRect box, const cha
   int gap = 4;
 #endif
   int pad = layout.big ? 8 : 6;
+#endif
   int total = pad * 2 + icon + gap + size.w;
   if (total > box.size.w) pad = 3;
   total = pad * 2 + icon + gap + size.w;
@@ -717,7 +750,12 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated, const c
     if (with_updated) {
       char updated[32];
       format_updated(updated, sizeof(updated));
-      text_box(ctx, updated, font, GRect(inner.origin.x, status_top - height, inner.size.w, height),
+#if CAP_LOOK
+      GFont uf = ui_fit_small_font(updated, layout.big, inner.size.w, height);
+#else
+      GFont uf = font;
+#endif
+      text_box(ctx, updated, uf, GRect(inner.origin.x, status_top - height, inner.size.w, height),
                s_muted);
     }
     return;
@@ -727,20 +765,43 @@ static void draw_footer(GContext *ctx, Layout layout, bool with_updated, const c
     // Pages that probed the footer line for their layout hand the result over, so the
     // format-and-measure pass runs once per frame instead of twice.
     if (one_line) {
-      text_box(ctx, one_line, font, status, s_ink);
+#if CAP_LOOK
+      GFont uf = ui_fit_small_font(one_line, layout.big, inner.size.w, height);
+#else
+      GFont uf = font;
+#endif
+      text_box(ctx, one_line, uf, status, s_ink);
       return;
     }
     char line[64];
     if (footer_line_text(layout, line, sizeof(line))) {
-      text_box(ctx, line, font, status, s_ink);
+#if CAP_LOOK
+      GFont uf = ui_fit_small_font(line, layout.big, inner.size.w, height);
+#else
+      GFont uf = font;
+#endif
+      text_box(ctx, line, uf, status, s_ink);
       return;
     }
   }
-  text_box(ctx, status_line_text(layout), font, status, s_ink);
+  {
+    const char *st = status_line_text(layout);
+#if CAP_LOOK
+    GFont uf = ui_fit_small_font(st, layout.big, inner.size.w, height);
+#else
+    GFont uf = font;
+#endif
+    text_box(ctx, st, uf, status, s_ink);
+  }
   if (with_updated) {
     char text[32];
     format_updated(text, sizeof(text));
-    text_box(ctx, text, font, GRect(inner.origin.x, status_top - height, inner.size.w, height),
+#if CAP_LOOK
+    GFont uf = ui_fit_small_font(text, layout.big, inner.size.w, height);
+#else
+    GFont uf = font;
+#endif
+    text_box(ctx, text, uf, GRect(inner.origin.x, status_top - height, inner.size.w, height),
              s_muted);
   }
 }
@@ -1750,6 +1811,7 @@ static int draw_heart_graph(GContext *ctx, GRect box) {
     have_previous = true;
   }
   graphics_context_set_stroke_color(ctx, accent_reading());
+  graphics_context_set_fill_color(ctx, accent_reading());
   graphics_context_set_stroke_width(ctx, ui_high_contrast() ? 3 : 2);
   previous = GPointZero;
   have_previous = false;
@@ -1913,7 +1975,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
         int today = local ? (local->tm_wday + 6) % 7 : 6;
         for (int i = today; i >= 0 && (summary->exercise_days & (1 << i)); i--) streak++;
       }
-      if (streak > 1) snprintf(goal, sizeof(goal), "Goal hit \xC2\xB7 %d-day streak", streak);
+      if (streak > 1) snprintf(goal, sizeof(goal), "Goal hit \xC2\xB7 %d active days", streak);
       else snprintf(goal, sizeof(goal), "Goal hit");
     } else {
       char remaining[16];
@@ -1976,26 +2038,46 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   // last, before letting the grid hide a stat behind +N.
   bool show_bar = have_goal && !(CAP_LOOK && s_text == 4);
 #if defined(PBL_PLATFORM_APLITE)
-  show_bar = false;  // The bar compiles out on Aplite; keep the height for the grid.
+  show_bar = false;
 #endif
   int grid_top = y + goal_h + (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   int mini_h = layout.big ? 12 : 10;
   int mini_gap = 2;
   bool show_week = has_week && !(CAP_LOOK && s_text == 4);
-  if (show_week) {
-    grid_top = y + goal_h + mini_h + mini_gap +
-               (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
-    if (bottom - grid_top < need_rows * row_min && show_bar) {
+  int bar_gap = layout.big ? 4 : 6;
+  int top_both = y + goal_h + bar_h + bar_gap + mini_h + mini_gap;
+  int top_week = y + goal_h + mini_h + mini_gap;
+  int top_bar = y + goal_h + bar_h + bar_gap;
+  if (show_week && show_bar) {
+    if (bottom - top_both >= need_rows * row_min) {
+      grid_top = top_both;
+    } else if (bottom - top_week >= need_rows * row_min) {
       show_bar = false;
-      grid_top = y + goal_h + mini_h + mini_gap;
-    }
-    if (bottom - grid_top < need_rows * row_min) {
+      grid_top = top_week;
+    } else if (bottom - top_bar >= need_rows * row_min) {
       show_week = false;
-      grid_top = y + goal_h + (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
+      grid_top = top_bar;
+    } else {
+      show_week = false;
+      show_bar = false;
+      grid_top = y + goal_h;
     }
-  } else if (bottom - grid_top < need_rows * row_min) {
-    show_bar = false;
+  } else if (show_week) {
+    if (bottom - top_week >= need_rows * row_min) {
+      grid_top = top_week;
+    } else {
+      show_week = false;
+      grid_top = y + goal_h;
+    }
+  } else if (show_bar) {
+    if (bottom - top_bar >= need_rows * row_min) {
+      grid_top = top_bar;
+    } else {
+      show_bar = false;
+      grid_top = y + goal_h;
+    }
+  } else {
     grid_top = y + goal_h;
   }
 #else
@@ -2007,6 +2089,10 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   bool show_goal = true;
   if (bottom - grid_top < need_rows * row_min) {
     show_goal = false;
+#if !defined(PBL_PLATFORM_APLITE)
+    show_week = false;
+#endif
+    show_bar = false;
     grid_top = y;
   }
 
@@ -2014,7 +2100,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
 #if CAP_LOOK
     int text_w = w - (show_dots() ? (layout.big ? 14 : 10) : 0);
     text_box(ctx, goal, ui_fit_small_font(goal, layout.big, text_w, goal_h),
-             GRect(x, y, w, goal_h), s_muted);
+             GRect(x, y, text_w, goal_h), s_muted);
 #else
     text_box(ctx, goal, small_font(layout.big), GRect(x, y, w, goal_h), s_muted);
 #endif
@@ -2160,6 +2246,9 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
     } else if (i == 2) {
       graphics_context_set_stroke_color(ctx, s_ink);
       graphics_draw_round_rect(ctx, segment, 1);
+    } else if (i == 3) {
+      graphics_context_set_stroke_color(ctx, s_ink);
+      graphics_draw_rect(ctx, GRect(segment.origin.x, segment.origin.y, segment.size.w, segment.size.h));
     }
 #endif
   }
@@ -2171,19 +2260,7 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
   const char stage_letters[4] = {'L', 'D', 'R', 'A'};
   int dot = 5;
   int gap = 4;
-  int total_w = 0;
-  int items = 0;
-  for (int i = 0; i < 4; i++) {
-    if (stage_values[i] < 0) continue;
-    char duration[16];
-    char item[20];
-    format_duration(duration, sizeof(duration), stage_values[i]);
-    snprintf(item, sizeof(item), "%c%s", stage_letters[i], duration);
-    total_w += dot + 3 + measure_text(item, legend_font, layout.line_small).w;
-    items++;
-  }
-  if (items > 1) total_w += (items - 1) * gap;
-  if (total_w > w) gap = 1;
+  int legend_w = w - (show_dots() ? (layout.big ? 14 : 10) : 0);
   int item_x = x;
   for (int i = 0; i < 4; i++) {
     if (stage_values[i] < 0) continue;
@@ -2193,7 +2270,11 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
     snprintf(item, sizeof(item), "%c%s", stage_letters[i], duration);
     int tw = measure_text(item, legend_font, layout.line_small).w;
     int item_w = dot + 3 + tw;
-    if (item_x > x && item_x + item_w > x + w) break;
+    if (item_x > x && item_x + item_w > x + legend_w) {
+      if (y + layout.line_small * 2 > bottom) break;
+      y += layout.line_small;
+      item_x = x;
+    }
     GPoint center = GPoint(item_x + dot / 2, y + layout.line_small / 2);
 #if defined(PBL_COLOR)
     GColor color = i == 0 ? GColorCeleste : i == 1 ? GColorVividCerulean
@@ -2548,16 +2629,19 @@ static PAGE_DRAW_NOINLINE void draw_battery(GContext *ctx, Layout layout) {
     text_box(ctx, sync, sync_font, GRect(x, y, w, layout.line_small), s_muted);
 #else
     int icon_size = layout.big ? 14 : 12;
-    icons_draw_clock(ctx, GPoint(x + icon_size / 2, y + layout.line_small / 2), icon_size, s_muted,
+    int icon_w = 14;
+    int icon_h = 11;
+    icons_draw_clock(ctx, GPoint(x, y + (layout.line_small - icon_h) / 2), icon_size, s_muted,
                      s_background);
+    int sync_x = x + icon_w + 3;
 #if CAP_LOOK
     GFont sync_font =
-        ui_fit_small_font(sync, layout.big, text_w - icon_size - 4, layout.line_small);
+        ui_fit_small_font(sync, layout.big, text_w - icon_w - 3, layout.line_small);
 #else
     GFont sync_font = small;
 #endif
     text_box(ctx, sync, sync_font,
-             GRect(x + icon_size + 4, y, w - icon_size - 4, layout.line_small), s_muted);
+             GRect(sync_x, y, w - icon_w - 3, layout.line_small), s_muted);
 #endif
   }
 }
@@ -2777,7 +2861,12 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
     draw_status_alert(ctx, layout, GRect(x, grid_bottom, w, provenance_h),
                       status_line_text(layout));
   } else if (updating) {
-    text_box(ctx, "Updating...", small, GRect(x, grid_bottom, w, layout.line_small), s_muted);
+#if CAP_LOOK
+    GFont up_font = ui_fit_small_font("Updating...", layout.big, text_w, layout.line_small);
+#else
+    GFont up_font = small;
+#endif
+    text_box(ctx, "Updating...", up_font, GRect(x, grid_bottom, w, layout.line_small), s_muted);
   } else if (split_sources) {
     char from[36];
     snprintf(from, sizeof(from), "Heart from %s", summary->source);
@@ -2796,6 +2885,9 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
   } else {
     char from[36];
     const char *source = summary->source[0] ? summary->source : summary->resting_source;
+#if CAP_LOOK
+    if (choice == 1 && summary->resting_source[0]) source = summary->resting_source;
+#endif
     if (source[0]) {
       snprintf(from, sizeof(from), "From %s", source);
 #if CAP_LOOK
@@ -2805,7 +2897,13 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
 #endif
       text_box(ctx, from, prov_font, GRect(x, grid_bottom, w, layout.line_small), s_muted);
     } else {
-      text_box(ctx, "Via Google Health", small, GRect(x, grid_bottom, w, layout.line_small), s_muted);
+      const char *via = "Via Google Health";
+#if CAP_LOOK
+      GFont via_font = ui_fit_small_font(via, layout.big, text_w, layout.line_small);
+#else
+      GFont via_font = small;
+#endif
+      text_box(ctx, via, via_font, GRect(x, grid_bottom, w, layout.line_small), s_muted);
     }
   }
 }
@@ -2845,7 +2943,7 @@ static PAGE_DRAW_NOINLINE void draw_empty(GContext *ctx, Layout layout) {
     draw_status_alert(ctx, layout, GRect(x, y, w, layout.line_small), status_line_text(layout));
     return;
   }
-  int hint_h = (CAP_LOOK && s_text == 4) ? 36 : layout.line_small * 2 + 8;
+  int hint_h = (CAP_LOOK && s_text >= 3) ? 36 : layout.line_small * 2 + 8;
   int hint_top = inner.origin.y + inner.size.h - hint_h;
   int bar_h = 8;
   int bar_gap = layout.big ? 5 : 4;
@@ -2863,7 +2961,7 @@ static PAGE_DRAW_NOINLINE void draw_empty(GContext *ctx, Layout layout) {
   }
   if (syncing) return;
 #if CAP_LOOK
-  if (s_text == 4) {
+  if (s_text >= 3) {
     text_wrapped(ctx, "Open Pebble settings to connect", fonts_get_system_font(FONT_KEY_GOTHIC_14),
                  GRect(x, hint_top, w, hint_h), s_muted);
     return;

@@ -164,7 +164,8 @@ Pitfalls:
   then the goal line; the hourly graph lives only on Heart (`draw_heart()`), before a stat
   is hidden behind +N anywhere. Huge is stricter: it keeps only the page's main reading and one
   key line. Overview shows at most three rows and no progress bar; Today drops the progress bar,
-  goal line, exercise strip, and secondary grid; Sleep drops the stages bar and grid; Heart drops
+  progress bar, seven-day step strip, exercise strip, and secondary grid (the goal line stays);
+  Sleep drops the stages bar and grid; Heart drops
   the graph and grid. The per-page main reading lives in `Summary.page_stats` (three nibbles:
   Today, Sleep, Heart; zero is the default Steps/Sleep/BPM). On Aplite appearance is fixed
   regular, the main-stat picker and Huge are compiled out, and `page_stats` resets to zero.
@@ -246,8 +247,8 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
   can be injected with `pebble emu-button` and run the same handlers, so they are the tested path. The app reads raw `touch_event` swipes rather
   than the SDK 4.33 recognizers: with `non_navigational` events ignored, a swipe delivered that way is dropped. Migrating is optional while buttons cover touch watches.
 - `dark_mode_service` exists only on SDK 0.1.19 with firmware 4.48.1, and using it is unsafe
-  for one PBW that also serves legacy watches, so theme auto stays dark. SDK 4.44 has no
-  appearance API.
+  for one PBW that also serves legacy watches, so theme Auto uses local time instead: light
+  from 07:00 through 18:59, dark otherwise. SDK 4.44 has no appearance API.
 - `Pebble.getVersionCode()` is unavailable; do not build logic on it.
 - PKJS message pitfalls: keys not declared in `package.json` `messageKeys` are dropped
   silently, nested objects abort the whole send, fractional numbers are truncated, and a

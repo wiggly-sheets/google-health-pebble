@@ -186,7 +186,8 @@ void workouts_draw(GContext *ctx, Layout layout) {
                GRect(x, span_y, w, layout.line_small), ui_muted());
     }
     if (ui_status_is_alert()) {
-      text_box(ctx, ui_status_line_text(layout), small,
+      const char *alert = ui_status_line_text(layout);
+      text_box(ctx, alert, ui_fit_small_font(alert, layout.big, text_w, layout.line_small),
                GRect(x, hint_top, w, layout.line_small), ui_ink());
     }
 #else
@@ -203,36 +204,57 @@ void workouts_draw(GContext *ctx, Layout layout) {
     return;
   }
 
-  session_length(total, line, sizeof(line));
-  text_box(ctx, line, body_font(layout.big, layout.tight),
-           GRect(x, y, w, layout.line_body + 6),
 #if CAP_LOOK
-           ui_high_contrast() ? ui_ink() : accent_reading());
-#else
-           accent_reading());
+  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
+  int content_bottom = (ui_status_is_alert() || forecast_has_data()) ? hint_top
+                                                                   : inner.origin.y + inner.size.h;
 #endif
-  y += layout.line_body + 8;
 
-  snprintf(line, sizeof(line), "%d workout%s this week", count, count == 1 ? "" : "s");
-  text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_muted());
-  y += layout.line_small + 2;
+#if CAP_LOOK
+  if (y + layout.line_body + 6 <= content_bottom)
+#endif
+  {
+    session_length(total, line, sizeof(line));
+    text_box(ctx, line, body_font(layout.big, layout.tight),
+             GRect(x, y, w, layout.line_body + 6),
+#if CAP_LOOK
+             ui_high_contrast() ? ui_ink() : accent_reading());
+#else
+             accent_reading());
+#endif
+    y += layout.line_body + 8;
+  }
+
+#if CAP_LOOK
+  if (y + layout.line_small + 2 <= content_bottom)
+#endif
+  {
+    snprintf(line, sizeof(line), "%d workout%s this week", count, count == 1 ? "" : "s");
+#if CAP_LOOK
+    text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
+             GRect(x, y, w, layout.line_small), ui_muted());
+#else
+    text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_muted());
+#endif
+    y += layout.line_small + 2;
+  }
 
   const uint8_t *latest = workout_record(0);
   char length[12];
   session_length(session_minutes(latest), length, sizeof(length));
   snprintf(line, sizeof(line), "%s %s", session_name(latest), length);
 #if CAP_LOOK
-  text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
-           GRect(x, y, w, layout.line_small), ui_ink());
+  if (y + layout.line_small + 2 <= content_bottom) {
+    text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
+             GRect(x, y, w, layout.line_small), ui_ink());
+    y += layout.line_small + 2;
+  }
 #else
   text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_ink());
-#endif
   y += layout.line_small + 2;
+#endif
 
 #if CAP_LOOK
-  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
-  int content_bottom = (ui_status_is_alert() || forecast_has_data()) ? hint_top
-                                                                   : inner.origin.y + inner.size.h;
   if (session_metres(latest) > 0 && y + layout.line_small <= content_bottom) {
     char distance[16];
     format_distance(distance, sizeof(distance), session_metres(latest), true);
@@ -253,7 +275,7 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #endif
 
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-  if (active_days && y + layout.line_small + 4 <= hint_top) {
+  if (active_days && y + layout.line_small + 4 <= content_bottom) {
     int dot_r = layout.big ? 3 : 2;
     int dot_gap = layout.big ? 12 : 9;
     int dots_w = 6 * dot_gap + dot_r * 2;
@@ -274,6 +296,19 @@ void workouts_draw(GContext *ctx, Layout layout) {
   }
 #endif
 
+#if CAP_LOOK
+  if (hint_top >= inner.origin.y) {
+    if (ui_status_is_alert()) {
+      const char *alert = ui_status_line_text(layout);
+      text_box(ctx, alert, ui_fit_small_font(alert, layout.big, text_w, layout.line_small),
+               GRect(x, hint_top, w, layout.line_small), ui_ink());
+    } else if (forecast_has_data()) {
+      const char *hint = "Hold Select for the week";
+      text_box(ctx, hint, ui_fit_small_font(hint, layout.big, text_w, layout.line_small),
+               GRect(x, hint_top, w, layout.line_small), ui_muted());
+    }
+  }
+#else
   if (y < hint_top) {
     if (ui_status_is_alert()) {
       text_box(ctx, ui_status_line_text(layout), small,
@@ -283,6 +318,7 @@ void workouts_draw(GContext *ctx, Layout layout) {
                GRect(x, hint_top, w, layout.line_small), ui_muted());
     }
   }
+#endif
 }
 
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore

@@ -506,7 +506,7 @@ void health_init(void) {
   app_message_register_inbox_dropped(inbox_dropped);
 }
 
-// The full payload is ~50 keys plus the 240-byte workout blob, ~910 bytes worst case on
+// The full payload is 53 keys plus the 240-byte workout blob, ~920 bytes worst case on
 // the error-replay path. Aplite cannot spare a 1024-byte heap buffer next to its 24 KiB
 // segment, so there the phone splits the payload across messages (quarters, then the blob)
 // and this inbox only has to hold one quarter; the outbox stays 128 bytes like every other platform because

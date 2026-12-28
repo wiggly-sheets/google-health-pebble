@@ -387,11 +387,12 @@
       heartbeat: false, dots: true, time: true, battery: true, metrics: [],
       pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } },
     classic: { hiddenPages: [], overviewRows: 'SLHAUF', textSize: 'regular',
-      heartbeat: true, dots: true, time: true, battery: true, metrics: [],
+      heartbeat: true, dots: true, time: true, battery: true,
+      metrics: ['floors', 'active_minutes', 'active_hours'],
       pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } },
     bold: { hiddenPages: [], overviewRows: 'SLHAUF', textSize: 'xlarge',
       heartbeat: true, dots: true, time: true, battery: true,
-      metrics: ['active_minutes', 'calories', 'sleep_stages', 'resting_heart_rate'],
+      metrics: ['floors', 'active_minutes', 'active_hours', 'calories', 'sleep_stages', 'resting_heart_rate'],
       pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } }
   };
   var METRIC_GROUPS = [
@@ -666,7 +667,8 @@
       pageStats: {
         today: value.pageStats.today, sleep: value.pageStats.sleep, heart: value.pageStats.heart
       },
-      highContrast: value.highContrast
+      highContrast: value.highContrast,
+      connection: value.connection
     };
   }
 
