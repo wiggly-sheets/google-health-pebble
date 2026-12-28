@@ -9,7 +9,9 @@ var SETTINGS_KEY = 'gh.settings';
 var DETAIL_MAX = 39;
 var RETRY_MS = 3000;
 var DEDUPE_MS = 2000;
-var ACTION_TIMEOUT_MS = 300000;
+// The Pebble app abandons a plugin action at 20 seconds; wait slightly longer so its
+// own timeout reply arrives first.
+var ACTION_TIMEOUT_MS = 25000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
@@ -480,7 +482,8 @@ function dataPayload(properties) {
 }
 
 function statusFor(code) {
-  if (code === 'AUTH_REQUIRED' || code === 'DISCONNECTED') return 'auth';
+  if (code === 'AUTH_REQUIRED' || code === 'DISCONNECTED' ||
+    code === 'NOT_LINKED' || code === 'SCOPE_INSUFFICIENT') return 'auth';
   if (/NETWORK|OFFLINE|CONNECTION/i.test(code)) return 'offline';
   // A refused permission is not an offline watch: the app needs Internet allowed, not a signal.
   return 'error';
@@ -492,6 +495,9 @@ function detailFor(code) {
   if (code === 'UNSUPPORTED') return 'Update the Pebble app';
   if (code === 'AUTH_REQUIRED') return 'Reconnect Google Health in Pebble app';
   if (code === 'DISCONNECTED') return 'Connect Google Health in the Pebble app';
+  if (code === 'NOT_LINKED') return 'Set up Google Health, then connect';
+  if (code === 'SCOPE_INSUFFICIENT') return 'Reconnect to allow all Health data';
+  if (code === 'SERVICE_DISABLED') return 'Google Health is unavailable';
   if (code === 'TIMEOUT') return 'Refresh timed out, try again';
   // The watch buffer is 40 bytes: cut by UTF-8 bytes without splitting a character.
   var bytes = 0;

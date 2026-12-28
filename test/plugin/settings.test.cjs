@@ -544,9 +544,12 @@ test('tokens: a refresh response without broker_refresh keeps the stored broker'
     const epoch = health.accountEpoch();
     seedTokens(items, { accessToken: 'old', brokerRefresh: 'keep-me', expiresAt: 4321, accountEmail: 'first@example.com' });
 
+    const before = Date.now();
     const kept = health.bundleFromResponse({ access_token: 'fresh' }, storedTokens(items));
-    assert.deepStrictEqual(kept,
-      { accessToken: 'fresh', brokerRefresh: 'keep-me', expiresAt: 0, accountEmail: 'first@example.com' });
+    assert.deepStrictEqual({ ...kept, expiresAt: undefined },
+      { accessToken: 'fresh', brokerRefresh: 'keep-me', expiresAt: undefined, accountEmail: 'first@example.com' });
+    assert.ok(kept.expiresAt >= before + 3600000 && kept.expiresAt <= Date.now() + 3600000,
+      'a response without expires_in gets the default one-hour expiry');
 
     const rotated = health.bundleFromResponse(
       { access_token: 'fresh2', broker_refresh: 'rotated', expires_in: 3600 },
@@ -692,10 +695,13 @@ test('tokens: an authorize without broker_refresh replaces the old broker', asyn
     seedTokens(items, { accessToken: 'old', brokerRefresh: 'old-account', accountEmail: 'old@example.com' });
 
     // An authorize replaces the broker, or the old account would outlive the switch.
+    const before = Date.now();
     const bundle = health.bundleFromResponse({ access_token: 'new-token' }, storedTokens(items),
       { replaceBroker: true });
-    assert.deepStrictEqual(bundle,
-      { accessToken: 'new-token', brokerRefresh: '', expiresAt: 0 });
+    assert.deepStrictEqual({ ...bundle, expiresAt: undefined },
+      { accessToken: 'new-token', brokerRefresh: '', expiresAt: undefined });
+    assert.ok(bundle.expiresAt >= before + 3600000 && bundle.expiresAt <= Date.now() + 3600000,
+      'a missing expires_in falls back to one hour');
     assert.strictEqual('accountEmail' in bundle, false, 'an authorize never inherits the prior account line');
 
     // Same rule when the response itself rotates the broker: still no inheritance.
@@ -774,6 +780,34 @@ test('tokens: the legacy single keys migrate into one epoch bundle', async () =>
 
     // After the migration the bundle is the only thing read.
     assert.deepStrictEqual(await health.readTokenBundle(epoch), bundle);
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('tokens: a partial stored bundle fills only a matching legacy half after retirement', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  global.localStorage.setItem('gh.legacyRetired', '1');
+  try {
+    seedTokens(items, { accessToken: 'stored-access', brokerRefresh: '' }, epoch);
+    items.set('gh.accessToken', 'stored-access');
+    items.set('gh.brokerRefresh', 'legacy-broker');
+    global.Pebble = tokenPebble(items);
+    const filled = await health.readTokenBundle(epoch);
+    assert.strictEqual(filled.accessToken, 'stored-access');
+    assert.strictEqual(filled.brokerRefresh, 'legacy-broker');
+    assert.strictEqual(storedTokens(items, epoch).brokerRefresh, 'legacy-broker');
+
+    seedTokens(items, { accessToken: 'stored-access', brokerRefresh: '' }, epoch);
+    items.set('gh.accessToken', 'other-access');
+    items.set('gh.brokerRefresh', 'other-broker');
+    const kept = await health.readTokenBundle(epoch);
+    assert.strictEqual(kept.brokerRefresh, '', 'a mismatched legacy half is never merged');
+    assert.strictEqual(items.get('gh.brokerRefresh'), 'other-broker');
   } finally {
     delete global.Pebble;
     delete global.localStorage;
@@ -3104,7 +3138,7 @@ test('account: both epoch bumps failing still leaves the new account readable', 
     let status = null;
     await handlers.config({ type: 'status' }, (value) => { status = value; });
     assert.strictEqual(status.connected, true, 'status reads the bundle it just wrote');
-    assert.strictEqual(status.expiresAt, null);
+    assert.ok(status.expiresAt > Date.now(), 'the fallback expiry is reported');
   } finally {
     global.fetch = realFetch;
     delete global.Pebble;
@@ -3993,6 +4027,71 @@ test('settings: custom connect succeeds when cleanup fails', async () => {
   }
 });
 
+test('settings: custom connect separates transient failures from rejected credentials', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  const items = new Map();
+  health.writeSettings({ connection: 'custom' });
+  health.cacheWrite('gh.summary:2026-12-28', { values: { steps: 99 }, updatedAtMs: Date.now() }, Date.now(), false);
+  global.fetch = async () => ({ ok: false, status: 500, json: async () => ({}) });
+  const handlers = { items, refreshes: 0 };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config(
+      { type: 'connectCustom', clientId: 'cid', clientSecret: 'secret', refreshToken: 'refresh-token' },
+      (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.match(reply.error, /Could not reach Google to check the credentials/);
+    assert.strictEqual(health.readSettings().connection, 'custom', 'failed custom attempt keeps its mode');
+    assert.deepStrictEqual(cacheKeys(), ['gh.summary:2026-12-28'], 'failed attempt keeps the cache');
+
+    global.fetch = async () => ({ ok: false, status: 400, json: async () => ({}) });
+    await handlers.config(
+      { type: 'connectCustom', clientId: 'cid', clientSecret: 'secret', refreshToken: 'refresh-token' },
+      (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.match(reply.error, /Google rejected these credentials/);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: custom connect reports a missing Health scope from identity', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com/token')) {
+      return { ok: true, status: 200, json: async () => ({ access_token: 'custom-token', expires_in: 3600 }) };
+    }
+    if (u.includes('/v4/users/me/identity')) {
+      return { ok: false, status: 403, json: async () => ({
+        error: { status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] },
+      }) };
+    }
+    return { ok: false, status: 0, json: async () => null };
+  };
+  const items = new Map();
+  const handlers = { items, refreshes: 0 };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config(
+      { type: 'connectCustom', clientId: 'cid', clientSecret: 'secret', refreshToken: 'refresh-token' },
+      (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.match(reply.error, /did not grant all the Health permissions/);
+    assert.strictEqual(items.size, 0, 'no bundle is stored');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
 test('settings: failed connects report the real reason and keep the prior account state', async () => {
   global.localStorage = fakeStorage();
   const realFetch = global.fetch;
@@ -4015,6 +4114,8 @@ test('settings: failed connects report the real reason and keep the prior accoun
       ['PERMISSION_DENIED', /Internet permission/],
       ['PLUGIN_UNAVAILABLE', /Update the Pebble app/],
       ['ACCOUNT_CHANGED', /account changed/i],
+      ['SCOPE_INSUFFICIENT', /allow every permission/],
+      ['SERVICE_DISABLED', /not enabled/],
       ['WEIRD_CODE', /\(WEIRD_CODE\)/],
     ];
     for (const [code, pattern] of cases) {

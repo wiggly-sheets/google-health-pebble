@@ -1391,6 +1391,33 @@ function clearApi() {
   delete global.localStorage;
 }
 
+test('errors: apiRequest maps known Google failure bodies and leaves empty bodies unchanged', async () => {
+  const respond = (status, json) => async () => ({ ok: false, status, json });
+  try {
+    global.fetch = respond(403, async () => ({
+      error: { code: 403, status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] },
+    }));
+    assert.deepStrictEqual(await health.apiRequest('token', 'GET', '/v4/test'),
+      { ok: false, status: 403, code: 'SCOPE_INSUFFICIENT', json: null });
+
+    global.fetch = respond(403, async () => ({
+      error: { code: 403, status: 'PERMISSION_DENIED', errors: [{ reason: 'SERVICE_DISABLED' }] },
+    }));
+    assert.strictEqual((await health.apiRequest('token', 'GET', '/v4/test')).code, 'SERVICE_DISABLED');
+
+    global.fetch = respond(400, async () => ({
+      error: { code: 400, status: 'FAILED_PRECONDITION', message: 'The account is not linked to Google Health.' },
+    }));
+    assert.strictEqual((await health.apiRequest('token', 'GET', '/v4/test')).code, 'NOT_LINKED');
+
+    global.fetch = respond(403, async () => null);
+    assert.deepStrictEqual(await health.apiRequest('token', 'GET', '/v4/test'),
+      { ok: false, status: 403, json: null });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test('errors: a blocked fetch reports PERMISSION_DENIED, not offline', async () => {
   global.fetch = async () => {
     const error = new Error('blocked');
@@ -1602,6 +1629,32 @@ test('errors: a 403 on a core request is unavailable, not auth and not stale', a
     const metrics = health.readSettings().metrics;
     assert.notStrictEqual(metrics, undefined);
     assert.strictEqual('steps' in metrics, false, 'steps is drawn from core, never a toggle');
+  } finally {
+    clearApi();
+  }
+});
+
+test('errors: a core scope, API or account failure surfaces its own code', async () => {
+  global.localStorage = fakeStorage();
+  const cases = [
+    [403, { error: { status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } }, 'AUTH_REQUIRED'],
+    [403, { error: { status: 'PERMISSION_DENIED', details: [{ reason: 'SERVICE_DISABLED' }] } }, 'SERVICE_DISABLED'],
+    [400, { error: { status: 'FAILED_PRECONDITION', details: [{ reason: 'ACCOUNT_NOT_LINKED' }] } }, 'NOT_LINKED'],
+  ];
+  try {
+    for (const [status, body, expected] of cases) {
+      global.fetch = async (url) => {
+        if (String(url).includes('/steps/dataPoints:dailyRollUp')) {
+          return { ok: false, status, json: async () => body };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      };
+      const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+      await assert.rejects(
+        health.loadSummary('token', now, health.normalizeSettings({})),
+        (error) => error.code === expected,
+        expected);
+    }
   } finally {
     clearApi();
   }

@@ -23,6 +23,9 @@ var LEGACY_TOKEN_KEY = 'gh.accessToken';
 var LEGACY_RETIRED_KEY = 'gh.legacyRetired';
 var LEGACY_BROKER_KEY = 'gh.brokerRefresh';
 var LEGACY_EXPIRES_KEY = 'gh.expiresAt';
+// Google access tokens normally last an hour; a response without expires_in must not
+// force a refresh on every request.
+var DEFAULT_TOKEN_TTL_MS = 3600 * 1000;
 var GOAL_KEY = 'gh.stepGoal';
 var SETTINGS_KEY = 'gh.settings';
 var DETECTED_KEY = 'gh.detected';
@@ -712,14 +715,21 @@ async function readTokenBundle(epoch) {
       return stored;
     }
     // Partial stored bundle: fill the missing credential from the legacy keys once,
-    // or it stays partial forever and sign-in dies at the first expiry.
-    if (accountEpoch() !== epoch || legacyRetired()) return stored;
+    // even after legacy retirement (a complete bundle can set the flag while cleanup
+    // failed to remove the other half). The stored half must match its legacy twin so
+    // both credentials belong to the same account.
+    if (accountEpoch() !== epoch) return stored;
     var legacyAccess = '';
     var legacyBroker = '';
     var accessOk2 = false;
     var brokerOk2 = false;
     try { legacyAccess = await secureItem(LEGACY_TOKEN_KEY); accessOk2 = true; } catch (e) {}
     try { legacyBroker = await secureItem(LEGACY_BROKER_KEY); brokerOk2 = true; } catch (e) {}
+    var fillAccess = !stored.accessToken && !!stored.brokerRefresh &&
+      !!legacyAccess && legacyBroker === stored.brokerRefresh;
+    var fillBroker = !stored.brokerRefresh && !!stored.accessToken &&
+      !!legacyBroker && legacyAccess === stored.accessToken;
+    if (!fillAccess && !fillBroker) return stored;
     var merged = Object.assign({}, stored, {
       accessToken: stored.accessToken || legacyAccess,
       brokerRefresh: stored.brokerRefresh || legacyBroker,
@@ -811,7 +821,9 @@ function bundleFromResponse(response, prior, options) {
     brokerRefresh = replaceBroker ? '' : (prior && prior.brokerRefresh) || '';
   }
   var expiresIn = Number((response && response.expires_in) || 0);
-  var expiresAt = isFinite(expiresIn) && expiresIn > 0 ? Date.now() + expiresIn * 1000 : 0;
+  var expiresAt = isFinite(expiresIn) && expiresIn > 0
+    ? Date.now() + expiresIn * 1000
+    : Date.now() + DEFAULT_TOKEN_TTL_MS;
   var bundle = {
     accessToken: accessToken,
     brokerRefresh: brokerRefresh,
@@ -854,7 +866,9 @@ async function refreshCustomToken(bundle) {
     bundle: {
       accessToken: accessToken,
       brokerRefresh: '',
-      expiresAt: isFinite(expiresIn) && expiresIn > 0 ? Date.now() + expiresIn * 1000 : 0,
+      expiresAt: isFinite(expiresIn) && expiresIn > 0
+        ? Date.now() + expiresIn * 1000
+        : Date.now() + DEFAULT_TOKEN_TTL_MS,
       customClientId: bundle.customClientId,
       customClientSecret: bundle.customClientSecret,
       customRefreshToken: bundle.customRefreshToken,
@@ -1015,7 +1029,12 @@ async function adoptRotationAtLiveEpoch(capturedEpoch, baseBundle, nextBundle) {
 
 // A broker refresh that never resolves must not hold the lock: disconnect would wait for it
 // for ever. The abandoned call is ignored; nothing writes its result.
-var REFRESH_TIMEOUT_MS = 30000;
+// The Pebble app abandons source and action requests at 20 seconds; every wait inside
+// them has to finish earlier. On device the plugin engine has no timers, so these only
+// bound emulator and test runs; the host timeout is the real limit there.
+var REFRESH_TIMEOUT_MS = 15000;
+var API_TIMEOUT_MS = 12000;
+var ERROR_BODY_TIMEOUT_MS = 2000;
 // Sign-in has to answer inside the Pebble app's 5-minute config-request timeout. Leave time
 // for the identity and email lookups that run after the browser closes.
 var CONNECT_AUTHORIZE_TIMEOUT_MS = 180000;
@@ -1178,6 +1197,33 @@ async function ensureAccessToken(options) {
 
 // ---------------------------------------------------------------- API
 
+/** The known Google Health error code from a failed JSON response, or ''. */
+async function googleFailureCode(response) {
+  try {
+    if (!response || typeof response.json !== 'function') return '';
+    var body = await withTimeout(response.json(), ERROR_BODY_TIMEOUT_MS);
+    var err = body && body.error;
+    if (!err || typeof err !== 'object') return '';
+    var reasons = [];
+    if (Array.isArray(err.details)) {
+      err.details.forEach(function (d) {
+        if (d && typeof d.reason === 'string') reasons.push(d.reason);
+      });
+    }
+    if (Array.isArray(err.errors)) {
+      err.errors.forEach(function (d) {
+        if (d && typeof d.reason === 'string') reasons.push(d.reason);
+      });
+    }
+    if (typeof err.reason === 'string') reasons.push(err.reason);
+    var text = reasons.join(' ') + ' ' + String(err.status || '') + ' ' + String(err.message || '');
+    if (/ACCOUNT_NOT_LINKED/i.test(text) || /not linked to Google Health/i.test(text)) return 'NOT_LINKED';
+    if (/ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(text)) return 'SCOPE_INSUFFICIENT';
+    if (/SERVICE_DISABLED/i.test(text)) return 'SERVICE_DISABLED';
+  } catch (e) {}
+  return '';
+}
+
 /** Resolves to { ok, status, json }; never rejects and never exposes the body in logs. */
 async function apiRequest(token, method, path, body) {
   var headers = { 'Authorization': 'Bearer ' + token, 'Accept': 'application/json' };
@@ -1187,9 +1233,16 @@ async function apiRequest(token, method, path, body) {
       method: method,
       headers: headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-    }), 30000);
-    if (!response.ok) return { ok: false, status: response.status, json: null };
-    return { ok: true, status: response.status, json: await withTimeout(response.json(), 30000) };
+    }), API_TIMEOUT_MS);
+    if (!response.ok) {
+      var failed = { ok: false, status: response.status, json: null };
+      if (response.status === 400 || response.status === 403) {
+        var failure = await googleFailureCode(response);
+        if (failure) failed.code = failure;
+      }
+      return failed;
+    }
+    return { ok: true, status: response.status, json: await withTimeout(response.json(), API_TIMEOUT_MS) };
   } catch (e) {
     // A blocked fetch rejects with NotAllowedError; that is a permission, not a network fault.
     if (e && (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError')) {
@@ -1219,7 +1272,14 @@ async function checkLinkedAccount(token) {
     }), CONNECT_LOOKUP_TIMEOUT_MS);
     if (response.ok) return { ok: true };
     if (response.status === 401) return { ok: false, code: 'AUTH_REQUIRED' };
-    if (response.status === 400) return { ok: false, code: 'NOT_LINKED' };
+    if (response.status === 400) {
+      var reason400 = await googleFailureCode(response);
+      return { ok: false, code: reason400 || 'NOT_LINKED' };
+    }
+    if (response.status === 403) {
+      var reason403 = await googleFailureCode(response);
+      return { ok: false, code: reason403 || 'UNKNOWN' };
+    }
     return { ok: false, code: 'UNKNOWN' };
   } catch (e) {
     return { ok: false, code: 'UNKNOWN' };
@@ -2087,6 +2147,7 @@ async function loadSummary(token, now, settings, epoch) {
   // Metrics whose request failed for a transient reason prove nothing about availability.
   var pending = {};
   var auth = false;
+  var fatal = '';
   var code = '';
   var status = 0;
   var bodies = results.map(function (result, index) {
@@ -2097,6 +2158,18 @@ async function loadSummary(token, now, settings, epoch) {
     }
     if (index < CORE) ranCore += 1;
     var value = result.status === 'fulfilled' ? result.value : null;
+    var failure = value && !value.ok ? value.code : '';
+    // A missing required permission, disabled API or unlinked account is not a refused
+    // metric: the core summary must surface it instead of looking merely unavailable.
+    if (index < CORE && (failure === 'SCOPE_INSUFFICIENT' ||
+      failure === 'SERVICE_DISABLED' || failure === 'NOT_LINKED')) {
+      coreOk = false;
+      failed = true;
+      REQUEST_METRICS[index].forEach(function (key) { pending[key] = true; });
+      if (failure === 'SCOPE_INSUFFICIENT') auth = true;
+      else if (!fatal) fatal = failure;
+      return null;
+    }
     // A refusal is final for that reading: unavailable here, never an auth abort, never stale.
     // An optional 401 is a refusal of that metric too, so the core summary still answers.
     if (value && !value.ok &&
@@ -2133,6 +2206,7 @@ async function loadSummary(token, now, settings, epoch) {
   });
 
   if (auth) throw { code: 'AUTH_REQUIRED' };
+  if (fatal) throw { code: fatal };
   if (!answered) {
     // A refused core is the server saying no, which is not the blocked-fetch permission
     // error: only that one asks the user to allow Internet for the app.
@@ -2594,8 +2668,23 @@ function connectFailureMessage(error, stillConnected) {
   if (code === 'RATE_LIMITED') return 'Google sign-in is busy right now. Wait a moment and try again.';
   if (code === 'STORAGE_FAILED') return 'Could not save the sign-in on this phone. Try again.';
   if (code === 'NO_ACCESS_TOKEN') return 'Google did not return a sign-in token. Try again.';
+  if (code === 'SCOPE_INSUFFICIENT') return 'Google did not grant all the Health permissions. Connect again and allow every permission.';
+  if (code === 'SERVICE_DISABLED') return 'Google Health API is not enabled for this app. Try again later.';
   var label = code && /^[A-Za-z0-9_]{1,24}$/.test(code) ? ' (' + code.toUpperCase() + ')' : '';
   return 'Could not connect Google Health' + label + '.';
+}
+
+/** User-facing text for a failed custom-client connect. */
+function customFailureMessage(error) {
+  var code = error && typeof error.code === 'string' ? error.code : '';
+  if (code === 'NOT_LINKED') return 'No Google Health account for this sign-in. Create one in the Google Health app (formerly Fitbit), then connect again.';
+  if (code === 'ACCOUNT_CHANGED') return 'The account changed while connecting. Try again.';
+  if (code === 'CUSTOM_UNAVAILABLE') return 'Could not reach Google to check the credentials. Check your connection and try again.';
+  if (code === 'STORAGE_FAILED') return 'Could not save the sign-in on this phone. Try again.';
+  if (code === 'SCOPE_INSUFFICIENT') return 'Google did not grant all the Health permissions. Connect again and allow every permission.';
+  if (code === 'SERVICE_DISABLED') return 'Google Health API is not enabled for this app. Try again later.';
+  if (code === 'PERMISSION_DENIED') return 'Google sign-in was refused. Check the Pebble app Internet permission and try again.';
+  return 'Google rejected these credentials.';
 }
 
 /**
@@ -3078,11 +3167,19 @@ if (typeof Pebble !== 'undefined') {
           respond({ connected: true, error: 'Disconnect before switching accounts.' });
           return;
         }
+        var priorConnection = 'managed';
+        try {
+          var priorCustomSettings = readSettings();
+          if (CONNECTIONS.indexOf(priorCustomSettings.connection) >= 0) priorConnection = priorCustomSettings.connection;
+        } catch (e) {}
         var claimedEpoch = accountEpoch();
         var customEpoch = claimedEpoch;
+        var wroteCustomBundle = false;
         try {
           var exchanged = await withTimeout(refreshCustomToken(custom), REFRESH_TIMEOUT_MS);
-          if (!exchanged.bundle) throw { code: 'CUSTOM_DENIED' };
+          if (!exchanged.bundle) {
+            throw { code: exchanged.revoked ? 'CUSTOM_DENIED' : 'CUSTOM_UNAVAILABLE' };
+          }
           custom = exchanged.bundle;
           var customLink = await checkLinkedAccount(custom.accessToken);
           if (!customLink.ok && customLink.code !== 'UNKNOWN') {
@@ -3096,7 +3193,9 @@ if (typeof Pebble !== 'undefined') {
             if (accountEpoch() !== claimedEpoch) throw { code: 'ACCOUNT_CHANGED' };
             bumpAccountEpoch();
             customEpoch = accountEpoch();
-            await writeTokenBundle(customEpoch, custom);
+            try { await writeTokenBundle(customEpoch, custom); }
+            catch (e) { throw { code: 'STORAGE_FAILED' }; }
+            wroteCustomBundle = true;
             if (accountEpoch() !== customEpoch) throw { code: 'ACCOUNT_CHANGED' };
             try { clearAccountState(); } catch (e) {}
             try {
@@ -3132,6 +3231,8 @@ if (typeof Pebble !== 'undefined') {
                 if (bundleMoved(curRestore, custom)) return;
                 var liveOk = await holdTokenBundle(restoreEpoch, existing);
                 if (!liveOk || accountEpoch() !== restoreEpoch) return;
+                // A failed exchange or write touched no live account: leave its state intact.
+                if (!wroteCustomBundle) return;
                 settingsRevBump();
                 try { clearCache(); } catch (e) {}
                 try { localStorage.removeItem(WATCH_BLOB_KEY); localStorage.removeItem(WATCH_BLOB_DATES_KEY); } catch (e) {}
@@ -3142,7 +3243,7 @@ if (typeof Pebble !== 'undefined') {
                   var rs = readSettings();
                   rs.metrics = undefined;
                   rs.heartDevice = '';
-                  rs.connection = 'managed';
+                  rs.connection = priorConnection;
                   localStorage.removeItem(SETTINGS_KEY);
                   writeSettings(rs);
                 } catch (e) {}
@@ -3153,11 +3254,7 @@ if (typeof Pebble !== 'undefined') {
           try { stillConnected = hasTokenCredential(await readTokenBundle(accountEpoch())); } catch (e) {}
           respond({
             connected: stillConnected,
-            error: error && error.code === 'NOT_LINKED'
-              ? 'No Google Health account for this sign-in. Create one in the Google Health app (formerly Fitbit), then connect again.'
-              : error && error.code === 'ACCOUNT_CHANGED'
-                ? 'The account changed while connecting. Try again.'
-                : 'Google rejected these credentials.',
+            error: customFailureMessage(error),
           });
           pushStatus();
           return;

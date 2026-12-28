@@ -504,6 +504,9 @@ test('pkjs: every status detail fits the watch buffer', () => {
     [{ code: 'RATE_LIMITED' }, 'error', 'RATE_LIMITED'],
     [{ code: 'PERMISSION_DENIED' }, 'error', 'Allow Internet for Google Health'],
     [{ code: 'PLUGIN_UNAVAILABLE' }, 'error', 'Update the Pebble app'],
+    [{ code: 'NOT_LINKED' }, 'auth', 'Set up Google Health, then connect'],
+    [{ code: 'SCOPE_INSUFFICIENT' }, 'auth', 'Reconnect to allow all Health data'],
+    [{ code: 'SERVICE_DISABLED' }, 'error', 'Google Health is unavailable'],
   ];
   for (const [err, status, detail] of cases) {
     const h = harness();
@@ -1335,7 +1338,7 @@ test('pkjs: a rejected invokeAction promise becomes an error payload', async () 
   assert.ok(payload.StatusDetail.includes('plugin gone'));
 });
 
-test('pkjs: a refresh that never answers times out after five minutes', () => {
+test('pkjs: a refresh that never answers times out after 25 seconds', () => {
   let calls = 0;
   const h = harness();
   h.api.invokeAction = () => {
@@ -1349,7 +1352,7 @@ test('pkjs: a refresh that never answers times out after five minutes', () => {
   assert.strictEqual(h.invokes[0].plugin, '35824d8f-34cc-4aec-baba-dbda9c043abc');
   assert.strictEqual(h.invokes[0].action, 'refresh');
   assert.strictEqual(Object.keys(h.invokes[0].args).length, 0);
-  h.advance(299999);
+  h.advance(24999);
   assert.strictEqual(h.sent.length, 0);
 
   h.advance(1);

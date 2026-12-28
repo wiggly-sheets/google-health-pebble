@@ -1058,3 +1058,9 @@ test('config: connect timeouts fit inside the Pebble app 5-minute config window'
   assert.match(PLUGIN, /var CONNECT_AUTHORIZE_TIMEOUT_MS = 180000;/);
   assert.match(SCRIPT, /send\(\{ type: 'connect' \}, 270000\)/);
 });
+
+test('config: source and action waits finish inside the Pebble app 20-second timeout', () => {
+  assert.match(PLUGIN, /var REFRESH_TIMEOUT_MS = 15000;/);
+  assert.match(PLUGIN, /var API_TIMEOUT_MS = 12000;/);
+  assert.match(PKJS, /var ACTION_TIMEOUT_MS = 25000;/);
+});
