@@ -3439,3 +3439,361 @@ test('settings: a stored five-page order gains workouts at the end', () => {
   const saved = health.normalizeSettings({ pages: ['overview', 'today', 'sleep', 'heart', 'battery'] });
   assert.deepStrictEqual(saved.pages, ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']);
 });
+
+test('tokens: a malformed broker refresh response keeps the old token', async () => {
+  const items = new Map();
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1 }, epoch);
+  global.Pebble = tokenPebble(items, { refresh: async () => ({}) });
+  try {
+    assert.strictEqual(await health.ensureAccessToken(), 'old-token');
+    assert.deepStrictEqual(storedTokens(items, epoch),
+      { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1 });
+  } finally {
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('custom token: a 200 without an access token is transient, not revoked', async () => {
+  const realFetch = global.fetch;
+  try {
+    global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ token_type: 'Bearer' }) });
+    assert.deepStrictEqual(await health.refreshCustomToken(
+      { customClientId: 'c', customClientSecret: 's', customRefreshToken: 'r' }), {});
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+test('status: a refreshable session refreshes and reports connected', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  seedTokens(items, { accessToken: '', brokerRefresh: 'old-broker', expiresAt: Date.now() + 3600000 }, epoch);
+  const handlers = {
+    items, refreshes: 0,
+    oauth: {
+      refresh: async (slug, broker) => {
+        assert.strictEqual(slug, 'google-health');
+        assert.strictEqual(broker, 'old-broker');
+        return { access_token: 'fresh-token', broker_refresh: 'new-broker', expires_in: 3600 };
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'status' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(reply.refreshable, true);
+    assert.ok(reply.expiresAt > Date.now());
+    const stored = storedTokens(items, epoch);
+    assert.strictEqual(stored.accessToken, 'fresh-token');
+    assert.strictEqual(stored.brokerRefresh, 'new-broker');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('errors: a failed refresh on a refreshable session reports OFFLINE', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1 }, epoch);
+  const handlers = {
+    items, refreshes: 0,
+    oauth: { refresh: async () => { throw new Error('offline'); } },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 401, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+    assert.strictEqual(source.result.error, 'OFFLINE');
+    assert.strictEqual(source.result.data, null);
+    assert.strictEqual(storedTokens(items, epoch).brokerRefresh, 'old-broker');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('handlers: a 401 on an unexpired token forces a refresh and retries', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  seedTokens(items, {
+    accessToken: 'stale-token', brokerRefresh: 'old-broker', expiresAt: Date.now() + 3600000,
+  }, epoch);
+  const handlers = {
+    items, refreshes: 0,
+    oauth: {
+      refresh: async (slug, broker) => {
+        assert.strictEqual(broker, 'old-broker');
+        return { access_token: 'fresh-token', expires_in: 3600 };
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  const auths = [];
+  global.fetch = async (url, init) => {
+    const auth = (init && init.headers && init.headers.Authorization) || '';
+    auths.push(auth);
+    if (auth.indexOf('stale-token') !== -1) return { ok: false, status: 401, json: async () => null };
+    return { ok: true, status: 200, json: async () => ({ rollupDataPoints: [{ steps: { countSum: '7' } }], dataPoints: [] }) };
+  };
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+    assert.strictEqual(source.result.error, null);
+    assert.ok(source.result.data);
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'fresh-token');
+    assert.ok(auths.some((a) => a.indexOf('Bearer stale-token') !== -1));
+    assert.ok(auths.some((a) => a.indexOf('Bearer fresh-token') !== -1));
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('status: an expired access-only session reports not refreshable', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const past = Date.now() - 1000;
+  seedTokens(items, { accessToken: 'old-token', brokerRefresh: '', expiresAt: past }, epoch);
+  const handlers = { items, refreshes: 0 };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'status' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, true);
+    assert.strictEqual(reply.refreshable, false);
+    assert.strictEqual(reply.expiresAt, past);
+    assert.strictEqual(handlers.oauthCalls.length, 0);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('handlers: a 401 after the expiry margin still forces one refresh', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const realNow = Date.now;
+  const base = realNow();
+  let skew = 0;
+  Date.now = () => base + skew;
+  seedTokens(items, { accessToken: 'stale-token', brokerRefresh: 'old-broker', expiresAt: base + 61000 }, epoch);
+  const handlers = {
+    items, refreshes: 0,
+    oauth: { refresh: async () => ({ access_token: 'fresh-token', expires_in: 3600 }) },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    const auth = (init && init.headers && init.headers.Authorization) || '';
+    if (auth.indexOf('stale-token') !== -1) {
+      skew = 120000;
+      return { ok: false, status: 401, json: async () => null };
+    }
+    return { ok: true, status: 200, json: async () => ({ rollupDataPoints: [{ steps: { countSum: '7' } }], dataPoints: [] }) };
+  };
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+    assert.strictEqual(source.result.error, null);
+    assert.ok(source.result.data);
+    assert.strictEqual(storedTokens(items, epoch).accessToken, 'fresh-token');
+    assert.ok(handlers.oauthCalls.some((call) => call[0] === 'refresh'));
+  } finally {
+    Date.now = realNow;
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('handlers: a 401 retry never refreshes an account that switched in between', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const nextEpoch = epoch + 1;
+  const items = new Map();
+  const future = Date.now() + 3600000;
+  seedTokens(items, { accessToken: 'stale-token', brokerRefresh: 'old-broker', expiresAt: future }, epoch);
+  seedTokens(items, { accessToken: 'new-token', brokerRefresh: 'new-broker', expiresAt: future }, nextEpoch);
+  let tokenReads = 0;
+  let switched = false;
+  const brokers = [];
+  const handlers = {
+    items, refreshes: 0,
+    storage: {
+      getItem: async (key) => {
+        if (key === health.tokenKey(epoch) && ++tokenReads === 2 && !switched) {
+          switched = true;
+          global.localStorage.setItem('gh.accountEpoch', String(nextEpoch));
+        }
+        return items.has(key) ? items.get(key) : null;
+      },
+      setItem: async (key, value) => { items.set(key, String(value)); },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    oauth: {
+      refresh: async (slug, broker) => {
+        brokers.push(broker);
+        return { access_token: 'unexpected', expires_in: 3600 };
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 401, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.deepStrictEqual(brokers, []);
+    assert.deepStrictEqual(storedTokens(items, nextEpoch), {
+      accessToken: 'new-token', brokerRefresh: 'new-broker', expiresAt: future,
+    });
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('errors: a fenced revoked refresh still reports AUTH_REQUIRED', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const lockKey = health.tokenKey(epoch) + '.lock';
+  const seed = { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1 };
+  seedTokens(items, seed, epoch);
+  const handlers = {
+    items, refreshes: 0,
+    storage: {
+      getItem: async (key) => {
+        if (key === lockKey) throw new Error('lock storage down');
+        return items.has(key) ? items.get(key) : null;
+      },
+      setItem: async (key, value) => { items.set(key, String(value)); },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    oauth: { refresh: async () => { throw { code: 'REFRESH_REVOKED' }; } },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 401, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+    assert.strictEqual(source.result.error, 'AUTH_REQUIRED');
+    assert.deepStrictEqual(storedTokens(items, epoch), seed);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('handlers: a stale revoked refresh uses the newer rotated token', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const future = Date.now() + 3600000;
+  seedTokens(items, { accessToken: 'stale-token', brokerRefresh: 'old-broker', expiresAt: future }, epoch);
+  let freshCalls = 0;
+  const handlers = {
+    items, refreshes: 0,
+    oauth: {
+      refresh: async () => {
+        seedTokens(items, { accessToken: 'new-token', brokerRefresh: 'new-broker', expiresAt: future }, epoch);
+        throw { code: 'REFRESH_REVOKED' };
+      },
+    },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    const auth = (init && init.headers && init.headers.Authorization) || '';
+    if (auth.indexOf('new-token') !== -1) {
+      freshCalls += 1;
+      return { ok: true, status: 200, json: async () => ({ rollupDataPoints: [{ steps: { countSum: '7' } }], dataPoints: [] }) };
+    }
+    return { ok: false, status: 401, json: async () => null };
+  };
+  try {
+    loadPlugin(handlers);
+    const source = responder();
+    await handlers.source({}, source.handlers);
+    assert.strictEqual(source.result.error, null);
+    assert.ok(source.result.data);
+    assert.ok(freshCalls > 0);
+    assert.deepStrictEqual(storedTokens(items, epoch), {
+      accessToken: 'new-token', brokerRefresh: 'new-broker', expiresAt: future,
+    });
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('status: a fenced revoked refresh is not connected', async () => {
+  global.localStorage = fakeStorage();
+  health.bumpAccountEpoch();
+  const epoch = health.accountEpoch();
+  const items = new Map();
+  const lockKey = health.tokenKey(epoch) + '.lock';
+  const seed = { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1 };
+  seedTokens(items, seed, epoch);
+  const handlers = {
+    items, refreshes: 0,
+    storage: {
+      getItem: async (key) => {
+        if (key === lockKey) throw new Error('lock storage down');
+        return items.has(key) ? items.get(key) : null;
+      },
+      setItem: async (key, value) => { items.set(key, String(value)); },
+      removeItem: async (key) => { items.delete(key); },
+    },
+    oauth: { refresh: async () => { throw { code: 'REFRESH_REVOKED' }; } },
+  };
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 0, json: async () => null });
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'status' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.strictEqual(reply.refreshable, false);
+    assert.deepStrictEqual(storedTokens(items, epoch), seed);
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});

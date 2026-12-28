@@ -202,6 +202,18 @@ Consequences:
 threw. `errorCodeFor()` maps 401 to `AUTH_REQUIRED`, 429 to `RATE_LIMITED`, 0 to `OFFLINE`,
 `PERMISSION_DENIED` passes through unchanged, and anything else to `UNKNOWN`.
 
+`ensureAccessToken()` keeps a session alive without a new sign-in. A transient refresh failure
+(network error, timeout, malformed broker response, or an incomplete custom token response)
+leaves the stored bundle in place. Only `REFRESH_REVOKED` or a 400/401 from the custom token
+endpoint clears the bundle. When a summary request still fails on a rejected access token,
+`loadSummaryWithRefresh()` forces one refresh and retries; it reports `OFFLINE` while usable
+credentials remain, so a temporary fault never asks the user to sign in again. `statusReply()`
+refreshes an expiring refreshable session and reports `connected` when the bundle holds an
+access token, broker refresh token, or custom refresh token, and returns a `refreshable` flag.
+Settings shows `Connected` for a refreshable session until the credentials are actually gone or
+revoked, not when the one-hour access token expires. An access-only session with no refresh
+credential still shows `Sign-in expired` after its access token expires.
+
 In `loadSummary()`, five requests form the core summary: steps, active-zone minutes, sleep,
 heart rate, and resting heart rate. Active-zone minutes and resting heart rate are skipped when
 their metric toggle is off. A failure in a core request that ran marks the result stale (a 403 refusal does not). Any 401

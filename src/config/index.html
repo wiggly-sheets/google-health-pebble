@@ -1382,7 +1382,8 @@
 
     var connected = data.connected === true;
     var expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : 0;
-    var expired = connected && expiresAt > 0 && expiresAt <= Date.now();
+    var refreshable = data.refreshable === true;
+    var expired = connected && !refreshable && expiresAt > 0 && expiresAt <= Date.now();
     var detail = short(data.detail || '');
     var account = typeof data.account === 'string' ? data.account : '';
     var error = short(data.error || '');

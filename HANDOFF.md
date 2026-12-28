@@ -335,8 +335,10 @@ After the fetch, call `Pebble.refreshSources([SOURCE])` so subscribers receive t
 
 - Store the access token and broker refresh token in `Pebble.secureStorage`.
 - Store the expiry timestamp in `localStorage` or secure storage. Do not put secrets in a plain file.
-- Refresh when the token is within 60 seconds of expiry.
+- Refresh when the token is within 60 seconds of expiry. On a transient refresh failure (network error, timeout, malformed response), keep the stored bundle, report `OFFLINE` while credentials remain, and retry later. Only `REFRESH_REVOKED` (or a 400/401 custom token response) clears the bundle.
+- Retry a core API 401 once with a forced refresh before returning `AUTH_REQUIRED`; a revoked grant clears the bundle, while a transient refresh failure reports `OFFLINE`.
 - On `REFRESH_REVOKED`, clear both tokens, return `AUTH_REQUIRED`, and show "Reconnect in settings" on the watch.
+- Settings reports `Connected` while a refreshable session has any access or refresh credential. Do not label a valid refreshable session as "Sign-in expired" from the access-token expiry alone; an access-only session with no refresh credential still shows "Sign-in expired" after expiry.
 - Never log tokens, authorization codes, or full API responses that may contain identifiers.
 
 ## 7. PKJS Bridge
@@ -592,7 +594,7 @@ The configuration page is a normal HTML page loaded in the Pebble app's WebView.
 
 Contents:
 
-- Connection state: connected, not connected, expired, or error.
+- Connection state: connected, not connected, or error.
 - Connect button. Sends a `connect` message to the plugin, which starts the broker authorization.
 - Disconnect button. Clears tokens in secure storage and refreshes sources.
 - Step goal input. Defaults to 10,000 and is stored in plugin settings.
@@ -773,6 +775,7 @@ Run in order:
 - [ ] Aplite config behavior cannot be reached this way: the QEMU boards are flint/gabbro/emery only, so the config page always sees a non-Aplite platform. Aplite control hiding (no Battery page row, appearance hidden, overview rows present) is covered by config-static tests at source level and needs an Aplite watch to see live.
 - [ ] Disconnect clears the connected status and the watch shows the disconnected state; reconnect works.
 - [ ] Token refresh after expiry: advance the Android emulator clock past the stored token's expiry (`expiresAt`), then refresh and confirm recovery without re-sign-in. Cutting networking mid-refresh tests failure handling, not expiry.
+- [ ] Settings stays Connected after access-token expiry (set stored `expiresAt` into the past), refreshes the session, and keeps showing Connected.
 
 Not covered by an emulator, needs a real Android phone: BLE pairing reliability and the Android 12+ nearby-devices permission prompt, background execution limits and battery-optimization behavior (OEM battery savers killing plugin fetches), and real-watch rendering. A used Pixel-class phone is the fallback if emulator pairing fails.
 

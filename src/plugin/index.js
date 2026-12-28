@@ -568,6 +568,16 @@ function emptyBundle() {
   return { accessToken: '', brokerRefresh: '', expiresAt: 0 };
 }
 
+/** Any credential that can name a session, including a refresh-only bundle. */
+function hasTokenCredential(bundle) {
+  return !!(bundle && (bundle.accessToken || bundle.brokerRefresh || bundle.customRefreshToken));
+}
+
+/** A credential that can renew an expired or rejected access token. */
+function hasRefreshCredential(bundle) {
+  return !!(bundle && (bundle.brokerRefresh || bundle.customRefreshToken));
+}
+
 /** The stored shape, guarded: anything unreadable is an empty bundle, never a throw. */
 function parseBundle(raw) {
   var parsed = null;
@@ -658,11 +668,11 @@ async function removeLegacyTokens() {
  */
 async function readTokenBundle(epoch) {
   var stored = await readStoredBundle(epoch);
-  if (stored.accessToken || stored.brokerRefresh) {
+  if (hasTokenCredential(stored)) {
     // The stored bundle wins; legacy keys left behind by a non-migration writer go now,
     // but only once the stored bundle is complete: a partial bundle (a migration whose
     // other read failed) may leave the legacy keys holding the only other credential.
-    if (stored.accessToken && stored.brokerRefresh) {
+    if (stored.customRefreshToken || (stored.accessToken && stored.brokerRefresh)) {
       try { await removeLegacyTokens(); } catch (e) {}
       return stored;
     }
@@ -683,7 +693,7 @@ async function readTokenBundle(epoch) {
     return await withBundleLock(epoch, async function (owner) {
       var current;
       try { current = await readStoredBundleRaw(epoch); } catch (e) { return stored; }
-      if (current.accessToken && current.brokerRefresh) {
+      if (current.customRefreshToken || (current.accessToken && current.brokerRefresh)) {
         try { await removeLegacyTokens(); } catch (e) {}
         return current;
       }
@@ -713,7 +723,7 @@ async function readTokenBundle(epoch) {
   var migrated = await withBundleLock(epoch, async function (owner) {
     var current;
     try { current = await readStoredBundleRaw(epoch); } catch (e) { return stored; }
-    if (current.accessToken || current.brokerRefresh) return current;
+    if (hasTokenCredential(current)) return current;
     // Fenced out: legacy keys stay intact for the next attempt, bundle still returned.
     if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
       return legacy;
@@ -735,7 +745,7 @@ async function readTokenBundle(epoch) {
  *  Resolves true only when the write (or clear) completed. */
 async function holdTokenBundle(epoch, bundle, skipIfMoved) {
   try {
-    if (bundle && (bundle.accessToken || bundle.brokerRefresh)) {
+    if (hasTokenCredential(bundle)) {
       var current = await readStoredBundleRaw(epoch);  // throw aborts: a failed read must not look empty and be overwritten
       if (skipIfMoved && bundleMoved(current, bundle)) return false;
       await writeTokenBundle(epoch, bundle);
@@ -803,7 +813,7 @@ async function refreshCustomToken(bundle) {
   var json;
   try { json = await response.json(); } catch (e) { return {}; }
   var accessToken = String((json && json.access_token) || '').trim();
-  if (!accessToken) return { revoked: true };
+  if (!accessToken) return {};
   var expiresIn = Number((json && json.expires_in) || 0);
   var result = {
     bundle: {
@@ -984,12 +994,16 @@ function withTimeout(promise, ms) {
  * switch writes a different key: a late write lands on the old epoch and stays unread, and
  * the caller gets '' rather than a token that belongs to someone else.
  */
-async function ensureAccessToken() {
+async function ensureAccessToken(options) {
+  var force = !!(options && options.force);
+  var expectedEpoch = options && options.epoch;
+  var state = options && options.state;
   return withTokenLock(async function () {
     var epoch = accountEpoch();
+    if (expectedEpoch !== undefined && epoch !== expectedEpoch) return '';
     var bundle = await readTokenBundle(epoch);
     var token = bundle.accessToken;
-    if (token && !shouldRefresh(bundle.expiresAt, Date.now())) {
+    if (!force && token && !shouldRefresh(bundle.expiresAt, Date.now())) {
       return accountChanged(epoch) ? '' : token;
     }
     if (bundle.customRefreshToken) {
@@ -1004,6 +1018,7 @@ async function ensureAccessToken() {
           var currentCustom;
           try { currentCustom = await readStoredBundleRaw(epoch); } catch (e) { return token; }
           if (bundleMoved(currentCustom, bundle)) return currentCustom.accessToken;
+          if (state) state.revoked = true;
           // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
           if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
             { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
@@ -1057,6 +1072,7 @@ async function ensureAccessToken() {
           var currentBroker;
           try { currentBroker = await readStoredBundleRaw(epoch); } catch (e) { return token; }
           if (bundleMoved(currentBroker, bundle)) return currentBroker.accessToken;
+          if (state) state.revoked = true;
           // Fenced out (no lock, lost lock, or dead epoch): never delete, hand back stored.
           if (!owner || accountChanged(epoch) || !(await lockStillHeld(epoch, owner))) {
             { var storedNow; try { storedNow = await readStoredBundleRaw(epoch); } catch (e) { return token; } return storedNow.accessToken; }
@@ -1075,7 +1091,8 @@ async function ensureAccessToken() {
       next = bundleFromResponse(response, bundle, { replaceBroker: false });
     } catch (e) {
       if (accountChanged(epoch)) return '';
-      throw e;
+      // A malformed refresh response leaves the stored token in place like a network fault.
+      return token;
     }
     var refreshedBroker = await withBundleLock(epoch, async function (owner) {
       var currentBrokerWrite;
@@ -2505,6 +2522,36 @@ function switchedReply(respond) {
   respond.error('AUTH_REQUIRED', 'Account changed.');
 }
 
+/**
+ * A summary load that retries once with a forced refresh after Google rejects the access
+ * token. A temporary refresh failure keeps the stored session and reports offline instead
+ * of asking the user to sign in again.
+ */
+async function loadSummaryWithRefresh(token, now, settings, startEpoch) {
+  try {
+    return await loadSummary(token, now, settings, startEpoch);
+  } catch (error) {
+    if (!error || error.code !== 'AUTH_REQUIRED' || accountChanged(startEpoch)) throw error;
+    var bundle = await readTokenBundle(startEpoch);
+    if (!hasRefreshCredential(bundle)) throw error;
+    var refreshState = {};
+    var next = '';
+    try {
+      next = await ensureAccessToken({ force: true, epoch: startEpoch, state: refreshState });
+    } catch (e) {
+      next = '';
+    }
+    if (accountChanged(startEpoch)) throw error;
+    if (refreshState.revoked) throw error;
+    if (!next || next === token) {
+      var current = await readTokenBundle(startEpoch);
+      if (hasTokenCredential(current)) throw { code: 'OFFLINE' };
+      throw error;
+    }
+    return await loadSummary(next, now, settings, startEpoch);
+  }
+}
+
 if (typeof Pebble !== 'undefined') {
   Pebble.registerSourceHandler(async function (request, respond) {
     // Everything below may write account state; the account must still be this one then.
@@ -2517,6 +2564,12 @@ if (typeof Pebble !== 'undefined') {
       token = '';
     }
     if (!token) {
+      var stay = emptyBundle();
+      try { stay = await readTokenBundle(startEpoch); } catch (e) {}
+      if (!accountChanged(startEpoch) && hasTokenCredential(stay)) {
+        respond.error('OFFLINE');
+        return;
+      }
       respond.error('AUTH_REQUIRED');
       return;
     }
@@ -2550,7 +2603,7 @@ if (typeof Pebble !== 'undefined') {
     }
 
     try {
-      var summary = await loadSummary(token, now, settings, startEpoch);
+      var summary = await loadSummaryWithRefresh(token, now, settings, startEpoch);
       // A switch during the fetch owns none of these readings: no detection, no cache, no
       // reply built from the old account.
       if (accountChanged(startEpoch)) {
@@ -2593,6 +2646,12 @@ if (typeof Pebble !== 'undefined') {
       token = '';
     }
     if (!token) {
+      var stay = emptyBundle();
+      try { stay = await readTokenBundle(startEpoch); } catch (e) {}
+      if (!accountChanged(startEpoch) && hasTokenCredential(stay)) {
+        respond.error('OFFLINE', 'Google Health refresh failed.');
+        return;
+      }
       respond.error('AUTH_REQUIRED', 'Connect Google Health in settings.');
       return;
     }
@@ -2620,7 +2679,7 @@ if (typeof Pebble !== 'undefined') {
       return;
     }
     try {
-      var summary = await loadSummary(token, now, settings, startEpoch);
+      var summary = await loadSummaryWithRefresh(token, now, settings, startEpoch);
       if (accountChanged(startEpoch)) {
         switchedReply(respond);
         return;
@@ -2645,18 +2704,22 @@ if (typeof Pebble !== 'undefined') {
   async function statusReply() {
     var epoch = accountEpoch();
     var bundle = await readTokenBundle(epoch);
-    var connected = !!bundle.accessToken;
+    var token = '';
+    var refreshState = {};
+    if (hasRefreshCredential(bundle) && (!bundle.accessToken || shouldRefresh(bundle.expiresAt, Date.now()))) {
+      try { token = await ensureAccessToken({ state: refreshState }); } catch (e) { token = ''; }
+      if (refreshState.revoked) token = '';
+    } else {
+      token = bundle.accessToken || '';
+    }
     // Settings can be opened before the first refresh, leaving the device list empty.
     // One heart sample list fills it; the result is remembered for next time.
-    if (connected && !readDevices().length) {
+    if (token && !readDevices().length) {
       try {
-        var token = await ensureAccessToken();
-        if (token) {
-          var result = await apiRequest(token, 'GET', heartRateQuery(Date.now()));
-          var names = result.ok ? collectDevices(result.json) : [];
-          // A switch during the request makes these names the old account's.
-          if (names.length && !accountChanged(epoch)) saveDevices(names);
-        }
+        var result = await apiRequest(token, 'GET', heartRateQuery(Date.now()));
+        var names = result.ok ? collectDevices(result.json) : [];
+        // A switch during the request makes these names the old account's.
+        if (names.length && !accountChanged(epoch)) saveDevices(names);
       } catch (e) {}
     }
     // Read the connection state last: an overlapping connect or disconnect may have landed
@@ -2666,8 +2729,10 @@ if (typeof Pebble !== 'undefined') {
     try {
       watch = Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
     } catch (e) {}
+    var revoked = refreshState.revoked && !accountChanged(epoch);
     return {
-      connected: !!current.accessToken,
+      connected: !revoked && hasTokenCredential(current),
+      refreshable: !revoked && hasRefreshCredential(current),
       account: current.accountEmail || '',
       expiresAt: current.expiresAt > 0 ? current.expiresAt : null,
       connection: readSettings().connection,
@@ -2900,7 +2965,7 @@ if (typeof Pebble !== 'undefined') {
             await runRestoreLocked(0);
           }
           var stillConnected = false;
-          try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
+          try { stillConnected = hasTokenCredential(await readTokenBundle(accountEpoch())); } catch (e) {}
           // The truth about the account, not a bare failure: a cancelled authorize leaves the
           // account it started on connected.
           respond({
@@ -2928,7 +2993,7 @@ if (typeof Pebble !== 'undefined') {
         }
         var existing = emptyBundle();
         try { existing = await readTokenBundle(accountEpoch()); } catch (e) {}
-        if (existing.accessToken) {
+        if (hasTokenCredential(existing)) {
           respond({ connected: true, error: 'Disconnect before switching accounts.' });
           return;
         }
@@ -3010,7 +3075,7 @@ if (typeof Pebble !== 'undefined') {
             } catch (e) {}
           }
           var stillConnected = false;
-          try { stillConnected = !!(await readTokenBundle(accountEpoch())).accessToken; } catch (e) {}
+          try { stillConnected = hasTokenCredential(await readTokenBundle(accountEpoch())); } catch (e) {}
           respond({
             connected: stillConnected,
             error: error && error.code === 'NOT_LINKED'
@@ -3165,7 +3230,7 @@ if (typeof Pebble !== 'undefined') {
       case 'workouts': {
         var epoch = accountEpoch();
         var bundle = await readTokenBundle(epoch);
-        if (!bundle.accessToken) {
+        if (!hasTokenCredential(bundle)) {
           respond({ ok: false, error: 'Connect first.' });
           return;
         }

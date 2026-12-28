@@ -509,6 +509,9 @@ test('config: a failed connect error survives the status push that follows it', 
   // every connect-result setState runs only while the connect is still pending.
   assert.match(SCRIPT, /if \(wasPending\) \{ connectError = 'Sign-in failed\. ' \+ reason\(error\);/);
   assert.match(SCRIPT, /if \(wasPendingCustom\) \{ connectError = 'Custom connect failed\. ' \+ reason\(error\);/);
+  // Only an expired session with no refresh credential is called expired.
+  assert.match(SCRIPT, /var refreshable = data\.refreshable === true;/);
+  assert.match(SCRIPT, /var expired = connected && !refreshable && expiresAt > 0 && expiresAt <= Date\.now\(\);/);
   // The sticky reason outranks Connected while a prior account stays signed in.
   assert.match(SCRIPT, /if \(connectError\) \{\n\s*label = expired \? 'Sign-in expired' : 'Error';/);
   assert.match(SCRIPT, /if \(connectOk\) \{ connectError = ''; connectOk = false; \}/);
