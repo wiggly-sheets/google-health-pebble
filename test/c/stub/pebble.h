@@ -117,3 +117,4 @@ void app_timer_cancel(AppTimer *timer);
 #define MESSAGE_KEY_BatteryName 10049
 #define MESSAGE_KEY_OverviewRows 10050
 #define MESSAGE_KEY_WatchBlob 10051
+#define MESSAGE_KEY_PageStats 10052

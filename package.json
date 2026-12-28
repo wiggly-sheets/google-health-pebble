@@ -82,7 +82,8 @@
       "BatterySync",
       "BatteryName",
       "OverviewRows",
-      "WatchBlob"
+      "WatchBlob",
+      "PageStats"
     ],
     "resources": {
       "media": [

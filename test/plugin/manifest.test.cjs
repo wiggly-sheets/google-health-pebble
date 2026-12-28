@@ -141,7 +141,8 @@ test('manifest: message key IDs stay where the watch expects them', () => {
   assert.deepStrictEqual(keys.slice(46, 51),
     ['BatteryLevel', 'BatteryStatus', 'BatterySync', 'BatteryName', 'OverviewRows']);
   assert.strictEqual(keys[51], 'WatchBlob');
-  assert.strictEqual(keys.length, 52);
+  assert.strictEqual(keys[52], 'PageStats');
+  assert.strictEqual(keys.length, 53);
   // The host-harness stub must carry the same IDs, or health.c host tests drift silently.
   const stub = fs.readFileSync(path.join(__dirname, '../c/stub/pebble.h'), 'utf8');
   keys.forEach((name, index) => {
@@ -149,7 +150,7 @@ test('manifest: message key IDs stay where the watch expects them', () => {
     assert.ok(m, 'stub defines MESSAGE_KEY_' + name);
     assert.strictEqual(Number(m[1]), 10000 + index, 'stub MESSAGE_KEY_' + name + ' == 10000 + index');
   });
-  assert.strictEqual((stub.match(/#define MESSAGE_KEY_/g) || []).length, 52,
+  assert.strictEqual((stub.match(/#define MESSAGE_KEY_/g) || []).length, 53,
     'stub defines no extra message keys');
 });
 test('manifest: routing identity agrees across package, plugin and PKJS', () => {

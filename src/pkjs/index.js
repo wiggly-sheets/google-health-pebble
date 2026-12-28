@@ -21,7 +21,7 @@ var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
 var TAPS = ['bottom', 'anywhere', 'off'];
 var UNITS = ['auto', 'metric', 'imperial'];
-var TEXTS = ['compact', 'regular', 'large', 'xlarge'];
+var TEXTS = ['compact', 'regular', 'large', 'xlarge', 'huge'];
 var FONTS = ['leco', 'bitham', 'roboto'];
 // gh.settings.metrics keys, in EnabledMask bit order (must match the plugin and storage.h).
 var METRIC_KEYS = [
@@ -30,6 +30,15 @@ var METRIC_KEYS = [
   'resting_heart_rate', 'hrv', 'weight', 'vo2_max',
   'active_hours', 'exercise_days',
 ];
+
+// Per-page headline stats; the watch stores packed nibble values.
+var PAGE_STATS = {
+  today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
+  sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'],
+  heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max'],
+};
+var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
+var PAGE_STAT_KEYS = ['today', 'sleep', 'heart'];
 
 // The watch stores these as tenths of a unit, and -1 means unknown. A tenths field that is
 // missing goes out as -1 too, except the temperature delta where -1 is a real reading.
@@ -238,7 +247,25 @@ function readSettings() {
     overviewRows: overviewRowsText(raw.overviewRows),
     hiddenPages: hiddenPageList(raw.hiddenPages),
     metrics: normalizeMetrics(raw.metrics),
+    pageStats: normalizePageStats(raw.pageStats),
   };
+}
+
+/** Every page falls back on its own. */
+function normalizePageStats(raw) {
+  var source = raw && typeof raw === 'object' ? raw : {};
+  var out = {};
+  PAGE_STAT_KEYS.forEach(function (key) {
+    out[key] = PAGE_STATS[key].indexOf(source[key]) >= 0 ? source[key] : PAGE_STAT_DEFAULTS[key];
+  });
+  return out;
+}
+
+function pageStatsValue(raw) {
+  var stats = normalizePageStats(raw);
+  return PAGE_STATS.today.indexOf(stats.today) |
+    (PAGE_STATS.sleep.indexOf(stats.sleep) << 4) |
+    (PAGE_STATS.heart.indexOf(stats.heart) << 8);
 }
 
 /** Undefined stays undefined so the plugin's first-fetch detection still applies. */
@@ -282,8 +309,8 @@ function metricsMask(metrics) {
   return mask;
 }
 
-/** PageOrder, Flags, Theme, Accent, Swipe, Tap, TextSize, Font, Units, OverviewRows and
- *  EnabledMask go with every message, so a restart restores them. */
+/** PageOrder, Flags, Theme, Accent, Swipe, Tap, TextSize, Font, Units, OverviewRows,
+ *  PageStats and EnabledMask go with every message, so a restart restores them. */
 function settingsPayload() {
   var settings = readSettings();
   var order = 'O';
@@ -305,6 +332,7 @@ function settingsPayload() {
     Tap: TAPS.indexOf(settings.tap),
     Units: UNITS.indexOf(settings.units),
     OverviewRows: settings.overviewRows,
+    PageStats: pageStatsValue(settings.pageStats),
   };
   // An unknown metrics choice must not read as "no optional rows": leaving the key out keeps
   // the mask the watch already stored.

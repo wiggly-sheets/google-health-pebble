@@ -101,6 +101,7 @@
   [hidden] { display: none; }
   .row label { margin: 0; }
   .row input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+  .row select { flex: 1; min-width: 0; margin: 0; }
   @media (prefers-reduced-motion: no-preference) {
     button { transition: background-color .12s ease, border-color .12s ease; }
   }
@@ -198,7 +199,8 @@
       <option value="compact">Compact (fits more)</option>
       <option value="regular">Regular</option>
       <option value="large">Large (easier to read)</option>
-      <option value="xlarge">Extra large (largest)</option>
+      <option value="xlarge">Extra large</option>
+      <option value="huge">Huge (largest, less on screen)</option>
     </select>
     <label for="accent">Heart-rate accent</label>
     <select id="accent" class="settings-input">
@@ -221,7 +223,7 @@
 
   <section class="card" aria-labelledby="statsTitle">
     <h2 id="statsTitle">Stats</h2>
-    <p class="hint">Choose the extra readings on each page. Steps, sleep length and efficiency, and the heart-rate figure are always shown.</p>
+    <p class="hint">Pick one main reading for each page, then choose the extra readings you want below it. Choosing an extra reading as the main stat turns it on automatically.</p>
     <h3 class="group">Today</h3>
     <div id="statsToday"></div>
     <h3 class="group">Sleep</h3>
@@ -328,7 +330,7 @@
   var OVERVIEW_ROW_DEFAULT = 'SLHAUF';
   var THEMES = ['auto', 'dark', 'light'];
   var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
-  var TEXTS = ['compact', 'regular', 'large', 'xlarge'];
+  var TEXTS = ['compact', 'regular', 'large', 'xlarge', 'huge'];
   var FONTS = ['leco', 'bitham', 'roboto'];
   var SWIPES = ['horizontal', 'vertical', 'both'];
   var TAPS = ['bottom', 'anywhere', 'off'];
@@ -348,20 +350,36 @@
     hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max',
     active_hours: 'Active hours', exercise_days: 'Exercise days'
   };
+  var PAGE_STAT_KEYS = ['today', 'sleep', 'heart'];
+  var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
+  var PAGE_STATS = {
+    today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
+    sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'],
+    heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max']
+  };
+  var PAGE_STAT_LABELS = {
+    steps: 'Steps', distance: 'Distance', floors: 'Floors', active_minutes: 'Active minutes',
+    calories: 'Calories', active_zone_minutes: 'Active zone minutes', active_hours: 'Active hours',
+    sleep: 'Sleep length', efficiency: 'Sleep efficiency', sleep_awake: 'Awake minutes',
+    respiratory_rate: 'Respiratory rate', spo2: 'Blood oxygen', skin_temp: 'Skin temperature',
+    bpm: 'Latest heart rate', resting_heart_rate: 'Resting heart rate',
+    hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max'
+  };
   var METRIC_GROUPS = [
-    { title: 'Today', host: 'statsToday',
+    { title: 'Today', host: 'statsToday', page: 'today', statId: 'todayStat',
       keys: ['distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
         'active_hours', 'exercise_days'] },
-    { title: 'Sleep', host: 'statsSleep',
+    { title: 'Sleep', host: 'statsSleep', page: 'sleep', statId: 'sleepStat',
       keys: ['sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'] },
-    { title: 'Heart', host: 'statsHeart',
+    { title: 'Heart', host: 'statsHeart', page: 'heart', statId: 'heartStat',
       keys: ['resting_heart_rate', 'hrv', 'weight', 'vo2_max'] }
   ];
   var DEFAULT_SETTINGS = {
     pages: PAGE_IDS.slice(), hiddenPages: [], dots: true, time: true, battery: true, heartbeat: true,
     overviewRows: OVERVIEW_ROW_DEFAULT,
     theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham', heartDevice: '',
-    swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined
+    swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined,
+    pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' }
   };
 
   function $(id) { return document.getElementById(id); }
@@ -573,6 +591,9 @@
   function applyCaps() {
     var limited = platform === 'aplite';
     lookFields.hidden = limited;
+    Array.prototype.forEach.call(document.querySelectorAll('.look-only'), function (el) {
+      el.hidden = limited;
+    });
     heartbeatRow.hidden = limited;
     gesturesCard.hidden = limited;
     capsNote.hidden = !limited;
@@ -608,7 +629,10 @@
       heartDevice: value.heartDevice,
       swipe: value.swipe, tap: value.tap, units: value.units,
       activeHoursGoal: value.activeHoursGoal,
-      metrics: value.metrics ? cloneMetrics(value.metrics) : undefined
+      metrics: value.metrics ? cloneMetrics(value.metrics) : undefined,
+      pageStats: {
+        today: value.pageStats.today, sleep: value.pageStats.sleep, heart: value.pageStats.heart
+      }
     };
   }
 
@@ -666,7 +690,8 @@
       tap: TAPS.indexOf(source.tap) >= 0 ? source.tap : 'bottom',
       units: UNITS.indexOf(source.units) >= 0 ? source.units : 'auto',
       activeHoursGoal: wholeInRange(source.activeHoursGoal, 1, 24, 9),
-      metrics: normaliseMetrics(source.metrics)
+      metrics: normaliseMetrics(source.metrics),
+      pageStats: normalisePageStats(source.pageStats)
     };
   }
 
@@ -717,6 +742,17 @@
     var copy = {};
     METRIC_KEYS.forEach(function (key) { copy[key] = metrics[key] === true; });
     return copy;
+  }
+
+  function normalisePageStats(raw) {
+    var source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    var out = {};
+    PAGE_STAT_KEYS.forEach(function (page) {
+      var list = PAGE_STATS[page];
+      var value = source[page];
+      out[page] = list.indexOf(value) >= 0 ? value : PAGE_STAT_DEFAULTS[page];
+    });
+    return out;
   }
 
   function short(value) {
@@ -1161,11 +1197,31 @@
   }
 
   function renderStats() {
-    var focusKey = document.activeElement && document.activeElement.dataset ?
-      document.activeElement.dataset.metric : null;
+    var active = document.activeElement;
+    var focusId = active && active.id ? active.id : '';
     METRIC_GROUPS.forEach(function (group) {
       var host = $(group.host);
       host.textContent = '';
+      var statRow = document.createElement('div');
+      statRow.className = 'row look-only';
+      var statLabel = document.createElement('label');
+      statLabel.setAttribute('for', group.statId);
+      statLabel.textContent = 'Main stat';
+      var select = document.createElement('select');
+      select.id = group.statId;
+      select.className = 'settings-input';
+      select.dataset.pageStat = group.page;
+      PAGE_STATS[group.page].forEach(function (value) {
+        var option = document.createElement('option');
+        option.value = value;
+        option.textContent = PAGE_STAT_LABELS[value] || value;
+        select.appendChild(option);
+      });
+      select.value = settings.pageStats[group.page];
+      select.disabled = !settingsReady;
+      statRow.appendChild(statLabel);
+      statRow.appendChild(select);
+      host.appendChild(statRow);
       group.keys.forEach(function (key) {
         var row = document.createElement('div');
         row.className = 'row';
@@ -1184,8 +1240,8 @@
         host.appendChild(row);
       });
     });
-    if (focusKey) {
-      var restored = statsEl.querySelector('input[data-metric="' + focusKey + '"]');
+    if (focusId) {
+      var restored = document.getElementById(focusId);
       if (restored) restored.focus();
     }
     updateDetectedButton();
@@ -1193,12 +1249,37 @@
 
   statsEl.addEventListener('change', function (event) {
     var input = event.target;
-    if (!input || !input.dataset || !input.dataset.metric) return;
+    if (!input || !input.dataset) return;
+    if (input.dataset.pageStat) {
+      var page = input.dataset.pageStat;
+      if (!settings.pageStats) settings.pageStats = normalisePageStats(null);
+      settings.pageStats[page] = input.value;
+      if (METRIC_KEYS.indexOf(input.value) >= 0) {
+        if (!settings.metrics) {
+          settings.metrics = {};
+          METRIC_KEYS.forEach(function (key) { settings.metrics[key] = false; });
+        }
+        settings.metrics[input.value] = true;
+      }
+      renderStats();
+      queueSettingsSave();
+      return;
+    }
+    if (!input.dataset.metric) return;
     if (!settings.metrics) {
       settings.metrics = {};
       METRIC_KEYS.forEach(function (key) { settings.metrics[key] = false; });
     }
-    settings.metrics[input.dataset.metric] = input.checked === true;
+    var metric = input.dataset.metric;
+    settings.metrics[metric] = input.checked === true;
+    if (input.checked !== true) {
+      PAGE_STAT_KEYS.forEach(function (pageKey) {
+        if (settings.pageStats && settings.pageStats[pageKey] === metric) {
+          settings.pageStats[pageKey] = PAGE_STAT_DEFAULTS[pageKey];
+        }
+      });
+      renderStats();
+    }
     queueSettingsSave();
   });
 
@@ -1207,6 +1288,12 @@
     var metrics = {};
     METRIC_KEYS.forEach(function (key) { metrics[key] = detected[key] === true; });
     settings.metrics = metrics;
+    PAGE_STAT_KEYS.forEach(function (pageKey) {
+      var choice = settings.pageStats[pageKey];
+      if (METRIC_KEYS.indexOf(choice) >= 0 && metrics[choice] !== true) {
+        settings.pageStats[pageKey] = PAGE_STAT_DEFAULTS[pageKey];
+      }
+    });
     renderStats();
     queueSettingsSave();
   });

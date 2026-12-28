@@ -69,6 +69,7 @@ const DEFAULTS = {
   activeHoursGoal: 9,
   overviewRows: 'SLHAUF',
   metrics: undefined,
+  pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' },
 };
 
 function heartBody(points) {
@@ -185,13 +186,32 @@ test('settings: read and write share the gh.settings key', () => {
   }
 });
 
-test('settings: text size accepts only the four named sizes', () => {
+test('settings: text size accepts only the five named sizes', () => {
   assert.strictEqual(health.normalizeSettings({ textSize: 'compact' }).textSize, 'compact');
   assert.strictEqual(health.normalizeSettings({ textSize: 'large' }).textSize, 'large');
   assert.strictEqual(health.normalizeSettings({ textSize: 'xlarge' }).textSize, 'xlarge');
+  assert.strictEqual(health.normalizeSettings({ textSize: 'huge' }).textSize, 'huge');
   for (const textSize of ['Compact', 'big', '', 0, null, ['large'], {}]) {
     assert.strictEqual(health.normalizeSettings({ textSize }).textSize, 'regular');
   }
+});
+
+test('settings: each page headline stat validates on its own and packs to nibbles', () => {
+  assert.deepStrictEqual(health.normalizeSettings({}).pageStats,
+    { today: 'steps', sleep: 'sleep', heart: 'bpm' });
+  assert.deepStrictEqual(health.normalizeSettings({
+    pageStats: { today: 'calories', sleep: 'efficiency', heart: 'vo2_max' },
+  }).pageStats, { today: 'calories', sleep: 'efficiency', heart: 'vo2_max' });
+  assert.deepStrictEqual(health.normalizeSettings({
+    pageStats: { today: 'bogus', sleep: 'spo2', heart: 7 },
+  }).pageStats, { today: 'steps', sleep: 'spo2', heart: 'bpm' });
+  assert.deepStrictEqual(health.normalizeSettings({ pageStats: 'steps' }).pageStats,
+    { today: 'steps', sleep: 'sleep', heart: 'bpm' });
+  assert.strictEqual(health.pageStatsValue({}), 0);
+  assert.strictEqual(health.pageStatsValue({ today: 'calories', sleep: 'efficiency', heart: 'hrv' }),
+    4 | (1 << 4) | (2 << 8));
+  assert.strictEqual(health.pageStatsValue({ today: 'nope', sleep: 'spo2', heart: 'weight' }),
+    0 | (4 << 4) | (3 << 8));
 });
 
 test('settings: font accepts only the three named families', () => {

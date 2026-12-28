@@ -93,6 +93,7 @@ static Summary base_record(void) {
   strcpy(record.battery_name, "Watch");
   strcpy(record.overview_rows, "SLHAUF");
   strcpy(record.page_order, CAP_PAGE_ORDER);
+  record.page_stats = 0;
   return record;
 }
 
@@ -115,14 +116,14 @@ static const struct {
     E(battery_name) E(battery_status) E(overview_rows) E(page_order) E(heart_series)
     E(enabled_mask) E(sleep_efficiency) E(active_hours) E(active_hours_goal)
     E(flags) E(theme) E(text_size) E(font) E(accent) E(swipe) E(tap) E(units)
-    E(battery_level) E(version)
+    E(battery_level) E(page_stats) E(version)
 };
 #undef E
 
 static void check_fields_cover_summary(void) {
   const size_t expected = sizeof(EXPECTED) / sizeof(EXPECTED[0]);
   const size_t listed = sizeof(FIELDS) / sizeof(FIELDS[0]);
-  CHECK(expected == 49);
+  CHECK(expected == 50);
   CHECK(listed == expected);
   for (size_t i = 0; i < listed; i++) {
     bool found = false;
@@ -397,18 +398,22 @@ static void check_sanitize(void) {
 #if CAP_LOOK
   record = base_record();
   record.theme = 2;
-  record.text_size = 3;
+  record.text_size = 4;
   record.font = 2;
   record.accent = 5;
+  record.page_stats = 0x456;
   storage_sanitize(&record);
-  CHECK(record.theme == 2 && record.text_size == 3 && record.font == 2 && record.accent == 5);
+  CHECK(record.theme == 2 && record.text_size == 4 && record.font == 2 && record.accent == 5);
+  CHECK(record.page_stats == 0x456);
   record = base_record();
   record.theme = 9;
   record.text_size = 9;
   record.font = 9;
   record.accent = 9;
+  record.page_stats = 0xF659;
   storage_sanitize(&record);
   CHECK(record.theme == 0 && record.text_size == 1 && record.font == 1 && record.accent == 0);
+  CHECK(record.page_stats == 0x050);
 #else
   // Aplite has no look settings: every stored choice reads back as the defaults.
   record = base_record();
@@ -416,8 +421,10 @@ static void check_sanitize(void) {
   record.text_size = 2;
   record.font = 2;
   record.accent = 5;
+  record.page_stats = 0x321;
   storage_sanitize(&record);
   CHECK(record.theme == 0 && record.text_size == 1 && record.font == 1 && record.accent == 0);
+  CHECK(record.page_stats == 0);
 #endif
 
   record = base_record();

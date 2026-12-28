@@ -247,6 +247,9 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   // Look/overview values are normalized below and compared with this snapshot, so a message
   // that only restates them (or that Aplite resets in sanitize) does not rewrite storage.
   uint8_t look_before[4];  // theme, accent, text size, font
+#if CAP_LOOK
+  uint16_t page_stats_before = s_summary.page_stats;
+#endif
   char overview_before[sizeof(s_summary.overview_rows)];
   look_before[0] = s_summary.theme;
   look_before[1] = s_summary.accent;
@@ -305,7 +308,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
       touched = true;
     }
   }
-  READ_FIELD(iter, MESSAGE_KEY_TextSize, 0, 3, false, s_summary.text_size);
+  READ_FIELD(iter, MESSAGE_KEY_TextSize, 0, 4, false, s_summary.text_size);
   READ_FIELD(iter, MESSAGE_KEY_Font, 0, 2, false, s_summary.font);
   // Only a real 1..24 is a goal; a value outside it falls back to the default, as storage does.
   if (read_number(iter, MESSAGE_KEY_ActiveHoursGoal, 1, LIMIT_ACTIVE_HOURS, false, &value)) {
@@ -397,6 +400,10 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
         touched = true;
       }
     }
+#if CAP_LOOK
+    read_field(iter, MESSAGE_KEY_PageStats, 0, 0x0FFF, false,
+             (uint8_t *)&s_summary.page_stats, 2);
+#endif
     const struct { uint32_t key; int32_t high; uint8_t off; } look[] = {
       {MESSAGE_KEY_Theme, 2, offsetof(Summary, theme)},
       {MESSAGE_KEY_Accent, 5, offsetof(Summary, accent)},
@@ -412,6 +419,9 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   if (!touched &&
       (s_summary.theme != look_before[0] || s_summary.accent != look_before[1] ||
        s_summary.text_size != look_before[2] || s_summary.font != look_before[3] ||
+#if CAP_LOOK
+       s_summary.page_stats != page_stats_before ||
+#endif
        overview_changed(overview_before, s_summary.overview_rows))) {
     touched = true;
   }

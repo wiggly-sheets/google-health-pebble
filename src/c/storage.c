@@ -72,6 +72,7 @@ static const FieldSpan FIELDS[] = {
     F(tap)
     F(units)
     F(battery_level)
+    F(page_stats)
     F(version)
 };
 
@@ -217,12 +218,19 @@ void storage_sanitize(Summary *record) {
   }
 #if CAP_LOOK
   if (record->theme > 2) record->theme = 0;
-  if (record->text_size > 3) record->text_size = 1;
+  if (record->text_size > 4) record->text_size = 1;
+#if CAP_LOOK
+  record->page_stats &= 0x0FFFu;
+  if ((record->page_stats & 0x000Fu) > 6) record->page_stats &= (uint16_t)~0x000Fu;
+  if (((record->page_stats >> 4) & 0x0Fu) > 5) record->page_stats &= (uint16_t)~0x00F0u;
+  if (((record->page_stats >> 8) & 0x0Fu) > 4) record->page_stats &= (uint16_t)~0x0F00u;
+#endif
   if (record->font > 2) record->font = 1;
   if (record->accent > 5) record->accent = 0;
 #else
   record->theme = 0;
   record->text_size = 1;
+  record->page_stats = 0;
   record->font = 1;
   record->accent = 0;
 #endif

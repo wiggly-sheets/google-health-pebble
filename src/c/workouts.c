@@ -157,11 +157,23 @@ void workouts_draw(GContext *ctx, Layout layout) {
   for (uint8_t i = 0; i < count; i++) total += session_minutes(workout_record(i));
 
   char line[32];
+#if CAP_LOOK
+  int text_w = w - (layout.big ? 14 : 10);
+#endif
   if (!count) {
-    text_box(ctx, "No workouts", body_font(layout.big, layout.tight),
+    const char *none = "No workouts";
+    const char *span = "in the last 7 days";
+#if CAP_LOOK
+    text_box(ctx, none, ui_fit_body_font(none, layout.big, layout.tight, text_w, layout.line_body + 6),
              GRect(x, y + inner.size.h / 4, w, layout.line_body + 6), ui_ink());
-    text_box(ctx, "in the last 7 days", small,
+    text_box(ctx, span, ui_fit_small_font(span, layout.big, text_w, layout.line_small),
              GRect(x, y + inner.size.h / 4 + layout.line_body + 8, w, layout.line_small), ui_muted());
+#else
+    text_box(ctx, none, body_font(layout.big, layout.tight),
+             GRect(x, y + inner.size.h / 4, w, layout.line_body + 6), ui_ink());
+    text_box(ctx, span, small,
+             GRect(x, y + inner.size.h / 4 + layout.line_body + 8, w, layout.line_small), ui_muted());
+#endif
     if (ui_status_is_alert()) {
       int hint_top = inner.origin.y + inner.size.h - layout.line_small;
       text_box(ctx, ui_status_line_text(layout), small,
@@ -183,14 +195,24 @@ void workouts_draw(GContext *ctx, Layout layout) {
   char length[12];
   session_length(session_minutes(latest), length, sizeof(length));
   snprintf(line, sizeof(line), "%s %s", session_name(latest), length);
+#if CAP_LOOK
+  text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
+           GRect(x, y, w, layout.line_small), ui_ink());
+#else
   text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_ink());
+#endif
   y += layout.line_small + 2;
 
   if (session_metres(latest) > 0) {
     char distance[16];
     format_distance(distance, sizeof(distance), session_metres(latest), true);
     snprintf(line, sizeof(line), "%s \xC2\xB7 %d kcal", distance, session_calories(latest));
+#if CAP_LOOK
+    text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
+             GRect(x, y, w, layout.line_small), ui_muted());
+#else
     text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_muted());
+#endif
     y += layout.line_small;
   }
 

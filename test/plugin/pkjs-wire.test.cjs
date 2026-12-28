@@ -326,9 +326,10 @@ test('pkjs: settings ride with every payload', () => {
   h.store.set(SETTINGS_KEY, JSON.stringify(settings({
     pages: ['heart', 'sleep', 'today', 'overview'],
     dots: false, time: true, battery: false,
-    theme: 'light', accent: 'blue', textSize: 'xlarge', font: 'roboto',
+    theme: 'light', accent: 'blue', textSize: 'huge', font: 'roboto',
     swipe: 'both', tap: 'off', units: 'imperial',
     metrics: { distance: true, spo2: true },
+    pageStats: { today: 'calories', sleep: 'efficiency', heart: 'hrv' },
   })));
   h.start().data({ updated_at: { timestamp: { value: 10 } }, status: { shortText: { text: 'ok' } } });
   const payload = h.lastSent();
@@ -337,7 +338,8 @@ test('pkjs: settings ride with every payload', () => {
   assert.strictEqual(payload.OverviewRows, 'SLHAUF');
   assert.strictEqual(payload.Theme, 2);
   assert.strictEqual(payload.Accent, 4);
-  assert.strictEqual(payload.TextSize, 3);
+  assert.strictEqual(payload.TextSize, 4);
+  assert.strictEqual(payload.PageStats, 4 | (1 << 4) | (2 << 8));
   assert.strictEqual(payload.Font, 2);
   assert.strictEqual(payload.Swipe, 2);
   assert.strictEqual(payload.Tap, 2);
@@ -1565,7 +1567,7 @@ test('pkjs-wire: C defaults agree with the JS literals', () => {
   assert.strictEqual(num('STORE_DEFAULT_FLAGS', storageH), 15);
   assert.strictEqual(str('STORE_DEFAULT_OVERVIEW', storageH), 'SLHAUF');
   assert.strictEqual(num('STORE_DEFAULT_ACTIVE_HOURS_GOAL', storageH), 9);
-  assert.strictEqual(num('STORE_VERSION', storageH), 17);
+  assert.strictEqual(num('STORE_VERSION', storageH), 18);
   assert.strictEqual(num('WORKOUT_MAX', storageH), 240);
   assert.strictEqual(num('WORKOUT_DAYS', storageH), 7);
   assert.strictEqual(num('WORKOUT_RECORD_BYTES', storageH), 10);
@@ -1607,13 +1609,13 @@ test('enums: plugin index arrays match the C meaning order', () => {
   assert.deepStrictEqual(grab('ACCENTS'), ['auto', 'white', 'green', 'orange', 'blue', 'pink']);
   assert.deepStrictEqual(grab('SWIPES'), ['horizontal', 'vertical', 'both']);
   assert.deepStrictEqual(grab('TAPS'), ['bottom', 'anywhere', 'off']);
-  assert.deepStrictEqual(grab('TEXTS'), ['compact', 'regular', 'large', 'xlarge']);
+  assert.deepStrictEqual(grab('TEXTS'), ['compact', 'regular', 'large', 'xlarge', 'huge']);
   assert.deepStrictEqual(grab('FONTS'), ['leco', 'bitham', 'roboto']);
   assert.deepStrictEqual(grab('UNITS'), ['auto', 'metric', 'imperial']);
   const storageH = fs.readFileSync(path.join(__dirname, '../../src/c/storage.h'), 'utf8');
   for (const token of [
     '0 auto, 1 dark, 2 light',
-    '0 compact, 1 regular, 2 large, 3 extra large',
+    '0 compact, 1 regular, 2 large, 3 extra large, 4 huge',
     '0 LECO, 1 Bitham, 2 Roboto',
     '0 auto, 1 white, 2 green, 3 orange, 4 blue, 5 pink',
     '0 horizontal, 1 vertical, 2 both',
@@ -1676,6 +1678,7 @@ test('pkjs: bare settings payload carries the C defaults', () => {
   assert.strictEqual(sent.Units, 0);
   assert.strictEqual(sent.Flags, 15);
   assert.strictEqual(sent.PageOrder, 'OTSHBW');
+  assert.strictEqual(sent.PageStats, 0);
 });
 
 test('pkjs: C dispatch binds enum indices to their meanings', () => {

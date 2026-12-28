@@ -122,11 +122,14 @@ Rules:
   (opening after the window push hangs on Aplite). Other watches ask for a 1024-byte inbox
   and 128-byte outbox; Aplite asks for 256 bytes inbox and 128 bytes outbox (the SDK guarantees a 124-byte inbox
   and 636-byte outbox; the watch sends only one-int flags, so 128 suffice), and PKJS splits Aplite payloads into quarters plus the `WatchBlob` as
-  its own message (a plugin test asserts every part fits 256 bytes). The open result is checked and an `inbox_dropped` handler marks the status so a too-big update never fails silently. The worst single payload (52 declared keys; ~50 in
-  the worst inbound message, plus a 236-byte `WatchBlob`) is ~910 bytes on the error-replay
-  path (~863 bytes on the data path), inside the 1024 ask.
+  its own message (a plugin test asserts every part fits 256 bytes). The open result is checked and an `inbox_dropped` handler marks the status so a too-big update never fails silently. The worst single payload (53 declared keys; ~51 in
+  the worst inbound message, plus a 236-byte `WatchBlob`) is about 920 bytes on the error-replay
+  path (about 875 bytes on the data path), inside the 1024 ask.
 - `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Aplite compiles the Battery page out, so `B` is dropped for it. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation.
+- `TextSize` is 0 Compact through 4 Huge. `PageStats` packs the three per-page main-stat
+  choices into three nibbles (Today bits 0-3, Sleep bits 4-7, Heart bits 8-11; defaults all 0).
+  Aplite ignores `PageStats` and resets it to 0.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
   `settings.readonly` scope reaches the watch.
@@ -136,7 +139,7 @@ Rules:
 ## Storage on the watch
 
 `src/c/storage.h` defines one `Summary` struct: the readings, the source names, the 24-hour
-heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 17. The workout
+heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 18. The workout
 records live in their own key `0x5757` as a byte array, so watches that never show one pay no
 RAM for it in the summary record.
 
@@ -167,9 +170,9 @@ RAM for it in the summary record.
   per day for seven days (steps and active minutes as LE16, average heart rate, one pad byte), then a trailing CRC16-CCITT (2 bytes, little-endian) over every preceding byte. `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
-  fixed appearance, no Battery page, no sliding page transitions and no heartbeat
-  animation; Overview rows, the session browser and the weekly forecast fit beside the
-  rest (LTO on Aplite made the room).
+  fixed appearance, no Battery page, no sliding page transitions, no heartbeat animation, and
+  no Huge tier or per-page main-stat choice; Overview rows, the session browser and the weekly
+  forecast fit beside the rest (LTO on Aplite made the room).
   The
   Workouts page and its data stay. Every other platform has the full set. The settings page
   reads the watch model from the status reply and hides the controls that model cannot use.

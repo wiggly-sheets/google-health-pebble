@@ -113,6 +113,77 @@ test('config: the metric bits match the plugin as well as PKJS', () => {
   assert.deepStrictEqual(arrayIn(SCRIPT, 'METRIC_KEYS'), arrayIn(PLUGIN, 'METRIC_KEYS'));
 });
 
+function objectIn(source, name) {
+  const start = source.indexOf('var ' + name + ' = ');
+  assert.ok(start >= 0, name + ' is missing');
+  const open = source.indexOf('{', start);
+  let depth = 0;
+  let quote = '';
+  let end = -1;
+  for (let i = open; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  assert.ok(end > open, name + ' is malformed');
+  return new Function('return ' + source.slice(open, end))();
+}
+
+test('config: per-page main stat options agree across config, PKJS and plugin', () => {
+  const configStats = objectIn(SCRIPT, 'PAGE_STATS');
+  const defaults = objectIn(SCRIPT, 'PAGE_STAT_DEFAULTS');
+  assert.deepStrictEqual(configStats, objectIn(PKJS, 'PAGE_STATS'));
+  assert.deepStrictEqual(configStats, objectIn(PLUGIN, 'PAGE_STATS'));
+  assert.deepStrictEqual(defaults, objectIn(PKJS, 'PAGE_STAT_DEFAULTS'));
+  assert.deepStrictEqual(defaults, objectIn(PLUGIN, 'PAGE_STAT_DEFAULTS'));
+  assert.deepStrictEqual(arrayIn(SCRIPT, 'PAGE_STAT_KEYS'), arrayIn(PKJS, 'PAGE_STAT_KEYS'));
+  assert.deepStrictEqual(arrayIn(SCRIPT, 'TEXTS'), arrayIn(PKJS, 'TEXTS'));
+  for (const page of Object.keys(configStats)) {
+    assert.ok(configStats[page].includes(defaults[page]), page + ' default is selectable');
+    assert.strictEqual(new Set(configStats[page]).size, configStats[page].length,
+      page + ' options are distinct');
+  }
+});
+
+test('config: an invalid main stat falls back on its own', () => {
+  const prelude = 'var PAGE_STAT_KEYS = ' + JSON.stringify(arrayIn(SCRIPT, 'PAGE_STAT_KEYS')) + ';\n' +
+    'var PAGE_STAT_DEFAULTS = ' + JSON.stringify(objectIn(SCRIPT, 'PAGE_STAT_DEFAULTS')) + ';\n' +
+    'var PAGE_STATS = ' + JSON.stringify(objectIn(SCRIPT, 'PAGE_STATS')) + ';\n';
+  const { normalisePageStats } = loadWith(prelude, 'normalisePageStats');
+  const defaults = objectIn(SCRIPT, 'PAGE_STAT_DEFAULTS');
+  assert.deepStrictEqual(normalisePageStats(undefined), defaults);
+  assert.deepStrictEqual(normalisePageStats({ today: 'calories', sleep: 'skin_temp', heart: 'vo2_max' }),
+    { today: 'calories', sleep: 'skin_temp', heart: 'vo2_max' });
+  assert.deepStrictEqual(normalisePageStats({ today: 'bogus', sleep: 'spo2', heart: 7 }),
+    { today: 'steps', sleep: 'spo2', heart: 'bpm' });
+  assert.deepStrictEqual(normalisePageStats({ today: 'steps', sleep: 'efficiency', heart: 'hrv' }),
+    { today: 'steps', sleep: 'efficiency', heart: 'hrv' });
+});
+
+test('config: choosing a main stat enables its reading and unchecking resets it', () => {
+  const render = SCRIPT.match(/function renderStats\(\)\s*\{[\s\S]*?\n  \}/)[0];
+  assert.match(render, /statRow\.className = 'row look-only'/);
+  assert.match(render, /select\.id = group\.statId/);
+  assert.match(render, /select\.dataset\.pageStat = group\.page/);
+  assert.match(render, /PAGE_STATS\[group\.page\]/);
+  assert.match(render, /PAGE_STAT_LABELS\[value\]/);
+
+  const change = SCRIPT.match(/statsEl\.addEventListener\('change',[\s\S]*?\n  \}\);/)[0];
+  assert.match(change, /settings\.pageStats\[page\] = input\.value/);
+  assert.match(change, /METRIC_KEYS\.indexOf\(input\.value\) >= 0/);
+  assert.match(change, /settings\.metrics\[input\.value\] = true/);
+  assert.match(change, /settings\.pageStats\[pageKey\] = PAGE_STAT_DEFAULTS\[pageKey\]/);
+
+  const detected = SCRIPT.match(/useDetectedBtn\.addEventListener\('click',[\s\S]*?\n  \}\);/)[0];
+  assert.match(detected, /METRIC_KEYS\.indexOf\(choice\) >= 0 && metrics\[choice\] !== true/);
+});
+
 test('config: every select offers exactly the values the script knows', () => {
   const pairs = [
     ['theme', 'THEMES'],

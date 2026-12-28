@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 17
+#define STORE_VERSION 18
 
 // Accepted ranges for the numeric readings. health.c drops an AppMessage value outside its
 // range; storage_load() clamps a stored one into the same range, so both layers agree.
@@ -105,13 +105,14 @@ typedef struct {
   int8_t active_hours_goal;  // hours to reach, 9 by default
   uint8_t flags;       // bit 1 dots, bit 2 time, bit 4 battery, bit 8 heartbeat
   uint8_t theme;       // 0 auto, 1 dark, 2 light
-  uint8_t text_size;   // 0 compact, 1 regular, 2 large, 3 extra large
+  uint8_t text_size;  // 0 compact, 1 regular, 2 large, 3 extra large, 4 huge
   uint8_t font;        // 0 LECO, 1 Bitham, 2 Roboto
   uint8_t accent;      // 0 auto, 1 white, 2 green, 3 orange, 4 blue, 5 pink
   uint8_t swipe;       // 0 horizontal, 1 vertical, 2 both
   uint8_t tap;         // 0 bottom quarter, 1 anywhere, 2 off
   uint8_t units;       // 0 auto (system locale), 1 metric, 2 imperial
-  int8_t battery_level;  // percent, -1 when unknown
+  int8_t battery_level;
+  uint16_t page_stats;  // nibbles: Today choice bits 0-3, Sleep bits 4-7, Heart bits 8-11
   uint16_t checksum;   // integrity hash over every other field, written by storage_save()
   uint8_t version;
 } Summary;

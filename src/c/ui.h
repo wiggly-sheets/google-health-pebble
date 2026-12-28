@@ -21,6 +21,8 @@ typedef struct {
 void text_box(GContext *ctx, const char *text, GFont font, GRect box, GColor color);
 GFont small_font(bool big);
 GFont body_font(bool big, bool tight);
+GFont ui_fit_small_font(const char *text, bool big, int max_w, int height);
+GFont ui_fit_body_font(const char *text, bool big, bool tight, int max_w, int height);
 int header_h(Layout layout);
 void format_distance(char *out, size_t size, int metres, bool big);
 GColor accent_reading(void);

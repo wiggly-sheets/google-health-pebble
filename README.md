@@ -29,8 +29,8 @@ The settings page (Pebble app → Pebble Health Connect) controls:
 - **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle.
 - **Heartbeat animation** — on by default. Turn it off to keep the heart icon still.
 - **Units** — Auto (follows the phone's region), Metric, or Imperial. Distance, weight, and skin temperature convert; steps, sleep, and heart rate do not.
-- **Stats** — one checkbox per optional metric, grouped Today, Sleep, and Heart. On a new install the first successful refresh enables the metrics your account actually returned, plus any whose first fetch failed transiently or was refused (403) and is still pending; after that your choice is kept. *Use detected values* restores that detected set.
-- **Text size** — Compact fits more on screen (small watches), Regular is the default, Large and Extra large are easier to read and show less.
+- **Stats** — pick one main reading for Today, Sleep, and Heart from a fixed per-page list (default: Steps, Sleep length, Latest heart rate). Choosing an optional reading turns its checkbox on; unchecking the chosen reading returns that page to its default. The extra metrics stay on the checkboxes below each page. On a new install the first successful refresh enables the metrics your account actually returned, plus any whose first fetch failed transiently or was refused (403) and is still pending; after that your choice is kept. *Use detected values* restores that detected set.
+- **Text size** — Compact fits more on screen (small watches), Regular is the default, Large and Extra large are easier to read and show less. Huge is the largest: it keeps the page's main reading and one key line, hides the secondary stat grid, Sleep stages, the Heart graph, and the Today exercise strip, and limits Overview to three rows without its progress bar.
 - **Figure font** — Bitham (default), LECO, or Roboto for the big headline numbers. Text size controls body text; headline figures shrink only with Compact on Bitham and LECO (Roboto stays one size).
 - **Theme** — Auto (the dark look), Always dark, or Always light.
 - **Heart-rate accent** — colour of the heart BPM figure: Auto, white, green, orange, blue, or pink. Monochrome watches draw it as ink.
@@ -140,7 +140,7 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-389 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
+393 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, and token-expiry decisions against recorded fixtures. They never call the live API.
 
 ## Status
 

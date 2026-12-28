@@ -75,7 +75,7 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
    Aplite string omits `B`), or the whole order is
    silently rejected and the default is drawn instead.
 4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
-   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (17 today). The default order is `STORE_DEFAULT_ORDER` "OTSHBW" in `storage.h`. `caps.h` hardcodes the Aplite default as "OTSHW" (no Battery page): update that literal too when the page set changes, or the new page is missing from the Aplite default order.
+   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (18 today). The default order is `STORE_DEFAULT_ORDER` "OTSHBW" in `storage.h`. `caps.h` hardcodes the Aplite default as "OTSHW" (no Battery page): update that literal too when the page set changes, or the new page is missing from the Aplite default order.
 5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
    function, and the case in `draw_page_content()`. Bump `PAGE_COUNT` to the new page
    total. `PAGE_COUNT` is the maximum; `page_count()`
@@ -162,13 +162,21 @@ Pitfalls:
 - Large and Extra large text drop features per page, not in one fixed cross-page order: Overview gives
   up the progress bar, then truncates rows from the end; Today gives up the progress bar,
   then the goal line; the hourly graph lives only on Heart (`draw_heart()`), before a stat
-  is hidden behind +N anywhere.
+  is hidden behind +N anywhere. Huge is stricter: it keeps only the page's main reading and one
+  key line. Overview shows at most three rows and no progress bar; Today drops the progress bar,
+  goal line, exercise strip, and secondary grid; Sleep drops the stages bar and grid; Heart drops
+  the graph and grid. The per-page main reading lives in `Summary.page_stats` (three nibbles:
+  Today, Sleep, Heart; zero is the default Steps/Sleep/BPM). On Aplite appearance is fixed
+  regular, the main-stat picker and Huge are compiled out, and `page_stats` resets to zero.
+- Main-stat options live in `PAGE_STATS` in the plugin, PKJS, and config page, with a fixed
+  order per page; a selected optional metric is skipped from the secondary grid so it is not
+  drawn twice.
 - Render and check 144x168 (flint, aplite, basalt, diorite), 180x180 (chalk), 200x228 (emery) and
   260x260 (gabbro).
 
 ## Storage record
 
-`STORE_VERSION` is 17. `Summary` lives under key `0x4748`, is capped at 200 bytes by the
+`STORE_VERSION` is 18. `Summary` lives under key `0x4748`, is capped at 200 bytes by the
 `_Static_assert` in `src/c/storage.c`, and ends with `checksum` and `version`. Any change to
 the struct bumps `STORE_VERSION`, which discards old records instead of reading them. Persist
 ceilings: one value holds at most 256 bytes (`PERSIST_DATA_MAX_LENGTH`), and the store total is
@@ -186,6 +194,7 @@ table lists what must stay covered:
 | Battery | `battery_level`, `battery_status`, `battery_sync`, `battery_name` |
 | Layout | `page_order`, `overview_rows`, `heart_series`, `enabled_mask` |
 | Display | `flags`, `theme`, `accent`, `text_size`, `font`, `swipe`, `tap`, `units` |
+| Page stats | `page_stats` |
 | Provenance | `source`, `resting_source` |
 
 A field added to the struct but not to the table is stored but never validated, so a torn

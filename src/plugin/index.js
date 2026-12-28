@@ -45,7 +45,7 @@ var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
 var TAPS = ['bottom', 'anywhere', 'off'];
 var UNITS = ['auto', 'metric', 'imperial'];
-var TEXTS = ['compact', 'regular', 'large', 'xlarge'];
+var TEXTS = ['compact', 'regular', 'large', 'xlarge', 'huge'];
 var FONTS = ['leco', 'bitham', 'roboto'];
 var CONNECTIONS = ['managed', 'custom'];
 // gh.settings.metrics keys, in EnabledMask bit order. Everything else is always shown.
@@ -55,6 +55,13 @@ var METRIC_KEYS = [
   'resting_heart_rate', 'hrv', 'weight', 'vo2_max',
   'active_hours', 'exercise_days',
 ];
+var PAGE_STATS = {
+  today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
+  sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'],
+  heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max'],
+};
+var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
+var PAGE_STAT_KEYS = ['today', 'sleep', 'heart'];
 var DEVICE_MAX = 64;
 var DEVICE_DISPLAY_MAX = 20;
 var DEVICES_MAX = 32;
@@ -270,6 +277,22 @@ function overviewRowsText(raw) {
   return rows || OVERVIEW_ROWS;
 }
 
+function normalizePageStats(raw) {
+  var source = raw && typeof raw === 'object' ? raw : {};
+  var out = {};
+  PAGE_STAT_KEYS.forEach(function (key) {
+    out[key] = PAGE_STATS[key].indexOf(source[key]) >= 0 ? source[key] : PAGE_STAT_DEFAULTS[key];
+  });
+  return out;
+}
+
+function pageStatsValue(raw) {
+  var stats = normalizePageStats(raw);
+  return PAGE_STATS.today.indexOf(stats.today) |
+    (PAGE_STATS.sleep.indexOf(stats.sleep) << 4) |
+    (PAGE_STATS.heart.indexOf(stats.heart) << 8);
+}
+
 /** Every field falls back on its own, so one bad value never resets the rest. */
 function normalizeSettings(raw) {
   var source = raw && typeof raw === 'object' ? raw : {};
@@ -295,6 +318,7 @@ function normalizeSettings(raw) {
     overviewRows: overviewRowsText(source.overviewRows),
     hiddenPages: hiddenPageList(source.hiddenPages),
     metrics: normalizeMetrics(source.metrics),
+    pageStats: normalizePageStats(source.pageStats),
   };
 }
 
@@ -3278,6 +3302,9 @@ if (typeof module !== 'undefined' && module.exports) {
     unitsValue: unitsValue,
     METRIC_KEYS: METRIC_KEYS,
     normalizeMetrics: normalizeMetrics,
+    normalizePageStats: normalizePageStats,
+    pageStatsValue: pageStatsValue,
+    PAGE_STATS: PAGE_STATS,
     needsRefetch: needsRefetch,
     readDevices: readDevices,
     saveDevices: saveDevices,
