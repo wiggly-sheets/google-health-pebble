@@ -153,7 +153,6 @@ Version 1.2.2 is published on the RePebble store listing (app ID febd31ab5138472
 Known limits:
 
 - The Google app is now In production, unverified, for personal use. The 100-user cap and the "unverified app" warning remain, and a public listing still needs OAuth verification plus a CASA security assessment. Refresh tokens no longer expire after seven days.
-- A second Google account has not yet been used for the final sign-in test.
 - Battery needs the settings.readonly scope, so a user who connected before 1.0.0 must reconnect once; until then the Battery page shows a reconnect hint.
 - Aplite (classic Pebble) has one 24 KiB code+heap segment. It gets Overview rows, the session browser and the weekly forecast; the appearance settings, the Battery page and the heartbeat animation stay compiled out.
-- Touch gestures cannot be injected into the emulator, so they are verified by code inspection only. The settings WebView has not been run on a phone; its script and element IDs are statically checked.
+- Maintainer is awaiting a Pebble Round 2 to test both color and touch functionality on actual hardware. 
