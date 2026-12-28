@@ -20,6 +20,7 @@ var TOKEN_BUNDLE_PREFIX = 'gh.tokens.v1.';
 // Single keys of older versions. They are migrated into the current epoch's bundle once,
 // then removed; only the migration and the removal ever name them.
 var LEGACY_TOKEN_KEY = 'gh.accessToken';
+var LEGACY_RETIRED_KEY = 'gh.legacyRetired';
 var LEGACY_BROKER_KEY = 'gh.brokerRefresh';
 var LEGACY_EXPIRES_KEY = 'gh.expiresAt';
 var GOAL_KEY = 'gh.stepGoal';
@@ -681,7 +682,16 @@ async function removeTokenBundle(epoch) {
   try { await secureRemove(tokenKey(epoch)); return true; } catch (e) { return false; }
 }
 
+function legacyRetired() {
+  try { return localStorage.getItem(LEGACY_RETIRED_KEY) === '1'; } catch (e) { return false; }
+}
+
+function retireLegacyTokens() {
+  try { localStorage.setItem(LEGACY_RETIRED_KEY, '1'); } catch (e) {}
+}
+
 async function removeLegacyTokens() {
+  retireLegacyTokens();
   try { await secureRemove(LEGACY_BROKER_KEY); } catch (e) {}
   try { await secureRemove(LEGACY_TOKEN_KEY); } catch (e) {}
   try { localStorage.removeItem(LEGACY_EXPIRES_KEY); } catch (e) {}
@@ -703,7 +713,7 @@ async function readTokenBundle(epoch) {
     }
     // Partial stored bundle: fill the missing credential from the legacy keys once,
     // or it stays partial forever and sign-in dies at the first expiry.
-    if (accountEpoch() !== epoch) return stored;
+    if (accountEpoch() !== epoch || legacyRetired()) return stored;
     var legacyAccess = '';
     var legacyBroker = '';
     var accessOk2 = false;
@@ -731,7 +741,7 @@ async function readTokenBundle(epoch) {
       return merged;
     });
   }
-  if (accountEpoch() !== epoch) return stored;
+  if (accountEpoch() !== epoch || legacyRetired()) return stored;
   var legacy = emptyBundle();
   var accessOk = false;
   var brokerOk = false;
@@ -2846,6 +2856,7 @@ if (typeof Pebble !== 'undefined') {
               settingsRevBump();
             } catch (e) {}
             // Superseded epochs and legacy keys are best-effort cleanup once the new account is saved.
+            retireLegacyTokens();
             try {
               if (priorEpoch !== switchEpoch) {
                 await withBundleLock(priorEpoch, async function (owner) {
@@ -2853,14 +2864,16 @@ if (typeof Pebble !== 'undefined') {
                   if (owner && await lockStillHeld(priorEpoch, owner) && !bundleMoved(curPrior, priorBundle)) await removeTokenBundle(priorEpoch);
                 });
               }
+            } catch (e) {}
+            try {
               if (claimedEpoch !== switchEpoch) {
                 await withBundleLock(claimedEpoch, async function (owner) {
                   var curClaimed = await readStoredBundleRaw(claimedEpoch);
                   if (owner && await lockStillHeld(claimedEpoch, owner) && !bundleMoved(curClaimed, priorBundle)) await removeTokenBundle(claimedEpoch);
                 });
               }
-              await removeLegacyTokens();
             } catch (e) {}
+            try { await removeLegacyTokens(); } catch (e) {}
           });
         } catch (error) {
           // No epoch rewind: the prior account goes back under the epoch that is current, and
@@ -3037,6 +3050,7 @@ if (typeof Pebble !== 'undefined') {
               writeSettings(saved);
               settingsRevBump();
             } catch (e) {}
+            retireLegacyTokens();
             try {
               if (claimedEpoch !== customEpoch) {
                 await withBundleLock(claimedEpoch, async function (owner) {
@@ -3044,8 +3058,8 @@ if (typeof Pebble !== 'undefined') {
                   if (owner && await lockStillHeld(claimedEpoch, owner) && !bundleMoved(curCustom, existing)) await removeTokenBundle(claimedEpoch);
                 });
               }
-              await removeLegacyTokens();
             } catch (e) {}
+            try { await removeLegacyTokens(); } catch (e) {}
           });
         } catch (error) {
           // A failure after the new bundle landed (cleanup verify, storage timeout) must
@@ -3100,6 +3114,7 @@ if (typeof Pebble !== 'undefined') {
       }
 
       case 'disconnect': {
+        retireLegacyTokens();
         // Account-scoped state goes first, and neither step may silence the reply. The epoch
         // moves before the lock so an in-flight refresh aborts rather than signing back in.
         var bumpedFirst = bumpAccountEpoch();

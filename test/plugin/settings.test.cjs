@@ -3845,10 +3845,12 @@ test('settings: connect succeeds when old credential cleanup fails', async () =>
   seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1 }, oldEpoch);
   items.set('gh.accessToken', 'legacy');
   items.set('gh.brokerRefresh', 'legacy-broker');
+  const attempts = [];
   const storage = {
     async getItem(key) { return items.has(key) ? items.get(key) : null; },
     async setItem(key, value) { items.set(key, String(value)); },
     async removeItem(key) {
+      attempts.push(key);
       if (key === 'gh.accessToken' || key === 'gh.brokerRefresh' ||
           key === 'gh.tokens.v1.' + oldEpoch) {
         throw new Error('delete failed');
@@ -3861,7 +3863,70 @@ test('settings: connect succeeds when old credential cleanup fails', async () =>
     storage,
     refreshes: 0,
     oauth: {
-      authorize: async () => ({ access_token: 'new-token', broker_refresh: 'new-broker', expires_in: 3600 })
+      authorize: async () => ({ access_token: 'new-token', expires_in: 3600 })
+    }
+  };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config({ type: 'connect' }, (value) => { reply = value; });
+    assert.strictEqual(reply.connected, true);
+    assert.ok(!reply.error);
+    const epoch = health.accountEpoch();
+    const bundle = await health.readTokenBundle(epoch);
+    assert.strictEqual(bundle.accessToken, 'new-token');
+    assert.strictEqual(bundle.brokerRefresh, '');
+    assert.strictEqual(global.localStorage.getItem('gh.legacyRetired'), '1');
+    assert.ok(attempts.indexOf('gh.accessToken') >= 0);
+    assert.ok(attempts.indexOf('gh.brokerRefresh') >= 0);
+    assert.ok(attempts.indexOf('gh.tokens.v1.' + oldEpoch) >= 0);
+    items.delete('gh.tokens.v1.' + epoch);
+    const empty = await health.readTokenBundle(epoch);
+    assert.strictEqual(empty.accessToken, '');
+    assert.strictEqual(empty.brokerRefresh, '');
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: one cleanup failure still attempts the other cleanup targets', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.indexOf('/v4/users/me/identity') >= 0) return { ok: true, status: 200, json: async () => ({}) };
+    if (u.indexOf('openidconnect.googleapis.com') >= 0) {
+      return { ok: true, status: 200, json: async () => ({ email: 'new@example.com' }) };
+    }
+    return { ok: false, status: 0, json: async () => null };
+  };
+  const items = new Map();
+  health.bumpAccountEpoch();
+  const oldEpoch = health.accountEpoch();
+  seedTokens(items, { accessToken: 'old-token', brokerRefresh: 'old-broker', expiresAt: 1 }, oldEpoch);
+  items.set('gh.accessToken', 'legacy');
+  items.set('gh.brokerRefresh', 'legacy-broker');
+  const attempts = [];
+  let failPrior = false;
+  const storage = {
+    async getItem(key) {
+      if (failPrior && key === 'gh.tokens.v1.' + oldEpoch) throw new Error('read failed');
+      return items.has(key) ? items.get(key) : null;
+    },
+    async setItem(key, value) { items.set(key, String(value)); },
+    async removeItem(key) { attempts.push(key); items.delete(key); }
+  };
+  const handlers = {
+    items,
+    storage,
+    refreshes: 0,
+    oauth: {
+      authorize: async () => {
+        failPrior = true;
+        return { access_token: 'new-token', broker_refresh: 'new-broker', expires_in: 3600 };
+      }
     }
   };
   try {
@@ -3871,6 +3936,56 @@ test('settings: connect succeeds when old credential cleanup fails', async () =>
     assert.strictEqual(reply.connected, true);
     assert.ok(!reply.error);
     assert.strictEqual(storedTokens(items).accessToken, 'new-token');
+    assert.ok(attempts.indexOf('gh.accessToken') >= 0);
+    assert.ok(attempts.indexOf('gh.brokerRefresh') >= 0);
+    assert.ok(!items.has('gh.accessToken'));
+    assert.ok(!items.has('gh.brokerRefresh'));
+  } finally {
+    global.fetch = realFetch;
+    delete global.Pebble;
+    delete global.localStorage;
+  }
+});
+
+test('settings: custom connect succeeds when cleanup fails', async () => {
+  global.localStorage = fakeStorage();
+  const realFetch = global.fetch;
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.indexOf('/v4/users/me/identity') >= 0) return { ok: true, status: 200, json: async () => ({}) };
+    if (u.indexOf('oauth2.googleapis.com/token') >= 0) {
+      return { ok: true, status: 200, json: async () => ({ access_token: 'custom-token', expires_in: 3600 }) };
+    }
+    if (u.indexOf('openidconnect.googleapis.com') >= 0) {
+      return { ok: true, status: 200, json: async () => ({ email: 'new@example.com' }) };
+    }
+    return { ok: false, status: 0, json: async () => null };
+  };
+  const items = new Map();
+  const attempts = [];
+  const storage = {
+    async getItem(key) { return items.has(key) ? items.get(key) : null; },
+    async setItem(key, value) { items.set(key, String(value)); },
+    async removeItem(key) {
+      attempts.push(key);
+      if (key.indexOf('gh.tokens.v1.') === 0 && !/\.lock$/.test(key)) throw new Error('delete failed');
+      items.delete(key);
+    }
+  };
+  const handlers = { items, storage, refreshes: 0 };
+  try {
+    loadPlugin(handlers);
+    let reply = null;
+    await handlers.config(
+      { type: 'connectCustom', clientId: 'cid', clientSecret: 'secret', refreshToken: 'refresh-token' },
+      (value) => { reply = value; });
+    assert.strictEqual(reply.connected, true);
+    assert.ok(!reply.error);
+    const bundle = await health.readTokenBundle(health.accountEpoch());
+    assert.strictEqual(bundle.accessToken, 'custom-token');
+    assert.strictEqual(bundle.customRefreshToken, 'refresh-token');
+    assert.ok(attempts.indexOf('gh.accessToken') >= 0);
+    assert.ok(attempts.indexOf('gh.brokerRefresh') >= 0);
   } finally {
     global.fetch = realFetch;
     delete global.Pebble;
