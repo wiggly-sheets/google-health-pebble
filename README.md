@@ -144,11 +144,11 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-407 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, token-expiry decisions, and sign-in error handling against recorded fixtures. They never call the live API.
+413 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, token-expiry decisions, and sign-in error handling against recorded fixtures. They never call the live API.
 
 ## Status
 
-Version 1.2.2 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
+Version 1.2.3 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
 
 Known limits:
 

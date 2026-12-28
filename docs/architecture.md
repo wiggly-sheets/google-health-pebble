@@ -205,36 +205,57 @@ Consequences:
 ## Status and error mapping
 
 `apiRequest()` never rejects; it returns `{ok, status, json}` with status 0 when `fetch`
-threw. `errorCodeFor()` maps 401 to `AUTH_REQUIRED`, 429 to `RATE_LIMITED`, 0 to `OFFLINE`,
-`PERMISSION_DENIED` passes through unchanged, and anything else to `UNKNOWN`.
+threw. A 400 or 403 response body is inspected for Google error reasons: missing Health scope
+(`ACCESS_TOKEN_SCOPE_INSUFFICIENT`) becomes `SCOPE_INSUFFICIENT`, a disabled API
+(`SERVICE_DISABLED`) becomes `SERVICE_DISABLED`, and an unlinked account (`ACCOUNT_NOT_LINKED`)
+becomes `NOT_LINKED`; other bodies keep the status-only shape. `errorCodeFor()` maps 401 to
+`AUTH_REQUIRED`, 429 to `RATE_LIMITED`, 0 to `OFFLINE`, `PERMISSION_DENIED` passes through
+unchanged, and anything else to `UNKNOWN`. Requests use a 12 s API timeout, 2 s error-body
+timeout, and 15 s refresh timeout so they stay inside the host's 20 s source/action limit when
+timers exist; the plugin engine on devices has no timers, so the host's own limits (20 s
+source/action, 5 min config) still bound calls there.
 
 `ensureAccessToken()` keeps a session alive without a new sign-in. A transient refresh failure
 (network error, timeout, malformed broker response, or an incomplete custom token response)
 leaves the stored bundle in place. Only `REFRESH_REVOKED` or a 400/401 from the custom token
-endpoint clears the bundle. When a summary request still fails on a rejected access token,
-`loadSummaryWithRefresh()` forces one refresh and retries; it reports `OFFLINE` while usable
-credentials remain, so a temporary fault never asks the user to sign in again. `statusReply()`
-refreshes an expiring refreshable session and reports `connected` when the bundle holds an
-access token, broker refresh token, or custom refresh token, and returns a `refreshable` flag.
-Settings shows `Connected` for a refreshable session until the credentials are actually gone or
-revoked, not when the one-hour access token expires. An access-only session with no refresh
-credential still shows `Sign-in expired` after its access token expires.
+endpoint clears the bundle. When a response omits `expires_in`, the bundle gets a one-hour
+default TTL instead of expiring immediately. A partial stored bundle may fill one missing half
+from the legacy keys even after legacy retirement, but only when the stored half matches the
+matching legacy credential. Custom connect separates rejected credentials from transient
+network/5xx failures, restores the prior connection mode and state when a later step fails, and
+does not clear account state before a new bundle was written. When a summary request still fails
+on a rejected access token, `loadSummaryWithRefresh()` forces one refresh and retries; it
+reports `OFFLINE` while usable credentials remain, so a temporary fault never asks the user to
+sign in again. `statusReply()` refreshes an expiring refreshable session and reports `connected`
+when the bundle holds an access token, broker refresh token, or custom refresh token, and returns
+a `refreshable` flag. Settings shows `Connected` for a refreshable session until the credentials
+are actually gone or revoked, not when the one-hour access token expires. An access-only session
+with no refresh credential still shows `Sign-in expired` after its access token expires.
 
 In `loadSummary()`, five requests form the core summary: steps, active-zone minutes, sleep,
 heart rate, and resting heart rate. Active-zone minutes and resting heart rate are skipped when
-their metric toggle is off. A failure in a core request that ran marks the result stale (a 403 refusal does not). Any 401
-among them raises `AUTH_REQUIRED` for the whole request. If none of them answered, the request
-fails with that mapped code. A 403 is a refused metric, not an auth abort: on a core request it
-leaves the other core readings usable and its own metric unavailable. The remaining requests
-are optional: a failure there, including a 401, never marks the summary stale and never
-revokes the grant. The paired-devices request is optional too: a
-403 there means the `settings.readonly` scope was not granted, so the plugin sends the
-`Reconnect` status and the Battery page shows its hint, never a stale level.
+their metric toggle is off. A failure in a core request that ran marks the result stale (a plain
+403 refusal does not). Any 401 among them raises `AUTH_REQUIRED` for the whole request; a 403
+body with `ACCESS_TOKEN_SCOPE_INSUFFICIENT` also raises `AUTH_REQUIRED`, while
+`SERVICE_DISABLED` and `NOT_LINKED` surface their own code. If none of them answered, the
+request fails with that mapped code. A plain 403 is a refused metric, not an auth abort: on a
+core request it leaves the other core readings usable and its own metric unavailable. The
+remaining requests are optional: a failure there, including a 401, never marks the summary
+stale and never revokes the grant. The paired-devices request is optional too: a 403 there
+means the `settings.readonly` scope was not granted, so the plugin sends the `Reconnect` status
+and the Battery page shows its hint, never a stale level.
 
-PKJS maps the code to the watch vocabulary: `AUTH_REQUIRED` and `DISCONNECTED` become
-`auth`; a code matching `NETWORK`, `OFFLINE` or `CONNECTION` becomes `offline`; everything
-else, including `PERMISSION_DENIED` and `RATE_LIMITED`, becomes `error`.
-`PERMISSION_DENIED` gets a friendly allow-Internet detail, `AUTH_REQUIRED` gets 'Reconnect Google Health in Pebble app', other codes use the code as detail, and `PLUGIN_UNAVAILABLE` gets a readable detail line. `UNSUPPORTED` gets the same update-the-app detail, `DISCONNECTED` gets 'Connect Google Health in the Pebble app', and `TIMEOUT` gets 'Refresh timed out, try again'.
+PKJS maps the code to the watch vocabulary: `AUTH_REQUIRED`, `DISCONNECTED`,
+`NOT_LINKED` and `SCOPE_INSUFFICIENT` become `auth`; a code matching `NETWORK`, `OFFLINE` or
+`CONNECTION` becomes `offline`; everything else, including `PERMISSION_DENIED` and
+`RATE_LIMITED`, becomes `error`. `PERMISSION_DENIED` gets a friendly allow-Internet detail,
+`AUTH_REQUIRED` gets 'Reconnect Google Health in Pebble app', `NOT_LINKED` gets 'Set up Google
+Health, then connect', `SCOPE_INSUFFICIENT` gets 'Reconnect to allow all Health data',
+`SERVICE_DISABLED` gets 'Google Health is unavailable', other codes use the code as detail, and
+`PLUGIN_UNAVAILABLE` gets a readable detail line. `UNSUPPORTED` gets the same update-the-app
+detail, `DISCONNECTED` gets 'Connect Google Health in the Pebble app', and `TIMEOUT` gets
+'Refresh timed out, try again'. PKJS waits 25 s for a refresh action, just above the host's 20 s
+limit.
 
 The watch then derives its own status: a phone-sent `auth`, `offline`, `stale` or `error`
 status wins outright (a partial core fetch is stale even with a fresh timestamp); otherwise
