@@ -1204,6 +1204,7 @@
       host.textContent = '';
       var statRow = document.createElement('div');
       statRow.className = 'row look-only';
+      statRow.hidden = platform === 'aplite';
       var statLabel = document.createElement('label');
       statLabel.setAttribute('for', group.statId);
       statLabel.textContent = 'Main stat';

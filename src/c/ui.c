@@ -774,20 +774,20 @@ static int grid_need_rows(int count) {
 
 #if CAP_LOOK
 static int draw_labeled_hero(GContext *ctx, Layout layout, int x, int y, int w,
-                             const char *label, const char *value) {
+                             const char *label, const char *value, int bottom) {
   int max_w = w - (show_dots() ? (layout.big ? 14 : 10) : 0);
+  int avail = bottom - y;
   GFont label_font = small_font(layout.big);
-  if (measure_text(label, label_font, layout.line_small).w > max_w) {
+  int label_h = layout.line_small;
+  if (measure_text(label, label_font, label_h).w > max_w) {
     label_font = fonts_get_system_font(FONT_KEY_GOTHIC_24);
   }
-  if (measure_text(label, label_font, layout.line_small).w > max_w) {
+  if (measure_text(label, label_font, label_h).w > max_w) {
     label_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
   }
-  if (measure_text(label, label_font, layout.line_small).w > max_w) {
+  if (measure_text(label, label_font, label_h).w > max_w) {
     label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
   }
-  text_box(ctx, label, label_font, GRect(x, y, w, layout.line_small), s_muted);
-  y += layout.line_small;
   Figure figure = duration_figure(layout.big);
   if (measure_text(value, figure.font, figure.height).w > max_w) {
     figure.font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
@@ -797,6 +797,34 @@ static int draw_labeled_hero(GContext *ctx, Layout layout, int x, int y, int w,
     figure.font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
     figure.height = 24;
   }
+  // Tight screens with an alert footer get compact type rather than overlapping text.
+  if (label_h + figure.height > avail) {
+    label_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+    label_h = 22;
+    figure.font = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+    figure.height = layout.tight ? 26 : 28;
+    if (measure_text(label, label_font, label_h).w > max_w) {
+      label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+      label_h = 16;
+    }
+    if (measure_text(value, figure.font, figure.height).w > max_w) {
+      figure.font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+      figure.height = 24;
+    }
+    if (measure_text(value, figure.font, figure.height).w > max_w) {
+      figure.font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+      figure.height = 22;
+    }
+  }
+  if (label_h + figure.height > avail) {
+    label_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+    label_h = 16;
+    figure.font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+    figure.height = 22;
+  }
+  if (label_h + figure.height > avail) return y;
+  text_box(ctx, label, label_font, GRect(x, y, w, label_h), s_muted);
+  y += label_h;
   text_box(ctx, value, figure.font, GRect(x, y, w, figure.height), s_ink);
   return y + figure.height;
 }
@@ -1602,12 +1630,20 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
         snprintf(value, sizeof(value), "--");
       }
     }
-    y = draw_labeled_hero(ctx, layout, x, y, w, label, value);
     char footer_probe[64];
     int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
     int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
+    y = draw_labeled_hero(ctx, layout, x, y, w, label, value, bottom);
     MetricCell *branch_cells = s_cells();
     int branch_count = today_cells(branch_cells, layout.big CELLS_SKIP_CALL(skip));
+    int need_rows = grid_need_rows(branch_count);
+    const int row_min = (CAP_LOOK && s_text == 4) ? 34 : (CAP_LOOK && s_text == 3) ? 28 : 16;
+    int strip_h = layout.big ? 28 : 22;
+    if (s_text != 4 && metric_on(METRIC_EXERCISE_DAYS) && summary->exercise_days >= 0 &&
+        bottom - y - (strip_h + 2) >= need_rows * row_min) {
+      draw_exercise_strip(ctx, layout, x, w, bottom - strip_h);
+      bottom -= strip_h + 2;
+    }
     draw_grid(ctx, layout, x, w, y, bottom, branch_cells, branch_count);
     draw_footer(ctx, layout, true, footer_lines == 1 ? footer_probe : NULL);
     return;
@@ -1830,7 +1866,7 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
         snprintf(value, sizeof(value), "%s%s", number, suffix);
       } else snprintf(value, sizeof(value), "--");
     }
-    y = draw_labeled_hero(ctx, layout, x, y, w, label, value);
+    y = draw_labeled_hero(ctx, layout, x, y, w, label, value, bottom);
     char sub[48];
     if (choice == 1) snprintf(sub, sizeof(sub), "%s sleep", duration);
     else if (summary->sleep_efficiency >= 0)
@@ -1850,6 +1886,9 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
         y + layout.line_small <= bottom) {
       text_box(ctx, sub, sub_font, GRect(x, y, w, layout.line_small), s_muted);
       y += layout.line_small;
+    }
+    if (metric_on(METRIC_SLEEP_STAGES) && !(CAP_LOOK && s_text == 4)) {
+      y = draw_sleep_stages(ctx, layout, x, w, y, bottom);
     }
     MetricCell *branch_cells = s_cells();
     int branch_count = sleep_cells(branch_cells, layout.big CELLS_SKIP_CALL(skip));
@@ -2080,11 +2119,22 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
   int x = inner.origin.x;
   int w = inner.size.w;
   int y = inner.origin.y + header_h(layout) + inner.size.h / 16;
+  HealthStatus status = health_status();
+  bool split_sources = summary->source[0] && summary->resting_source[0] &&
+                       strcmp(summary->source, summary->resting_source) != 0;
+  bool updating = health_is_updating();
 #if CAP_LOOK
   int text_w = w - (show_dots() ? (layout.big ? 14 : 10) : 0);
   int choice = heart_headline();
   int skip = heart_stat_metric(choice);
+  // Huge keeps one provenance line; the second device name is not worth the overlap.
+  if (s_text == 4) split_sources = false;
+#endif
+  int provenance_lines = (!status_is_alert() && !updating && split_sources) ? 2 : 1;
+  int provenance_h = layout.line_small * provenance_lines;
+  int grid_bottom = inner.origin.y + inner.size.h - provenance_h;
 
+#if CAP_LOOK
   if (choice != 0) {
     char label[24];
     char value[24];
@@ -2113,26 +2163,32 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
         snprintf(value, sizeof(value), "--");
       }
     }
-    y = draw_labeled_hero(ctx, layout, x, y, w, label, value);
-    char updated[32];
-    format_updated_ex(updated, sizeof(updated), false);
-    GFont line_font = small_font(layout.big);
-    const char *stamp = updated;
-    char tagged[48];
-    if (health_status() == HEALTH_STALE) {
-      snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated);
-      if (measure_text(tagged, line_font, layout.line_small).w > text_w) {
-        snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated + 8);
-      }
-      stamp = tagged;
-    }
+    y = draw_labeled_hero(ctx, layout, x, y, w, label, value, grid_bottom);
 #if CAP_LOOK
-    GFont stamp_font = ui_fit_small_font(stamp, layout.big, text_w, layout.line_small);
-#else
-    GFont stamp_font = line_font;
+    if (y + layout.line_small <= grid_bottom) {
 #endif
-    text_box(ctx, stamp, stamp_font, GRect(x, y, w, layout.line_small), s_muted);
-    y += layout.line_small;
+      char updated[32];
+      format_updated_ex(updated, sizeof(updated), false);
+      GFont line_font = small_font(layout.big);
+      const char *stamp = updated;
+      char tagged[48];
+      if (health_status() == HEALTH_STALE) {
+        snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated);
+        if (measure_text(tagged, line_font, layout.line_small).w > text_w) {
+          snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated + 8);
+        }
+        stamp = tagged;
+      }
+#if CAP_LOOK
+      GFont stamp_font = ui_fit_small_font(stamp, layout.big, text_w, layout.line_small);
+#else
+      GFont stamp_font = line_font;
+#endif
+      text_box(ctx, stamp, stamp_font, GRect(x, y, w, layout.line_small), s_muted);
+      y += layout.line_small;
+#if CAP_LOOK
+    }
+#endif
   } else
 #endif
   if (summary->latest_heart_rate > 0) {
@@ -2189,54 +2245,59 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
     y += value.height;
 
     // The unit now rides with the figure, so this line carries when the reading arrived.
-    char updated[32];
-    format_updated_ex(updated, sizeof(updated), false);
-    GFont line_font = small_font(layout.big);
-    const char *stamp = updated;
-    char tagged[48];
-    if (health_status() == HEALTH_STALE) {
-      // A partial fetch keeps the old curve, so the fetch time alone would read as fresh.
-      snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated);
-      // Drop "Updated" before the tag: the tag is the part that carries the warning.
 #if CAP_LOOK
-      if (measure_text(tagged, line_font, layout.line_small).w > text_w) {
-#else
-      if (measure_text(tagged, line_font, layout.line_small).w > w) {
+    if (y + layout.line_small <= grid_bottom) {
 #endif
-        snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated + 8);
+      char updated[32];
+      format_updated_ex(updated, sizeof(updated), false);
+      GFont line_font = small_font(layout.big);
+      const char *stamp = updated;
+      char tagged[48];
+      if (health_status() == HEALTH_STALE) {
+        // A partial fetch keeps the old curve, so the fetch time alone would read as fresh.
+        snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated);
+        // Drop "Updated" before the tag: the tag is the part that carries the warning.
+#if CAP_LOOK
+        if (measure_text(tagged, line_font, layout.line_small).w > text_w) {
+#else
+        if (measure_text(tagged, line_font, layout.line_small).w > w) {
+#endif
+          snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated + 8);
+        }
+        stamp = tagged;
       }
-      stamp = tagged;
-    }
 #if CAP_LOOK
-    text_box(ctx, stamp, ui_fit_small_font(stamp, layout.big, text_w, layout.line_small),
-             GRect(x, y, w, layout.line_small), s_muted);
+      text_box(ctx, stamp, ui_fit_small_font(stamp, layout.big, text_w, layout.line_small),
+               GRect(x, y, w, layout.line_small), s_muted);
 #else
-    text_box(ctx, stamp, line_font, GRect(x, y, w, layout.line_small), s_muted);
+      text_box(ctx, stamp, line_font, GRect(x, y, w, layout.line_small), s_muted);
 #endif
-    y += layout.line_small;
+      y += layout.line_small;
+#if CAP_LOOK
+    }
+#endif
   } else {
-    text_wrapped(ctx, "No recent reading", body_font(layout.big, layout.tight),
-                 GRect(x, y, w, layout.line_body * 2), s_ink);
-    y += layout.line_body * 2;
+#if CAP_LOOK
+    if (y + layout.line_body * 2 <= grid_bottom) {
+#endif
+      text_wrapped(ctx, "No recent reading", body_font(layout.big, layout.tight),
+                   GRect(x, y, w, layout.line_body * 2), s_ink);
+      y += layout.line_body * 2;
+#if CAP_LOOK
+    }
+#endif
   }
 
   // Provenance keeps one line unless heart and resting came from different devices; the grid
   // fills what is left. An alert bar or the refresh hint takes one line, so split sources cannot
   // make it tall or leave a blank row behind the hint.
-  HealthStatus status = health_status();
-  bool split_sources = summary->source[0] && summary->resting_source[0] &&
-                       strcmp(summary->source, summary->resting_source) != 0;
-  bool updating = health_is_updating();
-  int provenance_lines = (!status_is_alert() && !updating && split_sources) ? 2 : 1;
-  int provenance_h = layout.line_small * provenance_lines;
-  int grid_bottom = inner.origin.y + inner.size.h - provenance_h;
 
   // The day's shape sits above the grid, which keeps at least half the leftover height.
   // The axis labels live inside the graph box, so ask for their row on top of the plot, and
   // keep clear of the page dots on the right.
   int graph_used = 0;
 #if CAP_LOOK
-  if (choice == 0 && s_text != 4)
+  if (s_text != 4)
 #endif
   {
     int graph_w = w - (show_dots() ? (layout.big ? 14 : 10) : 0);
@@ -2314,6 +2375,13 @@ static PAGE_DRAW_NOINLINE void draw_empty(GContext *ctx, Layout layout) {
     text_box(ctx, "Updating", small_font(layout.big), GRect(x, y, w, layout.line_small), s_muted);
     return;
   }
+#if CAP_LOOK
+  if (s_text == 4) {
+    text_wrapped(ctx, "Open Pebble settings to connect", fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                 GRect(x, y, w, 34), s_muted);
+    return;
+  }
+#endif
   text_wrapped(ctx, "Open Pebble settings to connect", small_font(layout.big),
                GRect(x, y, w, 54), s_muted);
 }

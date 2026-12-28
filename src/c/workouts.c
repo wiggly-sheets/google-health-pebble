@@ -164,21 +164,30 @@ void workouts_draw(GContext *ctx, Layout layout) {
     const char *none = "No workouts";
     const char *span = "in the last 7 days";
 #if CAP_LOOK
+    int base_y = y + inner.size.h / 4;
+    int hint_top = inner.origin.y + inner.size.h - layout.line_small;
+    int span_y = base_y + layout.line_body + 8;
     text_box(ctx, none, ui_fit_body_font(none, layout.big, layout.tight, text_w, layout.line_body + 6),
-             GRect(x, y + inner.size.h / 4, w, layout.line_body + 6), ui_ink());
-    text_box(ctx, span, ui_fit_small_font(span, layout.big, text_w, layout.line_small),
-             GRect(x, y + inner.size.h / 4 + layout.line_body + 8, w, layout.line_small), ui_muted());
+             GRect(x, base_y, w, layout.line_body + 6), ui_ink());
+    if (!ui_status_is_alert() || span_y + layout.line_small <= hint_top) {
+      text_box(ctx, span, ui_fit_small_font(span, layout.big, text_w, layout.line_small),
+               GRect(x, span_y, w, layout.line_small), ui_muted());
+    }
+    if (ui_status_is_alert()) {
+      text_box(ctx, ui_status_line_text(layout), small,
+               GRect(x, hint_top, w, layout.line_small), ui_ink());
+    }
 #else
     text_box(ctx, none, body_font(layout.big, layout.tight),
              GRect(x, y + inner.size.h / 4, w, layout.line_body + 6), ui_ink());
     text_box(ctx, span, small,
              GRect(x, y + inner.size.h / 4 + layout.line_body + 8, w, layout.line_small), ui_muted());
-#endif
     if (ui_status_is_alert()) {
       int hint_top = inner.origin.y + inner.size.h - layout.line_small;
       text_box(ctx, ui_status_line_text(layout), small,
                GRect(x, hint_top, w, layout.line_small), ui_ink());
     }
+#endif
     return;
   }
 
@@ -203,20 +212,29 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #endif
   y += layout.line_small + 2;
 
+#if CAP_LOOK
+  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
+  int content_bottom = (ui_status_is_alert() || forecast_has_data()) ? hint_top
+                                                                   : inner.origin.y + inner.size.h;
+  if (session_metres(latest) > 0 && y + layout.line_small <= content_bottom) {
+    char distance[16];
+    format_distance(distance, sizeof(distance), session_metres(latest), true);
+    snprintf(line, sizeof(line), "%s \xC2\xB7 %d kcal", distance, session_calories(latest));
+    text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
+             GRect(x, y, w, layout.line_small), ui_muted());
+    y += layout.line_small;
+  }
+#else
   if (session_metres(latest) > 0) {
     char distance[16];
     format_distance(distance, sizeof(distance), session_metres(latest), true);
     snprintf(line, sizeof(line), "%s \xC2\xB7 %d kcal", distance, session_calories(latest));
-#if CAP_LOOK
-    text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
-             GRect(x, y, w, layout.line_small), ui_muted());
-#else
     text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_muted());
-#endif
     y += layout.line_small;
   }
-
   int hint_top = inner.origin.y + inner.size.h - layout.line_small;
+#endif
+
   if (y < hint_top) {
     if (ui_status_is_alert()) {
       text_box(ctx, ui_status_line_text(layout), small,
@@ -340,14 +358,27 @@ void forecast_draw(GContext *ctx, Layout layout) {
   int x = inner.origin.x;
   int w = inner.size.w;
   GFont small = small_font(layout.big);
-
+#if CAP_LOOK
+  GFont title_font = small;
+  GFont row_font = small;
   int title_h = layout.line_small;
-  text_box(ctx, "Steps \xC2\xB7 min \xC2\xB7 bpm", small,
+  // Seven rows cannot carry huge type; the forecast falls back to compact face rows.
+  if (layout.line_small >= 32) {
+    title_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+    row_font = title_font;
+    title_h = 22;
+    if ((inner.size.h - title_h) / WORKOUT_DAYS < 22) {
+      title_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+      row_font = title_font;
+      title_h = 16;
+    }
+  }
+  text_box(ctx, "Steps \xC2\xB7 min \xC2\xB7 bpm", title_font,
            GRect(x, inner.origin.y, w, title_h), ui_muted());
   int y = inner.origin.y + title_h;
   int row_h = (inner.size.h - title_h) / WORKOUT_DAYS;
-  if (row_h > layout.line_small + 6) row_h = layout.line_small + 6;
-
+  int max_row = (layout.line_small >= 32) ? title_h + 6 : layout.line_small + 6;
+  if (row_h > max_row) row_h = max_row;
   for (int day = 0; day < WORKOUT_DAYS; day++) {
     GRect box = GRect(x, y + day * row_h, w, row_h);
     if (day == s_sel) {
@@ -357,9 +388,31 @@ void forecast_draw(GContext *ctx, Layout layout) {
     } else {
       graphics_context_set_text_color(ctx, ui_ink());
     }
-    graphics_draw_text(ctx, s_forecast_texts[day], small, GRect(box.origin.x + 4, box.origin.y, box.size.w - 8, box.size.h),
+    graphics_draw_text(ctx, s_forecast_texts[day], row_font,
+                       GRect(box.origin.x + 4, box.origin.y, box.size.w - 8, box.size.h),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
+#else
+  int title_h = layout.line_small;
+  text_box(ctx, "Steps \xC2\xB7 min \xC2\xB7 bpm", small,
+           GRect(x, inner.origin.y, w, title_h), ui_muted());
+  int y = inner.origin.y + title_h;
+  int row_h = (inner.size.h - title_h) / WORKOUT_DAYS;
+  if (row_h > layout.line_small + 6) row_h = layout.line_small + 6;
+  for (int day = 0; day < WORKOUT_DAYS; day++) {
+    GRect box = GRect(x, y + day * row_h, w, row_h);
+    if (day == s_sel) {
+      graphics_context_set_fill_color(ctx, ui_ink());
+      graphics_fill_rect(ctx, box, 3, GCornersAll);
+      graphics_context_set_text_color(ctx, ui_background_color());
+    } else {
+      graphics_context_set_text_color(ctx, ui_ink());
+    }
+    graphics_draw_text(ctx, s_forecast_texts[day], small,
+                       GRect(box.origin.x + 4, box.origin.y, box.size.w - 8, box.size.h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
+#endif
 }
 
 void overlay_draw(GContext *ctx, Layout layout) {
