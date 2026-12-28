@@ -12,7 +12,7 @@ Six pages: Overview always first, then Today, Sleep, Heart, Battery, and Workout
 - **Today** — steps against your goal with a progress bar, plus distance, floors, active hours, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout; no progress bar on Classic Pebble).
 - **Sleep** — duration and efficiency, a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, and skin temperature.
 - **Heart** — latest heart rate as one line, such as `72 bpm`, plus a line of today's hourly average heart rate. Hours with no reading leave a gap. Resting heart rate, heart-rate variability, weight and VO2 max sit below when enabled.
-- **Workouts** — this week's total workout time and count, plus the latest session with its type, length, distance, and calories. Select opens the full session list, and Select again opens one session's time, distance, calories, and average heart rate (no average heart rate on Classic Pebble). Hold Select on any page for the seven-day forecast: steps, active minutes, and average heart rate per day, newest at the bottom.
+- **Workouts** — this week's total workout time and count, plus the latest session with its type, length, distance, and calories. Select opens the full session list, and Select again opens one session's time, distance, calories, and average heart rate (no average heart rate on Classic Pebble). Hold Select on any page for the seven-day forecast: steps, active minutes, and average heart rate per day, newest at the bottom. If the week has no forecast data yet, the overlay shows that message instead of doing nothing.
 - **Battery** — the paired tracker's name, charge percent, a High, Medium, Low or Empty status, and the last sync time. On colour watches the fill is red at 20% or below, orange at 50% or below, and green above 50%. When the Google account has not granted the settings scope the page shows a reconnect hint instead of a stale level.
 
 Skin temperature is the nightly value relative to your own baseline, so the delta matters more than the absolute number. Blood oxygen is a sleep average, and respiratory rate is measured while asleep. The watch app does not read any sensor itself.
@@ -144,11 +144,11 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-416 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, token-expiry decisions, and sign-in error handling against recorded fixtures. They never call the live API.
+417 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, token-expiry decisions, and sign-in error handling against recorded fixtures. They never call the live API.
 
 ## Status
 
-Version 1.2.4 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
+Version 1.2.5 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
 
 Known limits:
 

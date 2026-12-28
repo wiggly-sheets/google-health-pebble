@@ -1932,6 +1932,46 @@ function blobCrc16(bytes) {
   return crc;
 }
 
+function blobToHex(bytes) {
+  var hex = '';
+  bytes.forEach(function (byte) {
+    hex += (byte < 16 ? '0' : '') + byte.toString(16);
+  });
+  return hex;
+}
+
+function appendForecastRows(bytes, forecast) {
+  (forecast || []).forEach(function (row) {
+    var steps = Math.min(65535, Math.max(0, Math.round(row.steps || 0)));
+    var active = Math.min(65535, Math.max(0, Math.round(row.activeMinutes || 0)));
+    bytes.push(steps & 0xff, (steps >> 8) & 0xff);
+    bytes.push(active & 0xff, (active >> 8) & 0xff);
+    bytes.push(clampByte(row.avgHr));
+    bytes.push(0);
+  });
+}
+
+function hasForecastData(forecast) {
+  return (forecast || []).some(function (row) {
+    return row && (row.steps > 0 || row.activeMinutes > 0 || row.avgHr > 0);
+  });
+}
+
+function cachedBlobBytes() {
+  var raw = null;
+  try { raw = localStorage.getItem(WATCH_BLOB_KEY); } catch (e) { return null; }
+  if (typeof raw !== 'string' || raw.length < 4 || raw.length % 2 !== 0) return null;
+  if (!/^[0-9a-fA-F]+$/.test(raw)) return null;
+  var bytes = [];
+  for (var i = 0; i < raw.length; i += 2) bytes.push(parseInt(raw.substr(i, 2), 16));
+  if (bytes[0] !== WATCH_BLOB_VERSION || bytes[1] > WATCH_SESSION_MAX) return null;
+  if (bytes.length !== WATCH_HEADER_BYTES + bytes[1] * WATCH_RECORD_BYTES +
+      WATCH_FORECAST_DAYS * 6 + 2) return null;
+  var storedCrc = bytes[bytes.length - 2] | (bytes[bytes.length - 1] << 8);
+  if (blobCrc16(bytes.slice(0, -2)) !== storedCrc) return null;
+  return bytes;
+}
+
 function packWatchBlob(workouts, forecast, now) {
   var at = now instanceof Date ? now : new Date(now);
   var midnight = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
@@ -1956,21 +1996,10 @@ function packWatchBlob(workouts, forecast, now) {
     bytes.push(clampByte(workout.avgHr));
   });
   bytes[1] = (bytes.length - WATCH_HEADER_BYTES) / WATCH_RECORD_BYTES;
-  (forecast || []).forEach(function (row) {
-    var steps = Math.min(65535, Math.max(0, Math.round(row.steps || 0)));
-    var active = Math.min(65535, Math.max(0, Math.round(row.activeMinutes || 0)));
-    bytes.push(steps & 0xff, (steps >> 8) & 0xff);
-    bytes.push(active & 0xff, (active >> 8) & 0xff);
-    bytes.push(clampByte(row.avgHr));
-    bytes.push(0);
-  });
+  appendForecastRows(bytes, forecast);
   var crc = blobCrc16(bytes);
   bytes.push(crc & 0xff, (crc >> 8) & 0xff);
-  var hex = '';
-  bytes.forEach(function (byte) {
-    hex += (byte < 16 ? '0' : '') + byte.toString(16);
-  });
-  return hex;
+  return blobToHex(bytes);
 }
 
 /** A paired device's battery level 0..100, or null when it reports none. */
@@ -2292,9 +2321,11 @@ async function loadSummary(token, now, settings, epoch) {
     // A failed rollup must not zero a good forecast already on the watch: reuse its rows.
     forecast = cachedForecastRows() || forecast;
   }
-  // Only a parsed exercise response may replace the stored sessions: a skipped or failed
-  // request must not empty the watch's workout list.
-  if (!accountChanged(epoch) && workouts) saveWatchBlob(workouts, forecast, now);
+  // A parsed exercise response replaces the stored sessions; a skipped or failed one keeps
+  // them from the cached blob. Forecast rows still reach the watch either way.
+  if (!accountChanged(epoch) && (workouts || hasForecastData(forecast))) {
+    saveWatchBlob(workouts, forecast, now);
+  }
   // Fallback provenance follows the reading that is actually shown, never a device on a
   // point that carried no value. It is a display string, so it takes the 20-character cap.
   var vitalsSource = '';
@@ -2434,7 +2465,22 @@ function cachedForecastRows() {
 
 function saveWatchBlob(workouts, forecast, now) {
   try {
-    localStorage.setItem(WATCH_BLOB_KEY, packWatchBlob(workouts, forecast, now));
+    var blob = null;
+    if (workouts) {
+      blob = packWatchBlob(workouts, forecast, now);
+    } else {
+      var prior = cachedBlobBytes();
+      if (prior) {
+        var bytes = prior.slice(0, WATCH_HEADER_BYTES + prior[1] * WATCH_RECORD_BYTES);
+        appendForecastRows(bytes, forecast);
+        var crc = blobCrc16(bytes);
+        bytes.push(crc & 0xff, (crc >> 8) & 0xff);
+        blob = blobToHex(bytes);
+      } else {
+        blob = packWatchBlob([], forecast, now);
+      }
+    }
+    localStorage.setItem(WATCH_BLOB_KEY, blob);
     try { localStorage.setItem(WATCH_BLOB_DATES_KEY, JSON.stringify((forecast || []).map(function (row) { return row.date; }))); } catch (e) {}
   } catch (e) {}
 }

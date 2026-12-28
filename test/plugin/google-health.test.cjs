@@ -1070,6 +1070,48 @@ test('watch blob: a failed exercise fetch keeps the stored sessions', async () =
   }
 });
 
+test('watch blob: a failed exercise fetch still saves forecast rows and keeps cached sessions', async () => {
+  global.localStorage = fakeStorage();
+  const now = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  const session = {
+    type: 'RUNNING', start: Math.round(new Date(2026, 11, 8, 8, 0, 0).getTime() / 1000),
+    durationMin: 30, distanceM: 5000, calories: 300, avgHr: 150,
+  };
+  const oldForecast = health.parseForecast([null, null, null], now);
+  const prior = health.packWatchBlob([session], oldForecast, now);
+  global.localStorage.setItem('gh.watchBlob', prior);
+  const date = { year: 2026, month: 12, day: 8 };
+  const point = {
+    civilStartTime: { date },
+    steps: { countSum: '4321' },
+    activeMinutes: { activeMinutesRollupByActivityLevel: [{ activeMinutesSum: '25' }] },
+    heartRate: { beatsPerMinuteAvg: 61 },
+  };
+  global.fetch = async (url) => {
+    if (String(url).includes('/exercise/dataPoints')) {
+      return { ok: false, status: 500, json: async () => null };
+    }
+    if (String(url).includes('dailyRollUp')) {
+      return { ok: true, status: 200, json: async () => ({ rollupDataPoints: [point] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  try {
+    await health.loadSummary('token', now, health.normalizeSettings({}));
+    const before = Buffer.from(prior, 'hex');
+    const after = Buffer.from(global.localStorage.getItem('gh.watchBlob'), 'hex');
+    assert.strictEqual(after[1], 1, 'cached session survives a failed exercise fetch');
+    assert.deepStrictEqual(after.slice(2, 12), before.slice(2, 12), 'session bytes are unchanged');
+    const at = 2 + 10 + 6 * 6;
+    assert.strictEqual(after.readUInt16LE(at), 4321, 'today forecast steps reach the blob');
+    assert.strictEqual(after[at + 2], 25, 'today active minutes reach the blob');
+    assert.strictEqual(after[at + 4], 61, 'today average heart rate reaches the blob');
+    assert.notStrictEqual(global.localStorage.getItem('gh.watchBlob'), prior, 'forecast rows updated');
+  } finally {
+    clearApi();
+  }
+});
+
 test('watch blob: sessions outside the window are dropped and counted honestly', () => {
   const now = new Date(2026, 11, 10, 12, 0, 0);
   const session = (day) => ({

@@ -24,6 +24,7 @@ static OverlayKind s_overlay;
 static int s_sel;
 static int s_filter_day;  // -1 all sessions, else a day offset
 static char s_forecast_texts[WORKOUT_DAYS][24];  // Own buffer, outside the storage blob/scratch union.
+static bool s_forecast_empty;
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 static uint8_t s_forecast_cache[WORKOUT_FORECAST_BYTES];
 static int s_forecast_day = -1;
@@ -533,8 +534,12 @@ static void draw_detail(GContext *ctx, Layout layout) {
 
 
 void forecast_draw(GContext *ctx, Layout layout) {
-  if (!workout_forecast()) return;
   GRect inner = layout.inner;
+  if (s_forecast_empty) {
+    text_box(ctx, "No weekly data yet", small_font(layout.big), inner, ui_muted());
+    return;
+  }
+  if (!workout_forecast()) return;
   int x = inner.origin.x;
   int w = inner.size.w;
   GFont small = small_font(layout.big);
@@ -628,6 +633,7 @@ static void overlay_close(void) {
   s_overlay = OVERLAY_NONE;
   s_filter_day = -1;
   s_sel = 0;
+  s_forecast_empty = false;
   ui_redraw();
 }
 
@@ -635,6 +641,7 @@ void overlay_reset(void) {
   s_overlay = OVERLAY_NONE;
   s_filter_day = -1;
   s_sel = 0;
+  s_forecast_empty = false;
 }
 
 bool overlay_is_open(void) {
@@ -676,7 +683,7 @@ bool overlay_handle_key(ButtonId button, bool on_workouts_page) {
         return true;
       }
       if (s_overlay == OVERLAY_FORECAST) {
-        overlay_open_list(WORKOUT_DAYS - 1 - s_sel);
+        if (!s_forecast_empty) overlay_open_list(WORKOUT_DAYS - 1 - s_sel);
         return true;
       }
       if (on_workouts_page && workout_count() > 0) {
@@ -746,11 +753,11 @@ static void forecast_precompute(void) {
 void workout_forecast_refresh(void) {
   if (s_overlay != OVERLAY_FORECAST) return;
   const uint8_t *rows = workout_forecast();
-  if (!rows) return;
-  if (!forecast_has_data()) {
-    overlay_reset();
+  if (!rows || !forecast_has_data()) {
+    s_forecast_empty = true;
     return;
   }
+  s_forecast_empty = false;
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   if (s_forecast_day == forecast_day_stamp() &&
       memcmp(rows, s_forecast_cache, WORKOUT_FORECAST_BYTES) == 0) {
@@ -761,10 +768,10 @@ void workout_forecast_refresh(void) {
 }
 
 bool overlay_handle_long_select(void) {
-  if (!workout_forecast()) return false;
-  // Zero forecast rows (after disconnect, or a blob with sessions only): no week to browse.
-  if (!forecast_has_data()) return false;
-  forecast_precompute();
+  // Zero forecast rows (after disconnect, or a blob with sessions only) still open the
+  // overlay with a hint, so a long Select never looks ignored.
+  s_forecast_empty = !forecast_has_data();
+  if (!s_forecast_empty) forecast_precompute();
   s_overlay = OVERLAY_FORECAST;
   s_sel = WORKOUT_DAYS - 1;
   ui_redraw();
