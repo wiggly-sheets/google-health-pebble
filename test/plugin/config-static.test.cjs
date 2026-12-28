@@ -599,9 +599,9 @@ test('config: a failed connect error survives the status push that follows it', 
   assert.match(SCRIPT, /connectError = 'Custom connect failed\. ' \+ reason\(error\);/);
   // The success side effects run only for the attempt still pending: a reply that lands
   // after Disconnect must not render, fetch workouts, or clear the watch cache.
-  assert.match(SCRIPT, /if \(wasPending\) \{\n\s*render\(reply\);\n\s*if \(reply\.connected === true\) requestWorkouts\(\);/);
+  assert.match(SCRIPT, /if \(wasPending\) \{\n\s*render\(reply\);/);
   assert.match(SCRIPT, /if \(connectSucceeded\(reply\)\) requestCacheClear\('connect', connectStart\);/);
-  assert.match(SCRIPT, /if \(wasPendingCustom\) \{\n\s*render\(reply\);\n\s*if \(reply\.connected === true\) requestWorkouts\(\);/);
+  assert.match(SCRIPT, /if \(wasPendingCustom\) \{\n\s*render\(reply\);/);
   assert.match(SCRIPT, /if \(connectSucceeded\(reply\)\) requestCacheClear\('connect', Date\.now\(\)\);/);
 });
 
@@ -973,15 +973,10 @@ test('config: an Aplite watch hides the appearance settings and the Battery page
   assert.doesNotMatch(SCRIPT, /overviewCard.hidden/);
 });
 
-test('config: workouts are requested and grouped by day', () => {
-  assert.match(PAGE, /<div id="workoutsList" class="workouts">/);
-  assert.match(SCRIPT, /function renderWorkouts\(list, connected\)/);
-  assert.match(SCRIPT, /send\(\{ type: 'workouts' \}\)/);
-  assert.match(SCRIPT, /No workouts recorded in the last 7 days\./);
-  assert.match(SCRIPT, /workout-day/);
-  assert.match(SCRIPT, /workoutDistance\(workout\.distanceM\)/);
-  assert.match(SCRIPT, /workoutPace\(workout\.paceSecPerKm\)/);
-  assert.match(SCRIPT, /workoutZones\(workout\)/);
+test('config: the phone settings page has no workout list', () => {
+  assert.doesNotMatch(PAGE, /workoutsList|workoutsTitle/);
+  assert.doesNotMatch(SCRIPT, /requestWorkouts|renderWorkouts|type: 'workouts'/);
+  assert.doesNotMatch(SCRIPT, /workoutDistance|workoutPace|workoutZones/);
 });
 
 test('config: the heartbeat checkbox is rendered and saved', () => {

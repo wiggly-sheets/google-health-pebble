@@ -17,8 +17,7 @@ The watchapp never talks to Google. It draws a stored summary and exchanges AppM
 PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart, Battery and Workouts,
 in the order stored in `Summary.page_order`. One canvas layer is restamped for the shown page; a page change slides a transient second layer over it on every model except Aplite (on Aplite, and before the first data arrives on any model, the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
 Google Health calls and the phone cache. The config page sends config messages to the
-plugin, a read-only `workouts` request for its history card, and status or cache-clear messages
-to PKJS.
+plugin and status or cache-clear messages to PKJS.
 
 PKJS and the plugin share one app UUID, `35824d8f-34cc-4aec-baba-dbda9c043abc`. PKJS passes
 it as the `plugin` field so the watchapp forces its own plugin rather than another plugin that

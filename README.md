@@ -23,7 +23,6 @@ Data is labelled as coming from Google Health, not from a watch sensor. Fitbit t
 
 The settings page (Pebble app → Pebble Health Connect) controls:
 
-- **Workouts** — the last 7 days of exercise sessions, grouped by day, with duration, distance, calories, steps, average heart rate, pace, heart-rate zones, splits, and notes. This is in the phone settings page, not on the watch.
 - **Pages** — Overview is always the first page. Turn Today, Sleep, Heart, Battery, and Workouts on or off, and drag or use the up/down buttons to order the enabled pages. Changing pages slides the new page in, like the stock menu; Aplite jumps straight to it.
 - **Overview rows** — which of Steps, Sleep, Heart, Active minutes, Active hours, and Floors appear on Overview, and their order. One row always stays on.
 - **Display** — page dots, header clock, and header battery, each independent. The header battery is a display toggle.
@@ -148,7 +147,7 @@ npm test
 
 ## Status
 
-Version 1.2.5 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
+Version 1.2.6 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
 
 Known limits:
 

@@ -3615,33 +3615,6 @@ if (typeof Pebble !== 'undefined') {
         return;
       }
 
-      case 'workouts': {
-        var epoch = accountEpoch();
-        var bundle = await readTokenBundle(epoch);
-        if (!hasTokenCredential(bundle)) {
-          respond({ ok: false, error: 'Connect first.' });
-          return;
-        }
-        try {
-          var token = await ensureAccessToken();
-          if (!token) {
-            respond({ ok: false, error: 'Connect first.' });
-            return;
-          }
-          var result = await apiRequest(token, 'GET', workoutsQuery(Date.now()));
-          if (accountChanged(epoch)) {
-            respond({ ok: false, error: 'Account changed.' });
-            return;
-          }
-          respond(result.ok
-            ? { ok: true, workouts: parseWorkouts(result.json) || [] }
-            : { ok: false, error: 'Could not load workouts.' });
-        } catch (e) {
-          respond({ ok: false, error: 'Could not load workouts.' });
-        }
-        return;
-      }
-
       case 'status':
       default:
         respond(await statusReply());
