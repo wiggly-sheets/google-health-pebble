@@ -888,6 +888,13 @@ var BUNDLE_LOCK_TTL_MS = 30000;
 var BUNDLE_LOCK_WAIT_MS = 12000;
 var bundleLockCounter = 0;
 
+// The Pebble app's plugin JS engine exposes no timers (setTimeout throws), so waiting
+// cannot be scheduled there. Host request timeouts bound those calls instead.
+var HAS_TIMERS = false;
+try {
+  HAS_TIMERS = typeof setTimeout === 'function' && typeof clearTimeout === 'function';
+} catch (e) {}
+
 function bundleLockKey(epoch) {
   return tokenKey(epoch) + '.lock';
 }
@@ -899,6 +906,7 @@ function bundleLockOwner() {
 }
 
 function lockDelay(ms) {
+  if (!HAS_TIMERS) return Promise.resolve();
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
@@ -927,6 +935,8 @@ async function acquireBundleLock(epoch) {
         var confirm = await readBundleLock(epoch);
         if (confirm && confirm.owner === owner && confirm.expiresAt > Date.now()) return owner;
       }
+      // Without timers there is no paced retry: one attempt, and callers skip fenced writes.
+      if (!HAS_TIMERS) return null;
       await lockDelay(25);
     }
     return null;
@@ -1014,6 +1024,7 @@ var CONNECT_EMAIL_TIMEOUT_MS = 8000;
 
 /** [promise] unless it takes longer than [ms]; the timer never outlives the race. */
 function withTimeout(promise, ms) {
+  if (!HAS_TIMERS) return Promise.resolve(promise);
   var timer = null;
   var timeout = new Promise(function (resolve, reject) {
     timer = setTimeout(function () { reject({ code: 'REFRESH_TIMEOUT' }); }, ms);
