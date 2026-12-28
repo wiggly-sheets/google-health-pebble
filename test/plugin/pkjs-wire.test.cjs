@@ -1685,11 +1685,11 @@ test('pkjs: C dispatch binds enum indices to their meanings', () => {
   const root = path.join(__dirname, '..', '..');
   const ui = fs.readFileSync(path.join(root, 'src/c/ui.c'), 'utf8');
   assert.match(ui, /LOOK_THEME == 2/);
-  assert.match(ui, /case 1:\s*\n\s*return GColorWhite;/);
-  assert.match(ui, /case 2:\s*\n\s*return GColorGreen;/);
-  assert.match(ui, /case 3:\s*\n\s*return GColorOrange;/);
-  assert.match(ui, /case 4:\s*\n\s*return GColorBlue;/);
-  assert.match(ui, /case 5:\s*\n\s*return GColorShockingPink;/);
+  assert.match(ui, /case 1:\s*return light \? s_ink : GColorWhite;/);
+  assert.match(ui, /case 2:\s*return light \? GColorDarkGreen : GColorGreen;/);
+  assert.match(ui, /case 3:\s*return light \? GColorDarkCandyAppleRed : GColorOrange;/);
+  assert.match(ui, /case 4:\s*return light \? GColorCobaltBlue : GColorBlue;/);
+  assert.match(ui, /case 5:\s*return light \? GColorBulgarianRose : GColorShockingPink;/);
   assert.match(ui, /duration_figure[\s\S]{0,700}s_font == 1[\s\S]{0,260}FONT_KEY_GOTHIC_28_BOLD/);
   assert.match(ui, /duration_figure[\s\S]{0,1100}s_font == 2[\s\S]{0,260}FONT_KEY_GOTHIC_28_BOLD/);
   assert.match(ui, /duration_figure[\s\S]{0,1400}s_text == 0[\s\S]{0,200}FONT_KEY_GOTHIC_24_BOLD/);
@@ -1833,8 +1833,8 @@ test('watch C maps page letters, row letters and battery words in the pinned ord
   for (const name of Object.keys(batteryCodes)) {
     assert.match(storageH, new RegExp('#define BATTERY_STATUS_' + name + '\\s+' + batteryCodes[name] + '\\b'));
   }
-  // Accent auto (0) defaults to green in ui.c.
-  assert.match(ui, /default:\s*return GColorGreen;/);
+  // Accent auto (0) defaults to green in dark, dark green in light, in ui.c.
+  assert.match(ui, /default:\s*return light \? GColorDarkGreen : GColorGreen;/);
   // Workout type labels match the plugin id order.
   const workoutsC = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'c', 'workouts.c'), 'utf8');
   const namesBlock = workoutsC.match(/WORKOUT_NAMES\[\] = \{([^}]*)\}/)[1];

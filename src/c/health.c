@@ -232,6 +232,16 @@ static bool overview_changed(const char *before, const char *after) {
   return *before != *after;
 }
 
+static void redraw_timer(void *data) {
+  (void)data;
+  ui_redraw();
+}
+
+/** AppMessage callbacks carry a large parser frame; defer drawing so it runs on a fresh stack. */
+static void request_redraw(void) {
+  if (!app_timer_register(1, redraw_timer, NULL)) ui_redraw();
+}
+
 static void inbox_received(DictionaryIterator *iter, void *context) {
   if (s_save_pending) s_save_pending = !storage_save(&s_summary);
   (void)context;
@@ -466,11 +476,12 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
 
     updating_clear();
     s_save_pending = !storage_save(&s_summary);
+    request_redraw();
     if (s_save_pending) updating_arm();
   } else {
     updating_clear();
+    request_redraw();
   }
-  ui_redraw();
 }
 
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
@@ -478,7 +489,7 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
   (void)reason;
   (void)context;
   updating_clear();
-  ui_redraw();
+  request_redraw();
 }
 
 static void inbox_dropped(AppMessageResult reason, void *context) {
@@ -509,12 +520,13 @@ void health_init(void) {
 // The full payload is 53 keys plus the 240-byte workout blob, ~920 bytes worst case on
 // the error-replay path. Aplite cannot spare a 1024-byte heap buffer next to its 24 KiB
 // segment, so there the phone splits the payload across messages (quarters, then the blob)
-// and this inbox only has to hold one quarter; the outbox stays 128 bytes like every other platform because
-// the watch sends only tiny Request/Refresh flags. Opening runs before ui_init (see
-// main.c): after the window exists the open never returns on the Aplite emulator.
+// and this inbox only has to hold one quarter; the outbox is 32 bytes there to keep heap
+// headroom for the inbox, while other platforms keep 128 bytes because the watch sends only
+// tiny Request/Refresh flags. Opening runs before ui_init (see main.c): after the window
+// exists the open never returns on the Aplite emulator.
 void health_open_messages(void) {
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-  AppMessageResult rc = app_message_open(256, 128);
+  AppMessageResult rc = app_message_open(256, 32);
 #else
   AppMessageResult rc = app_message_open(1024, 128);
 #endif

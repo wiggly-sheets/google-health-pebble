@@ -44,6 +44,14 @@ typedef enum {
 static Window *s_window;
 static Layer *s_canvas;
 static int s_page;
+#if CAP_LOOK
+// Heart draw scratch: the app stack is too small to carry these strings alongside the page draw.
+static char s_heart_line[48];
+static char s_heart_updated[32];
+static char s_heart_label[24];
+static char s_heart_value[24];
+static char s_heart_number[16];
+#endif
 
 // Page transitions slide the whole page, like the stock menu, on every platform except
 // Aplite, which has no room for the second layer and draws the new page at once.
@@ -115,19 +123,14 @@ bool ui_high_contrast(void) {
 
 static GColor accent_color(uint8_t accent) {
 #if CAP_LOOK && defined(PBL_COLOR)
+  bool light = theme_is_light();
   switch (accent) {
-    case 1:
-      return GColorWhite;
-    case 2:
-      return GColorGreen;
-    case 3:
-      return GColorOrange;
-    case 4:
-      return GColorBlue;
-    case 5:
-      return GColorShockingPink;
-    default:
-      return GColorGreen;
+    case 1: return light ? s_ink : GColorWhite;
+    case 2: return light ? GColorDarkGreen : GColorGreen;
+    case 3: return light ? GColorDarkCandyAppleRed : GColorOrange;
+    case 4: return light ? GColorCobaltBlue : GColorBlue;
+    case 5: return light ? GColorBulgarianRose : GColorShockingPink;
+    default: return light ? GColorDarkGreen : GColorGreen;
   }
 #else
   (void)accent;
@@ -276,6 +279,7 @@ GFont ui_fit_small_font(const char *text, bool big, int max_w, int height) {
     GFont next = fonts_get_system_font(FONT_KEY_GOTHIC_14);
     if (measure_text(text, next, height).w <= max_w) return next;
   }
+  if (base > 14) return fonts_get_system_font(FONT_KEY_GOTHIC_14);
   return font;
 #else
   return small_font(big);
@@ -303,6 +307,7 @@ GFont ui_fit_body_font(const char *text, bool big, bool tight, int max_w, int he
     GFont next = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
     if (measure_text(text, next, height).w <= max_w) return next;
   }
+  if (base > 14) return fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   return font;
 #else
   return body_font(big, tight);
@@ -989,7 +994,7 @@ static int draw_labeled_hero(GContext *ctx, Layout layout, int x, int y, int w,
     figure.height = 22;
   }
   if (label_h + figure.height > avail) return y;
-  text_box(ctx, label, label_font, GRect(x, y, w, label_h), s_muted);
+  text_box(ctx, label, label_font, GRect(x, y, max_w, label_h), s_muted);
   y += label_h;
   char main_value[24];
   const char *unit = split_unit_suffix(value, main_value, sizeof(main_value));
@@ -1001,12 +1006,16 @@ static int draw_labeled_hero(GContext *ctx, Layout layout, int x, int y, int w,
     if (main_size.w + 3 + unit_size.w <= max_w) {
       int unit_y = y + main_size.h - unit_size.h;
       if (unit_y < y) unit_y = y;
+      int group_w = main_size.w + 3 + unit_size.w;
+      int start_x = x + (max_w - group_w) / 2;
+      if (start_x < x) start_x = x;
       graphics_context_set_text_color(ctx, s_ink);
-      graphics_draw_text(ctx, main_value, figure.font, GRect(x, y, main_size.w + 4, figure.height),
+      graphics_draw_text(ctx, main_value, figure.font,
+                         GRect(start_x, y, main_size.w + 4, figure.height),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       graphics_context_set_text_color(ctx, s_muted);
       graphics_draw_text(ctx, unit, unit_font,
-                         GRect(x + main_size.w + 3, unit_y, unit_size.w + 4, unit_h),
+                         GRect(start_x + main_size.w + 3, unit_y, unit_size.w + 4, unit_h),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
       return y + figure.height;
     }
@@ -1603,13 +1612,12 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
           char distance[16];
           // The unit stays even on small screens: "8234 · 3.2" does not say the unit.
           format_distance(distance, sizeof(distance), (int)summary->distance_m, true);
-          join2(compact, sizeof(compact), steps, " \xC2\xB7 ", distance);
           if (goal[0]) {
             char joined[40];
             join2(joined, sizeof(joined), steps, " / ", goal);
             join2(value, sizeof(value), joined, " \xC2\xB7 ", distance);
           } else {
-            snprintf(value, sizeof(value), "%s", compact);
+            snprintf(value, sizeof(value), "%s", steps);
           }
         }
 #endif
@@ -2228,6 +2236,7 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
     used += width;
     if (width <= 0) continue;
 #if defined(PBL_COLOR)
+    if (!ui_high_contrast()) {
     GColor color = i == 0 ? GColorCeleste : i == 1 ? GColorVividCerulean
                   : i == 2 ? GColorLavenderIndigo : GColorOrange;
     if (i == 3) {
@@ -2237,7 +2246,9 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
       graphics_context_set_fill_color(ctx, color);
       graphics_fill_rect(ctx, segment, 1, GCornersAll);
     }
-#else
+    } else
+#endif
+    {
     if (i == 0) {
       graphics_context_set_fill_color(ctx, s_ink);
       graphics_fill_rect(ctx, segment, 1, GCornersAll);
@@ -2250,7 +2261,7 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
       graphics_context_set_stroke_color(ctx, s_ink);
       graphics_draw_rect(ctx, GRect(segment.origin.x, segment.origin.y, segment.size.w, segment.size.h));
     }
-#endif
+    }
   }
   y += bar_h + 2;
   if (y + layout.line_small > bottom) return y;
@@ -2277,6 +2288,7 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
     }
     GPoint center = GPoint(item_x + dot / 2, y + layout.line_small / 2);
 #if defined(PBL_COLOR)
+    if (!ui_high_contrast()) {
     GColor color = i == 0 ? GColorCeleste : i == 1 ? GColorVividCerulean
                   : i == 2 ? GColorLavenderIndigo : GColorOrange;
     if (i == 3) {
@@ -2286,7 +2298,9 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
       graphics_context_set_fill_color(ctx, color);
       graphics_fill_circle(ctx, center, dot / 2);
     }
-#else
+    } else
+#endif
+    {
     if (i == 0) {
       graphics_context_set_fill_color(ctx, s_ink);
       graphics_fill_circle(ctx, center, dot / 2);
@@ -2300,7 +2314,7 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
       graphics_context_set_stroke_color(ctx, s_ink);
       graphics_draw_rect(ctx, GRect(center.x - 2, center.y - 2, 4, 4));
     }
-#endif
+    }
     graphics_context_set_text_color(ctx, s_muted);
     graphics_draw_text(ctx, item, legend_font,
                        GRect(item_x + dot + 3, y, tw + 4, layout.line_small),
@@ -2649,6 +2663,11 @@ static PAGE_DRAW_NOINLINE void draw_battery(GContext *ctx, Layout layout) {
 #endif
 
 static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
+#if !CAP_LOOK
+  char s_heart_line[48];
+  char s_heart_updated[32];
+  char s_heart_number[16];
+#endif
   const Summary *summary = health_summary();
   GRect inner = layout.inner;
   int x = inner.origin.x;
@@ -2671,46 +2690,46 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
 
 #if CAP_LOOK
   if (choice != 0) {
-    char label[24];
-    char value[24];
+    char *label = s_heart_label;
+    char *value = s_heart_value;
     if (choice == 1) {
-      snprintf(label, sizeof(label), "Resting HR");
+      snprintf(label, sizeof s_heart_label, "Resting HR");
       if (summary->resting_heart_rate >= 0) {
-        snprintf(value, sizeof(value), "%d bpm", summary->resting_heart_rate);
+        snprintf(value, sizeof s_heart_value, "%d bpm", summary->resting_heart_rate);
       } else {
-        snprintf(value, sizeof(value), "--");
+        snprintf(value, sizeof s_heart_value, "--");
       }
     } else if (choice == 2) {
-      snprintf(label, sizeof(label), "HRV");
-      if (summary->hrv >= 0) snprintf(value, sizeof(value), "%d ms", summary->hrv);
-      else snprintf(value, sizeof(value), "--");
+      snprintf(label, sizeof s_heart_label, "HRV");
+      if (summary->hrv >= 0) snprintf(value, sizeof s_heart_value, "%d ms", summary->hrv);
+      else snprintf(value, sizeof s_heart_value, "--");
     } else if (choice == 3) {
-      snprintf(label, sizeof(label), "Weight");
-      if (summary->weight_g >= 0) format_weight(value, sizeof(value), (int)summary->weight_g, true);
-      else snprintf(value, sizeof(value), "--");
+      snprintf(label, sizeof s_heart_label, "Weight");
+      if (summary->weight_g >= 0) format_weight(value, sizeof s_heart_value, (int)summary->weight_g, true);
+      else snprintf(value, sizeof s_heart_value, "--");
     } else {
-      snprintf(label, sizeof(label), "VO2 max");
+      snprintf(label, sizeof s_heart_label, "VO2 max");
       if (summary->vo2_max >= 0) {
-        char number[16];
-        format_tenths(number, sizeof(number), summary->vo2_max);
-        snprintf(value, sizeof(value), "%s", number);
+        char *number = s_heart_number;
+        format_tenths(number, sizeof s_heart_number, summary->vo2_max);
+        snprintf(value, sizeof s_heart_value, "%s", number);
       } else {
-        snprintf(value, sizeof(value), "--");
+        snprintf(value, sizeof s_heart_value, "--");
       }
     }
     y = draw_labeled_hero(ctx, layout, x, y, w, label, value, grid_bottom);
 #if CAP_LOOK
     if (y + layout.line_small <= grid_bottom) {
 #endif
-      char updated[32];
-      format_updated_ex(updated, sizeof(updated), false);
+      char *updated = s_heart_updated;
+      format_updated_ex(updated, sizeof s_heart_updated, false);
       GFont line_font = small_font(layout.big);
       const char *stamp = updated;
-      char tagged[48];
+      char *tagged = s_heart_line;
       if (health_status() == HEALTH_STALE) {
-        snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated);
+        snprintf(tagged, sizeof s_heart_line, "%s \xC2\xB7 Stale", updated);
         if (measure_text(tagged, line_font, layout.line_small).w > text_w) {
-          snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated + 8);
+          snprintf(tagged, sizeof s_heart_line, "%s \xC2\xB7 Stale", updated + 8);
         }
         stamp = tagged;
       }
@@ -2727,8 +2746,8 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
   } else
 #endif
   if (summary->latest_heart_rate > 0) {
-    char number[8];
-    format_number(number, sizeof(number), summary->latest_heart_rate, false);
+    char *number = s_heart_number;
+    format_number(number, sizeof s_heart_number, summary->latest_heart_rate, false);
     Figure value = number_figure(3, layout.big);
     GFont unit_font = small_font(layout.big);
     int icon_base = layout.big ? 24 : 18;
@@ -2787,21 +2806,21 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
 #if CAP_LOOK
     if (y + layout.line_small <= grid_bottom) {
 #endif
-      char updated[32];
-      format_updated_ex(updated, sizeof(updated), false);
+      char *updated = s_heart_updated;
+      format_updated_ex(updated, sizeof s_heart_updated, false);
       GFont line_font = small_font(layout.big);
       const char *stamp = updated;
-      char tagged[48];
+      char *tagged = s_heart_line;
       if (health_status() == HEALTH_STALE) {
         // A partial fetch keeps the old curve, so the fetch time alone would read as fresh.
-        snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated);
+        snprintf(tagged, sizeof s_heart_line, "%s \xC2\xB7 Stale", updated);
         // Drop "Updated" before the tag: the tag is the part that carries the warning.
 #if CAP_LOOK
         if (measure_text(tagged, line_font, layout.line_small).w > text_w) {
 #else
         if (measure_text(tagged, line_font, layout.line_small).w > w) {
 #endif
-          snprintf(tagged, sizeof(tagged), "%s \xC2\xB7 Stale", updated + 8);
+          snprintf(tagged, sizeof s_heart_line, "%s \xC2\xB7 Stale", updated + 8);
         }
         stamp = tagged;
       }
@@ -2868,28 +2887,28 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
 #endif
     text_box(ctx, "Updating...", up_font, GRect(x, grid_bottom, w, layout.line_small), s_muted);
   } else if (split_sources) {
-    char from[36];
-    snprintf(from, sizeof(from), "Heart from %s", summary->source);
+    char *from = s_heart_line;
+    snprintf(from, sizeof s_heart_line, "Heart from %s", summary->source);
 #if CAP_LOOK
     GFont prov_font = ui_fit_small_font(from, layout.big, text_w, layout.line_small);
 #else
     GFont prov_font = small;
 #endif
     text_box(ctx, from, prov_font, GRect(x, grid_bottom, w, layout.line_small), s_muted);
-    snprintf(from, sizeof(from), "Resting from %s", summary->resting_source);
+    snprintf(from, sizeof s_heart_line, "Resting from %s", summary->resting_source);
 #if CAP_LOOK
     prov_font = ui_fit_small_font(from, layout.big, text_w, layout.line_small);
 #endif
     text_box(ctx, from, prov_font,
              GRect(x, grid_bottom + layout.line_small, w, layout.line_small), s_muted);
   } else {
-    char from[36];
+    char *from = s_heart_line;
     const char *source = summary->source[0] ? summary->source : summary->resting_source;
 #if CAP_LOOK
     if (choice == 1 && summary->resting_source[0]) source = summary->resting_source;
 #endif
     if (source[0]) {
-      snprintf(from, sizeof(from), "From %s", source);
+      snprintf(from, sizeof s_heart_line, "From %s", source);
 #if CAP_LOOK
       GFont prov_font = ui_fit_small_font(from, layout.big, text_w, layout.line_small);
 #else
@@ -3158,6 +3177,12 @@ static void beat_phase(void *data) {
     s_beat_big = false;
     return;
   }
+#if PAGE_ANIMATION
+  if (s_transition_active) {
+    beat_schedule(BEAT_FRAME_MS);
+    return;
+  }
+#endif
   int interval = 60000 / s_beat_bpm;
   if (interval < BEAT_FRAME_MS * 2) interval = BEAT_FRAME_MS * 2;
   s_in_beat_callback = true;

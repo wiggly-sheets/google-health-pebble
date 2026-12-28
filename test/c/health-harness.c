@@ -312,7 +312,7 @@ int main(void) {
   /* M2: buffer sizes, outbound keys and the updating timer. */
   health_open_messages();
 #if defined(PBL_PLATFORM_APLITE)
-  CHECK(g_open_inbound == 256 && g_open_outbound == 128);
+  CHECK(g_open_inbound == 256 && g_open_outbound == 32);
 #else
   CHECK(g_open_inbound == 1024 && g_open_outbound == 128);
 #endif
@@ -828,6 +828,8 @@ int main(void) {
     fm_int(MESSAGE_KEY_Steps, 4242);
     deliver();
     CHECK(g_store_writes == writes_before + 1);
+    CHECK(g_redraws == redraws_before);
+    if (g_timer_callback) g_timer_callback(g_timer_context);
     CHECK(g_redraws == redraws_before + 1);
   g_timer_timeout = 0;
   g_timer_registers = 0;
@@ -857,6 +859,8 @@ int main(void) {
     redraws_before = g_redraws;
     int blob_writes_before = g_store_writes;
     deliver();
+    CHECK(g_redraws == redraws_before);
+    if (g_timer_callback) g_timer_callback(g_timer_context);
     CHECK(g_redraws == redraws_before + 1);
     CHECK(g_store_writes == blob_writes_before);
     g_fail_open = true;
@@ -923,10 +927,13 @@ int main(void) {
     CHECK(before.steps == 4321);
     g_fail_store_write = false;
     g_timer_callback = NULL;
+    int redraws_before = g_redraws;
     fm_reset();
     fm_bytes(MESSAGE_KEY_WatchBlob, empty_blob, sizeof(empty_blob));
     deliver();
-    CHECK(g_timer_callback == NULL);
+    CHECK(g_timer_callback != NULL);
+    if (g_timer_callback) g_timer_callback(g_timer_context);
+    CHECK(g_redraws == redraws_before + 1);
     Summary stored2;
     CHECK(storage_load(&stored2));
     CHECK(stored2.steps == 4322);

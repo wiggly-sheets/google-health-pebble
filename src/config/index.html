@@ -384,14 +384,12 @@
   };
   var STYLE_PRESETS = {
     minimal: { hiddenPages: ['battery', 'workouts'], overviewRows: 'SLH', textSize: 'large',
-      heartbeat: false, dots: true, time: true, battery: true, metrics: [],
+      metrics: [],
       pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } },
     classic: { hiddenPages: [], overviewRows: 'SLHAUF', textSize: 'regular',
-      heartbeat: true, dots: true, time: true, battery: true,
       metrics: ['floors', 'active_minutes', 'active_hours'],
       pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } },
     bold: { hiddenPages: [], overviewRows: 'SLHAUF', textSize: 'xlarge',
-      heartbeat: true, dots: true, time: true, battery: true,
       metrics: ['floors', 'active_minutes', 'active_hours', 'calories', 'sleep_stages', 'resting_heart_rate'],
       pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } }
   };
@@ -1228,8 +1226,6 @@
     var next = cloneSettings(settings);
     next.pages = PAGE_IDS.slice();
     next.hiddenPages = preset.hiddenPages.slice();
-    next.dots = preset.dots; next.time = preset.time; next.battery = preset.battery;
-    next.heartbeat = preset.heartbeat;
     next.overviewRows = preset.overviewRows;
     next.textSize = preset.textSize;
     var metrics = {};

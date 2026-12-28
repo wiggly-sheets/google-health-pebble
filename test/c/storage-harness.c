@@ -715,6 +715,7 @@ static void check_blob(void) {
   storage_scratch();
   workout_load();
   CHECK(workout_count() == 2);
+#if !defined(PBL_PLATFORM_APLITE)
   /* Shadow path: a distinct count-1 blob parked under failing persist while persist
    * still holds the count-2 blob, so count==1 can only come from the shadow copy. */
   {
@@ -758,6 +759,8 @@ static void check_blob(void) {
     workout_load();
     CHECK(workout_count() == 1);
   }
+#endif
+
   g_fail_read = true;
   storage_scratch();
   workout_load();

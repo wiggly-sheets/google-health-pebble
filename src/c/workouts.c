@@ -23,7 +23,7 @@ typedef enum {
 static OverlayKind s_overlay;
 static int s_sel;
 static int s_filter_day;  // -1 all sessions, else a day offset
-static char s_forecast_texts[WORKOUT_DAYS][32];  // Own buffer, outside the storage blob/scratch union.
+static char s_forecast_texts[WORKOUT_DAYS][24];  // Own buffer, outside the storage blob/scratch union.
 static uint8_t s_forecast_cache[WORKOUT_FORECAST_BYTES];
 static int s_forecast_day = -1;
 
@@ -727,7 +727,7 @@ static void forecast_precompute(void) {
     char label[16];
     if (!workout_forecast_row((uint8_t)day, &steps, &active, &avgHr)) continue;
     offset_label(WORKOUT_DAYS - 1 - day, true, label, sizeof(label));
-    snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s  %d  %dm  %d",
+    snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s %d %dm %d",
              label, steps, active, avgHr);
   }
   memcpy(s_forecast_cache, rows, WORKOUT_FORECAST_BYTES);
