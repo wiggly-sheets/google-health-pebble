@@ -40,5 +40,5 @@ void overlay_move(int delta);
 /** Routes one button press; on_workouts_page gates opening the browser from the page. */
 bool overlay_handle_key(ButtonId button, bool on_workouts_page);
 
-/** Opens the weekly forecast; false when there is no forecast to show. */
+/** Opens the weekly forecast, showing its no-data hint when there is no forecast yet. */
 bool overlay_handle_long_select(void);

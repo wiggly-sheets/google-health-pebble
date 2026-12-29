@@ -184,7 +184,9 @@ void workouts_draw(GContext *ctx, Layout layout) {
   int x = inner.origin.x;
   int w = inner.size.w;
   int y = inner.origin.y + header_h(layout);
+#if !CAP_LOOK
   GFont small = small_font(layout.big);
+#endif
 
   uint8_t count = workout_count();
   int total = 0;
@@ -427,6 +429,7 @@ static void draw_workout_icon(GContext *ctx, GPoint center, int size, uint8_t ty
 }
 #endif
 
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 /** One list row: inverted while selected. */
 static void draw_row(GContext *ctx, GRect row, const char *text, GFont font, bool selected) {
   if (selected) {
@@ -438,6 +441,7 @@ static void draw_row(GContext *ctx, GRect row, const char *text, GFont font, boo
                      GRect(row.origin.x + 4, row.origin.y, row.size.w - 8, row.size.h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
+#endif
 
 static void draw_list(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;

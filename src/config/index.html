@@ -173,7 +173,7 @@
         <button type="button" class="secondary" data-preset="bold">Bold</button>
       </div>
     </div>
-    <p class="hint">Presets set pages, text size and readings. Fine-tune anything below.</p>
+    <p class="hint" id="presetsHint">Presets set pages, text size and readings. Fine-tune anything below.</p>
     <label for="theme">Theme</label>
     <select id="theme" class="settings-input">
       <option value="auto">Auto (light day, dark night)</option>
@@ -424,6 +424,7 @@
   var gesturesCard = $('gesturesCard');
   var overviewRowsEl = $('overviewRows');
   var lookFields = $('lookFields');
+  var presetsHint = $('presetsHint');
   var capsNote = $('capsNote');
   var themeEl = $('theme');
   var textSizeEl = $('textSize');
@@ -606,6 +607,9 @@
     });
     heartbeatRow.hidden = limited;
     gesturesCard.hidden = limited;
+    presetsHint.textContent = limited
+      ? 'Presets set pages and readings. Fine-tune the rest below.'
+      : 'Presets set pages, text size and readings. Fine-tune anything below.';
     capsNote.hidden = !limited;
     accentRow.hidden = limited || platform === 'diorite' || platform === 'flint';
   }

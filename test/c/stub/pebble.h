@@ -1,6 +1,6 @@
 #pragma once
 
-/* Host stub for the Pebble SDK header: only what storage.c and health.c touch. */
+/* Host stub for the Pebble SDK header: only what the C harnesses touch. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,6 +18,34 @@ typedef struct { GPoint origin; GSize size; } GRect;
 typedef struct { uint8_t argb; } GColor;
 typedef void *GFont;
 typedef struct GContext GContext;
+
+#define GPoint(x, y) ((GPoint){(x), (y)})
+#define GRect(x, y, w, h) ((GRect){(GPoint){(x), (y)}, (GSize){(w), (h)}})
+
+typedef enum { BUTTON_ID_UP, BUTTON_ID_DOWN, BUTTON_ID_SELECT, BUTTON_ID_BACK } ButtonId;
+typedef enum { GTextOverflowModeTrailingEllipsis = 0 } GTextOverflowMode;
+typedef enum { GTextAlignmentLeft = 0, GTextAlignmentRight = 1 } GTextAlignment;
+typedef int GCornerMask;
+#define GCornerNone 0
+#define GCornersAll 0x0f
+
+#define FONT_KEY_GOTHIC_14 "GOTHIC_14"
+#define FONT_KEY_GOTHIC_14_BOLD "GOTHIC_14_BOLD"
+#define FONT_KEY_GOTHIC_18 "GOTHIC_18"
+#define FONT_KEY_GOTHIC_18_BOLD "GOTHIC_18_BOLD"
+#define FONT_KEY_GOTHIC_24_BOLD "GOTHIC_24_BOLD"
+
+GFont fonts_get_system_font(const char *font_key);
+void graphics_context_set_fill_color(GContext *ctx, GColor color);
+void graphics_context_set_stroke_color(GContext *ctx, GColor color);
+void graphics_context_set_stroke_width(GContext *ctx, uint8_t width);
+void graphics_context_set_text_color(GContext *ctx, GColor color);
+void graphics_draw_text(GContext *ctx, const char *text, GFont font, GRect box,
+                        GTextOverflowMode overflow_mode, GTextAlignment alignment, void *box_out);
+void graphics_fill_rect(GContext *ctx, GRect rect, uint8_t radius, GCornerMask corners);
+void graphics_fill_circle(GContext *ctx, GPoint center, uint16_t radius);
+void graphics_draw_circle(GContext *ctx, GPoint center, uint16_t radius);
+void graphics_draw_line(GContext *ctx, GPoint p1, GPoint p2);
 
 /* AppMessage tuples. */
 typedef enum { TUPLE_INT, TUPLE_UINT, TUPLE_CSTRING, TUPLE_BYTE_ARRAY } TupleType;

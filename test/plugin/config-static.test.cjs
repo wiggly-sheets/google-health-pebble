@@ -967,6 +967,10 @@ test('config: an Aplite watch shows only Theme and hides the other appearance se
   assert.match(SCRIPT, /var limited = platform === 'aplite';/);
   assert.match(SCRIPT, /platform === 'aplite' && id === 'battery'\) return;/);
   assert.match(SCRIPT, /lookFields.hidden = limited;/);
+  assert.match(PAGE, /<p class="hint" id="presetsHint">Presets set pages, text size and readings\. Fine-tune anything below\.<\/p>/);
+  assert.match(SCRIPT, /var presetsHint = \$\('presetsHint'\);/);
+  assert.match(SCRIPT, /presetsHint\.textContent = limited/);
+  assert.match(SCRIPT, /Presets set pages and readings\. Fine-tune the rest below\./);
   assert.match(PAGE, /\[hidden\] \{ display: none; \}/);
   assert.match(SCRIPT, /heartbeatRow\.hidden = limited;/);
   assert.match(SCRIPT, /gesturesCard\.hidden = limited;/);
