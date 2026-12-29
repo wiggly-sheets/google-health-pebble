@@ -22,7 +22,8 @@ Six pages: Overview first, the rest reorderable: Overview with the rows you choo
 active zone minutes, last night's sleep and efficiency, your latest and resting heart rate, the
 paired tracker's battery level and last sync, and a Workouts page with the week's total time and
 latest session. Select opens the session browser, and holding Select shows a seven-day forecast
-of steps, active minutes, and average heart rate. Classic Pebble has five pages: the same set without Battery. Display settings cover Minimal, Classic and Bold presets, Huge text size, MIP-aware Light, Dark and Auto themes, high contrast, units, overview rows, and metric toggles. The phone does the talking: it signs in to
+of steps, active time, and average heart rate. Active time shows minutes under an hour and
+hours+minutes otherwise. Classic Pebble has five pages: the same set without Battery. Display settings cover Minimal, Classic and Bold presets, Huge text size, MIP-aware Light, Dark and Auto themes, high contrast, units, overview rows, and metric toggles. The phone does the talking: it signs in to
 Google Health once, fetches the data, and sends a small summary to the watch. The settings page
 also lists the last seven days of workouts, grouped by day, with duration, distance, calories,
 steps, average heart rate, pace, heart-rate zones, splits, and notes.

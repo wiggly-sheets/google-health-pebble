@@ -159,16 +159,22 @@ Pitfalls:
   widens the text box only when the figure would collide.
 - In `draw_grid()`, capacity is `rows * 2` and one slot becomes "+N" when the cells do not fit.
   `CELL_MAX` is 10 and `s_cells` is static because the app stack cannot hold it per draw.
+  On Huge, `draw_grid()` delegates to `draw_grid_huge()`, which draws full-width
+  `overview_row()` rows. `draw_heart()` also keeps its custom headline, default reading and
+  provenance in separate noinline helpers, and `heart_cells()`/`draw_heart_graph()` are noinline;
+  keeping the frame small is what stops Flint from faulting on Huge.
 - Large and Extra large text drop features per page, not in one fixed cross-page order: Overview gives
   up the progress bar, then truncates rows from the end; Today gives up the progress bar,
   then the goal line; the hourly graph lives only on Heart (`draw_heart()`), before a stat
-  is hidden behind +N anywhere. Huge is stricter: it keeps only the page's main reading and one
-  key line. Overview shows at most three rows and no progress bar; Today drops the progress bar,
-  progress bar, seven-day step strip, exercise strip, and secondary grid (the goal line stays);
-  Sleep drops the stages bar and grid; Heart drops
-  the graph and grid. The per-page main reading lives in `Summary.page_stats` (three nibbles:
-  Today, Sleep, Heart; zero is the default Steps/Sleep/BPM). On Aplite appearance is fixed
-  regular, the main-stat picker and Huge are compiled out, and `page_stats` resets to zero.
+  is hidden behind +N anywhere. Huge keeps the page's main reading and key line, then shows
+  secondary metrics as full-width rows where they fit: Overview shows at most three rows and no
+  progress bar; Today drops the progress bar, seven-day step strip, exercise strip, and gives the
+  goal line up to a secondary row when space is tight; Sleep drops the stages bar but keeps
+  efficiency and as many secondary rows as fit, reserving room on custom headlines so the
+  duration/efficiency line stays when present; Heart drops the graph and second provenance line
+  and shows secondary rows when they fit. The per-page main reading lives in `Summary.page_stats`
+  (three nibbles: Today, Sleep, Heart; zero is the default Steps/Sleep/BPM). On Aplite appearance is
+  fixed regular, the main-stat picker and Huge are compiled out, and `page_stats` resets to zero.
 - Main-stat options live in `PAGE_STATS` in the plugin, PKJS, and config page, with a fixed
   order per page; a selected optional metric is skipped from the secondary grid so it is not
   drawn twice.

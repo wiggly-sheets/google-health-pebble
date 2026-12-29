@@ -93,11 +93,11 @@ static int session_hr(const uint8_t *record) {
 
 static void offset_label(int offset, bool short_form, char *out, size_t size) {
   if (offset <= 0) {
-    snprintf(out, size, "Today");
+    strcpy(out, "Today");
     return;
   }
   if (!short_form && offset == 1) {
-    snprintf(out, size, "Yesterday");
+    strcpy(out, "Yesterday");
     return;
   }
   time_t now = time(NULL);
@@ -105,7 +105,7 @@ static void offset_label(int offset, bool short_form, char *out, size_t size) {
   if (short_form && local) {
     // Weekday by table: no mktime/strftime needed for the short form (DST cannot change a weekday count).
     static const char *const days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    snprintf(out, size, "%s", days[(local->tm_wday - offset + 7) % 7]);
+    strcpy(out, days[(local->tm_wday - offset + 7) % 7]);
     return;
   }
   if (local) {
@@ -130,7 +130,7 @@ static void session_length(int minutes, char *out, size_t size) {
   if (minutes < 60) {
     snprintf(out, size, "%dm", minutes);
   } else {
-    snprintf(out, size, "%dh%02d", minutes / 60, minutes % 60);
+    snprintf(out, size, "%dh%02dm", minutes / 60, minutes % 60);
   }
 }
 
@@ -222,9 +222,8 @@ void workouts_draw(GContext *ctx, Layout layout) {
                GRect(x, span_y, w, layout.line_small), ui_muted());
     }
     if (ui_status_is_alert()) {
-      const char *alert = ui_status_line_text(layout);
-      text_box(ctx, alert, ui_fit_small_font(alert, layout.big, text_w, layout.line_small),
-               GRect(x, hint_top, w, layout.line_small), ui_ink());
+      ui_draw_alert_line(ctx, layout, GRect(x, hint_top, w, layout.line_small),
+                         ui_status_line_text(layout));
     }
 #else
     text_box(ctx, none, body_font(layout.big, layout.tight),
@@ -233,8 +232,8 @@ void workouts_draw(GContext *ctx, Layout layout) {
              GRect(x, y + inner.size.h / 4 + layout.line_body + 8, w, layout.line_small), ui_muted());
     if (ui_status_is_alert()) {
       int hint_top = inner.origin.y + inner.size.h - layout.line_small;
-      text_box(ctx, ui_status_line_text(layout), small,
-               GRect(x, hint_top, w, layout.line_small), ui_ink());
+      ui_draw_alert_line(ctx, layout, GRect(x, hint_top, w, layout.line_small),
+                         ui_status_line_text(layout));
     }
 #endif
     return;
@@ -335,9 +334,8 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #if CAP_LOOK
   if (hint_top >= inner.origin.y) {
     if (ui_status_is_alert()) {
-      const char *alert = ui_status_line_text(layout);
-      text_box(ctx, alert, ui_fit_small_font(alert, layout.big, text_w, layout.line_small),
-               GRect(x, hint_top, w, layout.line_small), ui_ink());
+      ui_draw_alert_line(ctx, layout, GRect(x, hint_top, w, layout.line_small),
+                         ui_status_line_text(layout));
     } else if (forecast_has_data()) {
       const char *hint = "Hold Select for the week";
       text_box(ctx, hint, ui_fit_small_font(hint, layout.big, text_w, layout.line_small),
@@ -347,8 +345,8 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #else
   if (y < hint_top) {
     if (ui_status_is_alert()) {
-      text_box(ctx, ui_status_line_text(layout), small,
-               GRect(x, hint_top, w, layout.line_small), ui_ink());
+      ui_draw_alert_line(ctx, layout, GRect(x, hint_top, w, layout.line_small),
+                         ui_status_line_text(layout));
     } else if (forecast_has_data()) {
       text_box(ctx, "Hold Select for the week", small,
                GRect(x, hint_top, w, layout.line_small), ui_muted());
@@ -454,6 +452,10 @@ static void draw_list(GContext *ctx, Layout layout) {
   }
 
   int row_h = layout.line_body;
+#if CAP_LOOK
+  // Compact on a round screen would make the pill shorter than the letters it holds.
+  if (row_h < 18) row_h = 18;
+#endif
   int rows = inner.size.h / row_h;
   if (rows < 1) rows = 1;
   int first = s_sel - rows / 2;
@@ -481,27 +483,32 @@ static void draw_list(GContext *ctx, Layout layout) {
     int icon_size = row_h - 4;
     if (icon_size > 14) icon_size = 14;
     if (icon_size < 10) icon_size = 10;
+    int text_w = row.size.w - 8 - icon_size - 3;
+    GFont row_font = body_font(layout.big, layout.tight);
+#if CAP_LOOK
+    row_font = ui_fit_body_font(text, layout.big, layout.tight, text_w, row_h);
+#endif
     GPoint icon_center = GPoint(row.origin.x + 4 + icon_size / 2,
                                 row.origin.y + (row_h - icon_size) / 2 + icon_size / 2);
     draw_workout_icon(ctx, icon_center, icon_size, session_type(record),
                       selected ? ui_background_color() : ui_ink(),
                       selected ? ui_ink() : ui_background_color());
     graphics_context_set_text_color(ctx, selected ? ui_background_color() : ui_ink());
-    graphics_draw_text(ctx, text, body_font(layout.big, layout.tight),
+    graphics_draw_text(ctx, text, row_font,
                        GRect(row.origin.x + 4 + icon_size + 3, row.origin.y,
-                             row.size.w - 8 - icon_size - 3, row.size.h),
+                             text_w, row.size.h),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 #endif
   }
 }
 
 /** One "Label value" detail line; returns the next y. */
-static int kv_line(GContext *ctx, Layout layout, int x, int y, int w, GFont font,
+static int kv_line(GContext *ctx, int x, int y, int w, GFont font, int line_h,
                    const char *label, const char *value) {
   char line[32];
   snprintf(line, sizeof(line), "%s %s", label, value);
-  text_box(ctx, line, font, GRect(x, y, w, layout.line_small), ui_ink());
-  return y + layout.line_small;
+  text_box(ctx, line, font, GRect(x, y, w, line_h), ui_ink());
+  return y + line_h;
 }
 
 static void draw_detail(GContext *ctx, Layout layout) {
@@ -517,21 +524,52 @@ static void draw_detail(GContext *ctx, Layout layout) {
   int x = inner.origin.x;
   int w = inner.size.w;
   int y = inner.origin.y;
+  bool has_distance = session_metres(record) > 0;
+  bool has_calories = session_calories(record) > 0;
+  bool has_hr = session_hr(record) > 0;
+  int kv_count = 1 + (has_distance ? 1 : 0) + (has_calories ? 1 : 0) + (has_hr ? 1 : 0);
+
+  GFont name_font = body_font(layout.big, layout.tight);
   GFont small = small_font(layout.big);
+  int name_box = layout.line_body + 6;
+  int name_adv = layout.line_body + 8;
+  int date_box = layout.line_small;
+  int date_adv = layout.line_small + 4;
+  int kv_h = layout.line_small;
+  int total = name_adv + date_adv + kv_count * kv_h;
+  if (total > inner.size.h) {
+    // First drop the breathing gaps, then step the whole detail down a font tier.
+    name_box = layout.line_body;
+    name_adv = layout.line_body;
+    date_box = layout.line_small;
+    date_adv = layout.line_small;
+    total = name_adv + date_adv + kv_count * kv_h;
+  }
+#if CAP_LOOK
+  if (total > inner.size.h) {
+    int h = (kv_count + 2) * 22 <= inner.size.h ? 22 : 18;
+    name_font = fonts_get_system_font(h == 22 ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
+    small = fonts_get_system_font(h == 22 ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+    name_box = h;
+    name_adv = h;
+    date_box = h;
+    date_adv = h;
+    kv_h = h;
+  }
+#endif
 
 #if defined(PBL_PLATFORM_APLITE)
-  text_box(ctx, session_name(record), body_font(layout.big, layout.tight),
-           GRect(x, y, w, layout.line_body + 6), ui_ink());
+  text_box(ctx, session_name(record), name_font, GRect(x, y, w, name_box), ui_ink());
 #else
   int icon_size = layout.line_body + 6;
   if (icon_size > 16) icon_size = 16;
   if (icon_size < 12) icon_size = 12;
   draw_workout_icon(ctx, GPoint(x + icon_size / 2, y + icon_size / 2), icon_size,
                     session_type(record), ui_ink(), ui_background_color());
-  text_box(ctx, session_name(record), body_font(layout.big, layout.tight),
-           GRect(x + icon_size + 4, y, w - icon_size - 4, layout.line_body + 6), ui_ink());
+  text_box(ctx, session_name(record), name_font,
+           GRect(x + icon_size + 4, y, w - icon_size - 4, name_box), ui_ink());
 #endif
-  y += layout.line_body + 8;
+  y += name_adv;
 
   char day[16];
   char clock[8];
@@ -539,28 +577,27 @@ static void draw_detail(GContext *ctx, Layout layout) {
   session_clock(session_start(record), clock, sizeof(clock));
   char line[32];
   snprintf(line, sizeof(line), "%s \xC2\xB7 %s", day, clock);
-  text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_muted());
-  y += layout.line_small + 4;
+  text_box(ctx, line, small, GRect(x, y, w, date_box), ui_muted());
+  y += date_adv;
 
   char length[12];
   session_length(session_minutes(record), length, sizeof(length));
-  y = kv_line(ctx, layout, x, y, w, small, "Time", length);
+  y = kv_line(ctx, x, y, w, small, kv_h, "Time", length);
 
-  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
-  if (session_metres(record) > 0 && y < hint_top) {
+  if (has_distance) {
     char distance[16];
     format_distance(distance, sizeof(distance), session_metres(record), true);
-    y = kv_line(ctx, layout, x, y, w, small, "Distance", distance);
+    y = kv_line(ctx, x, y, w, small, kv_h, "Distance", distance);
   }
-  if (session_calories(record) > 0 && y < hint_top) {
+  if (has_calories) {
     char kcal[12];
     snprintf(kcal, sizeof(kcal), "%d", session_calories(record));
-    y = kv_line(ctx, layout, x, y, w, small, "Calories", kcal);
+    y = kv_line(ctx, x, y, w, small, kv_h, "Calories", kcal);
   }
-  if (session_hr(record) > 0 && y < hint_top) {
+  if (has_hr) {
     char hr[16];
     snprintf(hr, sizeof(hr), "%d bpm", session_hr(record));
-    kv_line(ctx, layout, x, y, w, small, "Avg HR", hr);
+    kv_line(ctx, x, y, w, small, kv_h, "Avg HR", hr);
   }
 }
 
@@ -639,7 +676,7 @@ static void draw_day_detail(GContext *ctx, Layout layout) {
   day_metric_row(ctx, x, w, y, row_h, label_font, value_font, "Steps", value);
   y += row_h;
 
-  if (have_row) snprintf(value, sizeof(value), "%u min", (unsigned)active);
+  if (have_row) session_length((int)active, value, sizeof(value));
   else snprintf(value, sizeof(value), "--");
   day_metric_row(ctx, x, w, y, row_h, label_font, value_font, "Active", value);
   y += row_h;
@@ -689,7 +726,7 @@ void forecast_draw(GContext *ctx, Layout layout) {
   int header_h = 18;
   int row_h = (inner.size.h - header_h) / WORKOUT_DAYS;
   graphics_context_set_text_color(ctx, ui_muted());
-  graphics_draw_text(ctx, "  Day Steps   Min  HR", font,
+  graphics_draw_text(ctx, "  Day Steps  Time  HR", font,
                      GRect(x + 4, inner.origin.y, w - 8, header_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   for (int day = 0; day < WORKOUT_DAYS; day++) {
@@ -707,20 +744,20 @@ void forecast_draw(GContext *ctx, Layout layout) {
   if (big) hint_h = 22;
   if (inner.size.h - header_h - hint_h < WORKOUT_DAYS * font_h) hint_h = 0;
   int row_h = (inner.size.h - header_h - hint_h) / WORKOUT_DAYS;
-  int day_w = w * 28 / 100;
-  int steps_right = x + w * 58 / 100;
+  int day_w = w * 26 / 100;
+  int steps_right = x + w * 52 / 100;
   int active_right = x + w * 80 / 100;
   int steps_x = x + day_w + 1;
   int active_x = steps_right + 1;
   int hr_x = active_right + 1;
 
   graphics_context_set_text_color(ctx, ui_muted());
-  graphics_draw_text(ctx, "Day", font, GRect(x, inner.origin.y, day_w, header_h),
+  graphics_draw_text(ctx, "Day", font, GRect(x + 1, inner.origin.y, day_w - 1, header_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_draw_text(ctx, "Steps", font,
                      GRect(steps_x, inner.origin.y, steps_right - steps_x, header_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-  graphics_draw_text(ctx, "Min", font,
+  graphics_draw_text(ctx, "Active", font,
                      GRect(active_x, inner.origin.y, active_right - active_x, header_h),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   graphics_draw_text(ctx, "HR", font,
@@ -742,7 +779,7 @@ void forecast_draw(GContext *ctx, Layout layout) {
     }
     graphics_context_set_text_color(ctx, selected ? ui_background_color() : ui_muted());
     graphics_draw_text(ctx, s_forecast_label[day], font,
-                       GRect(x + 3, y, day_w - 3, row_h),
+                       GRect(x + 1, y, day_w - 1, row_h),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     graphics_context_set_text_color(ctx, selected ? ui_background_color() : accent_reading());
     graphics_draw_text(ctx, s_forecast_steps[day], font,
@@ -957,19 +994,22 @@ static void forecast_precompute(void) {
   s_forecast_day = forecast_day_stamp();
 #endif
   for (int day = 0; day < WORKOUT_DAYS; day++) {
-    uint16_t steps, active;
-    uint8_t avgHr;
-    if (!workout_forecast_row((uint8_t)day, &steps, &active, &avgHr)) continue;
+    const uint8_t *row = rows + day * WORKOUT_FORECAST_ROW_BYTES;
+    uint16_t steps = (uint16_t)(row[0] | (row[1] << 8));
+    uint16_t active = (uint16_t)(row[2] | (row[3] << 8));
+    uint8_t avgHr = row[4];
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
     char label[8];
+    char active_text[8];
     offset_label(WORKOUT_DAYS - 1 - day, true, label, sizeof(label));
-    snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%5s %5u %4um %3u",
-             label, (unsigned)steps, (unsigned)active, (unsigned)avgHr);
+    session_length((int)active, active_text, sizeof(active_text));
+    snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%5s %5u %5s %3u",
+             label, (unsigned)steps, active_text, (unsigned)avgHr);
 #else
     offset_label(WORKOUT_DAYS - 1 - day, true,
                  s_forecast_label[day], sizeof(s_forecast_label[day]));
     snprintf(s_forecast_steps[day], sizeof(s_forecast_steps[day]), "%u", (unsigned)steps);
-    snprintf(s_forecast_active[day], sizeof(s_forecast_active[day]), "%um", (unsigned)active);
+    session_length((int)active, s_forecast_active[day], sizeof(s_forecast_active[day]));
     if (avgHr > 0) snprintf(s_forecast_hr[day], sizeof(s_forecast_hr[day]), "%u", (unsigned)avgHr);
     else snprintf(s_forecast_hr[day], sizeof(s_forecast_hr[day]), "--");
 #endif

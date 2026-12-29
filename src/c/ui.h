@@ -36,3 +36,4 @@ GColor ui_background_color(void);
 bool ui_status_is_alert(void);
 bool ui_high_contrast(void);
 const char *ui_status_line_text(Layout layout);
+void ui_draw_alert_line(GContext *ctx, Layout layout, GRect box, const char *text);

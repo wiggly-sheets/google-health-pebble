@@ -159,6 +159,13 @@ const char *ui_status_line_text(Layout layout) {
   return "Updating";
 }
 
+void ui_draw_alert_line(GContext *ctx, Layout layout, GRect box, const char *text) {
+  (void)ctx;
+  (void)layout;
+  (void)box;
+  record_text(text);
+}
+
 GFont fonts_get_system_font(const char *font_key) {
   (void)font_key;
   return (GFont)0;
@@ -309,6 +316,17 @@ int main(void) {
   GContext ctx = {0};
   Layout layout = base_layout();
   uint8_t blob[WORKOUT_MAX];
+  {
+    char buf[16];
+    session_length(59, buf, sizeof(buf));
+    CHECK(strcmp(buf, "59m") == 0);
+    session_length(60, buf, sizeof(buf));
+    CHECK(strcmp(buf, "1h00m") == 0);
+    session_length(80, buf, sizeof(buf));
+    CHECK(strcmp(buf, "1h20m") == 0);
+    session_length(1440, buf, sizeof(buf));
+    CHECK(strcmp(buf, "24h00m") == 0);
+  }
 #if !defined(PBL_PLATFORM_APLITE)
   s_overlay = OVERLAY_DAY;
   s_day_offset = 1;
@@ -341,7 +359,7 @@ int main(void) {
     CHECK(strcmp(s_forecast_active[6], "55m") == 0);
     CHECK(strcmp(s_forecast_hr[6], "120") == 0);
     CHECK(strcmp(s_forecast_steps[4], "8000") == 0);
-    CHECK(strcmp(s_forecast_active[4], "80m") == 0);
+    CHECK(strcmp(s_forecast_active[4], "1h20m") == 0);
     CHECK(strcmp(s_forecast_hr[4], "--") == 0);
 
     clear_text();
@@ -349,6 +367,7 @@ int main(void) {
     CHECK(strstr(g_text, "Today") != NULL);
     CHECK(strstr(g_text, "4321") != NULL);
     CHECK(strstr(g_text, "55m") != NULL);
+    CHECK(strstr(g_text, "1h20m") != NULL);
     CHECK(strstr(g_text, "120") != NULL);
     CHECK(strstr(g_text, "Select for details") != NULL);
     CHECK(strstr(g_text, "Select for workouts") == NULL);
@@ -362,7 +381,7 @@ int main(void) {
     CHECK(strstr(g_text, "Avg HR") != NULL);
     CHECK(strstr(g_text, "Workouts") != NULL);
     CHECK(strstr(g_text, "4321") != NULL);
-    CHECK(strstr(g_text, "55 min") != NULL);
+    CHECK(strstr(g_text, "55m") != NULL);
     CHECK(strstr(g_text, "120 bpm") != NULL);
     CHECK(strstr(g_text, "2 \xC2\xB7 45m") != NULL);
     CHECK(strstr(g_text, "Distance") != NULL);
@@ -376,7 +395,7 @@ int main(void) {
     clear_text();
     overlay_draw(&ctx, layout);
     CHECK(strstr(g_text, "8000") != NULL);
-    CHECK(strstr(g_text, "80 min") != NULL);
+    CHECK(strstr(g_text, "1h20m") != NULL);
     CHECK(strstr(g_text, "--") != NULL);
 
     CHECK(overlay_handle_key(BUTTON_ID_SELECT, false));
@@ -410,13 +429,13 @@ int main(void) {
     CHECK(s_sel == WORKOUT_DAYS - 1 && s_filter_day == -1 && !s_forecast_empty);
     CHECK(strcmp(s_forecast_texts[6], "Today  4321   55m 120") == 0);
     CHECK(strstr(s_forecast_texts[4], "8000") != NULL);
-    CHECK(strstr(s_forecast_texts[4], "80m") != NULL);
+    CHECK(strstr(s_forecast_texts[4], "1h20m") != NULL);
     CHECK(s_forecast_texts[4][strlen(s_forecast_texts[4]) - 1] == '0');
     CHECK(strstr(s_forecast_texts[5], "0m") != NULL);
 
     clear_text();
     forecast_draw(&ctx, layout);
-    CHECK(strstr(g_text, "  Day Steps   Min  HR") != NULL);
+    CHECK(strstr(g_text, "  Day Steps  Time  HR") != NULL);
     CHECK(strstr(g_text, "Today  4321   55m 120") != NULL);
     CHECK(strstr(g_text, "Select for workouts") == NULL);
 

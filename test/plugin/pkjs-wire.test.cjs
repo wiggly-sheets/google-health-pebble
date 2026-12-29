@@ -1745,6 +1745,9 @@ test('pkjs: C dispatch binds enum indices to their meanings', () => {
   assert.match(ui, /FONT_KEY_LECO_42_NUMBERS/);
   assert.match(ui, /bool horizontal = summary->swipe == 0 \|\| summary->swipe == 2;/);
   assert.match(ui, /bool vertical = summary->swipe == 1 \|\| summary->swipe == 2;/);
+  assert.match(ui, /static PAGE_DRAW_NOINLINE void draw_grid_huge/);
+  assert.match(ui, /if \(s_text == 4\) \{\s*draw_grid_huge\(/);
+  assert.match(ui, /huge_grid_reserve\(/);
 });
 
 test('pkjs: the non-Aplite error replay fits the 1024-byte inbox', () => {
