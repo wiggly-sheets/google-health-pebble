@@ -956,9 +956,12 @@ test('config: custom connect sends the three credentials and clears the secrets'
     'secrets never become settings');
 });
 
-test('config: an Aplite watch hides the appearance settings and the Battery page row', () => {
+test('config: an Aplite watch shows only Theme and hides the other appearance settings and Battery row', () => {
   assert.match(PAGE, /<section class="card" id="overviewCard"/);
-  assert.match(PAGE, /<div id="lookFields">/);
+  const lookAt = PAGE.indexOf('<div id="lookFields">');
+  const themeAt = PAGE.indexOf('<select id="theme"');
+  assert.ok(lookAt >= 0 && themeAt >= 0 && themeAt < lookAt,
+    'Theme stays visible on Aplite while lookFields is hidden');
   assert.match(SCRIPT, /function applyCaps\(\)/);
   assert.match(SCRIPT, /platform === 'aplite'/);
   assert.match(SCRIPT, /var limited = platform === 'aplite';/);

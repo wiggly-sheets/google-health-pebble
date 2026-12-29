@@ -182,11 +182,12 @@ RAM for it in the summary record.
   per day for seven days (steps and active minutes as LE16, average heart rate, one pad byte), then a trailing CRC16-CCITT (2 bytes, little-endian) over every preceding byte. `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
-  fixed appearance, no Battery page, no sliding page transitions, no heartbeat animation,
+  Theme (Auto/Light/Dark), no Battery page, no sliding page transitions, no heartbeat animation,
   no Huge tier or per-page main-stat choice, and no weekly day-detail screen; Overview rows,
-  the session browser and the compact weekly overview fit beside the rest (LTO on Aplite made
-  the room). The Workouts page and its data stay. Every other platform has the full set. The
-  settings page reads the watch model from the status reply and hides the controls that model cannot use.
+  the session browser with average heart rate and the compact weekly overview (no footer hint)
+  fit beside the rest (LTO on Aplite made the room). The Workouts page and its data stay. Every
+  other platform has the full set. The settings page reads the watch model from the status reply
+  and hides the controls that model cannot use.
 - `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user
   kept and in their order: `S` steps, `L` sleep, `H` heart, `A` active minutes, `U` active
   hours, `F` floors. The Battery page adds `battery_level`, `battery_status`, `battery_sync`
@@ -293,6 +294,6 @@ reads as up to date.
   High contrast (Flags bit 16) removes muted gray, thickens bars and lines, and keeps the accent
   on key readings. Monochrome watches (diorite, flint) hide the accent picker. Style presets
   Minimal, Classic and Bold are config-only shortcuts that fill existing page, stat and text
-  settings. Aplite compiles theme, high contrast and presets' appearance choices out.
+  settings. Aplite keeps the Theme selector (Auto/Light/Dark); high contrast, text size/font, accent and presets' other appearance choices compile out.
 - The watch reads no sensor of its own. All readings come from Google Health, and the Heart page
   says so.

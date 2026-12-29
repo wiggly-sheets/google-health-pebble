@@ -415,7 +415,7 @@ static void check_sanitize(void) {
   CHECK(record.theme == 0 && record.text_size == 1 && record.font == 1 && record.accent == 0);
   CHECK(record.page_stats == 0x050);
 #else
-  // Aplite has no look settings: every stored choice reads back as the defaults.
+  // Aplite keeps the theme; every other look choice reads back as the default.
   record = base_record();
   record.theme = 2;
   record.text_size = 2;
@@ -423,8 +423,12 @@ static void check_sanitize(void) {
   record.accent = 5;
   record.page_stats = 0x321;
   storage_sanitize(&record);
-  CHECK(record.theme == 0 && record.text_size == 1 && record.font == 1 && record.accent == 0);
+  CHECK(record.theme == 2 && record.text_size == 1 && record.font == 1 && record.accent == 0);
   CHECK(record.page_stats == 0);
+  record = base_record();
+  record.theme = 9;
+  storage_sanitize(&record);
+  CHECK(record.theme == 0);
 #endif
 
   record = base_record();

@@ -96,28 +96,24 @@ static GColor s_background = GColorBlack;
 static GColor s_background_applied;
 static bool s_background_set;
 
-// Aplite compiles the appearance settings out, so the draw code reads fixed defaults there.
+// Aplite keeps the theme; its other appearance settings read fixed defaults.
 #if CAP_LOOK
 #define LOOK_THEME (health_summary()->theme)
 #define LOOK_TEXT (health_summary()->text_size)
 #define LOOK_ACCENT (health_summary()->accent)
 #else
-#define LOOK_THEME 0
+#define LOOK_THEME (health_summary()->theme)
 #define LOOK_TEXT 1
 #define LOOK_ACCENT 0
 #endif
 
 static bool theme_is_light(void) {
-#if CAP_LOOK
   if (LOOK_THEME == 2) return true;
   if (LOOK_THEME == 1) return false;
   time_t now = time(NULL);
   struct tm *local = localtime(&now);
   int hour = local ? local->tm_hour : 8;
   return hour >= 7 && hour < 19;
-#else
-  return LOOK_THEME == 2;
-#endif
 }
 
 bool ui_high_contrast(void) {

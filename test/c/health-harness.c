@@ -561,11 +561,11 @@ int main(void) {
   fm_reset();
   fm_int(MESSAGE_KEY_Theme, 2);
   deliver();
-  CHECK(health_summary()->theme == (CAP_LOOK ? 2 : 0));
+  CHECK(health_summary()->theme == 2);
   fm_reset();
   fm_int(MESSAGE_KEY_Theme, 3);
   deliver();
-  CHECK(health_summary()->theme == (CAP_LOOK ? 2 : 0));
+  CHECK(health_summary()->theme == 2);
   fm_reset();
   fm_int(MESSAGE_KEY_Accent, 5);
   deliver();
@@ -764,9 +764,9 @@ int main(void) {
 #if CAP_LOOK
   fm_int(MESSAGE_KEY_TextSize, 2);
   fm_int(MESSAGE_KEY_Font, 0);
-  fm_int(MESSAGE_KEY_Theme, 1);
   fm_int(MESSAGE_KEY_Accent, 2);
 #endif
+  fm_int(MESSAGE_KEY_Theme, 1);
   fm_str(MESSAGE_KEY_OverviewRows, "SH");
   deliver();
   {
@@ -775,9 +775,9 @@ int main(void) {
 #if CAP_LOOK
     CHECK(stored.text_size == 2);
     CHECK(stored.font == 0);
-    CHECK(stored.theme == 1);
     CHECK(stored.accent == 2);
 #endif
+    CHECK(stored.theme == 1);
     CHECK(strcmp(stored.overview_rows, "SH") == 0);
   }
   /* Unknown status words fall back to HEALTH_OK. */

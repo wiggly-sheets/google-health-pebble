@@ -423,8 +423,8 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     }
   }
   // Normalize once at the boundary, before the early return: the look/overview fields are
-  // the only ones compared afterwards, so a set sanitize merely resets (Aplite) or restates
-  // does not count as a change and skips the persist below.
+  // the only ones compared afterwards, so a set sanitize that merely resets an unsupported
+  // field or restates a value does not count as a change and skips the persist below.
   storage_sanitize(&s_summary);
   if (!touched &&
       (s_summary.theme != look_before[0] || s_summary.accent != look_before[1] ||

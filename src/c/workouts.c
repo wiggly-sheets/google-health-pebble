@@ -85,13 +85,11 @@ static int session_calories(const uint8_t *record) {
   return decoded.kcal;
 }
 
-#if !PBL_PLATFORM_APLITE
 static int session_hr(const uint8_t *record) {
   WorkoutSession decoded;
   workout_decode_record(record, &decoded);
   return decoded.avgHr;
 }
-#endif
 
 static void offset_label(int offset, bool short_form, char *out, size_t size) {
   if (offset <= 0) {
@@ -555,13 +553,11 @@ static void draw_detail(GContext *ctx, Layout layout) {
     snprintf(kcal, sizeof(kcal), "%d", session_calories(record));
     y = kv_line(ctx, layout, x, y, w, small, "Calories", kcal);
   }
-#if !PBL_PLATFORM_APLITE
   if (session_hr(record) > 0 && y < hint_top) {
     char hr[16];
     snprintf(hr, sizeof(hr), "%d bpm", session_hr(record));
     kv_line(ctx, layout, x, y, w, small, "Avg HR", hr);
   }
-#endif
 }
 
 
@@ -687,8 +683,7 @@ void forecast_draw(GContext *ctx, Layout layout) {
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
   int header_h = 18;
-  int hint_h = 18;
-  int row_h = (inner.size.h - header_h - hint_h) / WORKOUT_DAYS;
+  int row_h = (inner.size.h - header_h) / WORKOUT_DAYS;
   graphics_context_set_text_color(ctx, ui_muted());
   graphics_draw_text(ctx, "  Day Steps   Min  HR", font,
                      GRect(x + 4, inner.origin.y, w - 8, header_h),
@@ -697,8 +692,6 @@ void forecast_draw(GContext *ctx, Layout layout) {
     GRect row = GRect(x, inner.origin.y + header_h + day * row_h, w, row_h);
     draw_row(ctx, row, s_forecast_texts[day], font, day == s_sel);
   }
-  text_box(ctx, "Select for workouts", font,
-           GRect(x, inner.origin.y + inner.size.h - hint_h, w, hint_h), ui_muted());
 #else
   GFont font = fonts_get_system_font(
       layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);

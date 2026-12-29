@@ -137,7 +137,7 @@
   <section class="card" aria-labelledby="pagesTitle">
     <h2 id="pagesTitle">Pages</h2>
     <p class="hint">Overview is always first. Turn the other pages on or off, and drag or use the arrows to order them.</p>
-    <p id="capsNote" class="hint" hidden>This watch model has a reduced set: fixed appearance, no Battery page and no heartbeat animation. Its memory cannot hold the rest.</p>
+    <p id="capsNote" class="hint" hidden>This watch model has a reduced set: theme only for appearance, no Battery page, no heartbeat animation and no page transitions. Its memory cannot hold the rest.</p>
     <ul id="pageList" class="pages"></ul>
   </section>
 
@@ -174,13 +174,13 @@
       </div>
     </div>
     <p class="hint">Presets set pages, text size and readings. Fine-tune anything below.</p>
-    <div id="lookFields">
     <label for="theme">Theme</label>
     <select id="theme" class="settings-input">
       <option value="auto">Auto (light day, dark night)</option>
       <option value="dark">Always dark</option>
       <option value="light">Always light</option>
     </select>
+    <div id="lookFields">
     <label for="font">Figure font</label>
     <select id="font" class="settings-input">
       <option value="leco">LECO (digital)</option>
@@ -311,7 +311,7 @@
 
   // Not injected by the build: bump this with package.json on every release (test/plugin/
   // config-static.test.cjs fails when the two disagree).
-  var VERSION = '1.2.8';
+  var VERSION = '1.2.9';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
@@ -595,7 +595,7 @@
   var connecting = false;
   var savedTimer = 0;
   var settings = cloneSettings(DEFAULT_SETTINGS);
-  // Aplite (classic Pebble) compiles the appearance settings out to fit its 24 KiB segment.
+  // Aplite (classic Pebble) keeps Theme but compiles the other appearance settings out to fit its 24 KiB segment.
   var platform = '';
 
   function applyCaps() {
