@@ -196,18 +196,6 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #if CAP_LOOK
   int text_w = w - (layout.big ? 14 : 10);
 #endif
-#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-  uint8_t active_days = 0;
-  for (int day = 0; day < 7; day++) {
-    uint16_t fsteps = 0;
-    uint16_t factive = 0;
-    uint8_t fhr = 0;
-    if (workout_forecast_row((uint8_t)day, &fsteps, &factive, &fhr) &&
-        (fsteps > 0 || factive > 0)) {
-      active_days |= (uint8_t)(1u << day);
-    }
-  }
-#endif
   if (!count) {
     const char *none = "No workouts";
     const char *span = "in the last 7 days";
@@ -245,6 +233,20 @@ void workouts_draw(GContext *ctx, Layout layout) {
                                                                    : inner.origin.y + inner.size.h;
 #endif
 
+  const uint8_t *latest = workout_record(0);
+#if CAP_LOOK
+  // With the old activity dots gone, spread the summary and latest session into the spare height.
+  int full_h = (layout.line_body + 8) + (layout.line_small + 2) + (layout.line_small + 2) +
+               (session_metres(latest) > 0 ? layout.line_small : 0);
+  int mid_gap = 0;
+  if (y + full_h <= content_bottom) {
+    int extra = content_bottom - y - full_h;
+    int pad = extra / 3;
+    y += pad;
+    mid_gap = extra - pad * 2;
+  }
+#endif
+
 #if CAP_LOOK
   if (y + layout.line_body + 6 <= content_bottom)
 #endif
@@ -273,8 +275,10 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #endif
     y += layout.line_small + 2;
   }
+#if CAP_LOOK
+  y += mid_gap;
+#endif
 
-  const uint8_t *latest = workout_record(0);
   char length[12];
   session_length(session_minutes(latest), length, sizeof(length));
   snprintf(line, sizeof(line), "%s %s", session_name(latest), length);
@@ -307,28 +311,6 @@ void workouts_draw(GContext *ctx, Layout layout) {
     y += layout.line_small;
   }
   int hint_top = inner.origin.y + inner.size.h - layout.line_small;
-#endif
-
-#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-  if (active_days && y + layout.line_small + 4 <= content_bottom) {
-    int dot_r = layout.big ? 3 : 2;
-    int dot_gap = layout.big ? 12 : 9;
-    int dots_w = 6 * dot_gap + dot_r * 2;
-    int dot_x = x + w - dots_w - (layout.big ? 14 : 10);
-    if (dot_x < x) dot_x = x;
-    int dot_cy = y + layout.line_small / 2;
-    for (int day = 0; day < 7; day++) {
-      GPoint center = GPoint(dot_x + day * dot_gap + dot_r, dot_cy);
-      if (active_days & (1u << day)) {
-        graphics_context_set_fill_color(ctx, day == 6 ? accent_reading() : ui_ink());
-        graphics_fill_circle(ctx, center, dot_r);
-      } else {
-        graphics_context_set_stroke_color(ctx, ui_muted());
-        graphics_draw_circle(ctx, center, dot_r);
-      }
-    }
-    y += layout.line_small + 2;
-  }
 #endif
 
 #if CAP_LOOK
