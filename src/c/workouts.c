@@ -10,20 +10,31 @@
 // ---------------------------------------------------------------- workouts
 //
 // The phone packs one blob: a version byte, a count, ten bytes per session, then seven daily rows. The page
-// is a week summary; Select opens the session list and a long Select opens the forecast from any
-// page. Overlays draw into the same layer, so a held key costs no heap.
+// is a week summary; Select opens the session list and a long Select opens the weekly overview from
+// any page. Select on a week day opens its detail. Overlays draw into the same layer, so a held key
+// costs no heap.
 
 typedef enum {
   OVERLAY_NONE,
   OVERLAY_LIST,
   OVERLAY_DETAIL,
   OVERLAY_FORECAST,
+  OVERLAY_DAY,
 } OverlayKind;
 
 static OverlayKind s_overlay;
 static int s_sel;
 static int s_filter_day;  // -1 all sessions, else a day offset
-static char s_forecast_texts[WORKOUT_DAYS][24];  // Own buffer, outside the storage blob/scratch union.
+// Own buffers, outside the storage blob/scratch union.
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+static char s_forecast_texts[WORKOUT_DAYS][24];
+#else
+static uint8_t s_day_offset;
+static char s_forecast_label[WORKOUT_DAYS][6];
+static char s_forecast_steps[WORKOUT_DAYS][6];
+static char s_forecast_active[WORKOUT_DAYS][7];
+static char s_forecast_hr[WORKOUT_DAYS][4];
+#endif
 static bool s_forecast_empty;
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 static uint8_t s_forecast_cache[WORKOUT_FORECAST_BYTES];
@@ -147,6 +158,28 @@ static const uint8_t *visible_session(int position) {
   }
   return NULL;
 }
+
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+/** Sessions on one day offset, with their totals. */
+static int day_session_totals(int day_offset, int *minutes, uint32_t *metres, uint32_t *kcal) {
+  int count = 0;
+  int total_minutes = 0;
+  uint32_t total_metres = 0;
+  uint32_t total_kcal = 0;
+  for (uint8_t i = 0; i < workout_count(); i++) {
+    WorkoutSession session;
+    if (!workout_session_decode(i, &session) || session.dayOffset != day_offset) continue;
+    count++;
+    total_minutes += session.durationMin;
+    total_metres += session.metres;
+    total_kcal += session.kcal;
+  }
+  if (minutes) *minutes = total_minutes;
+  if (metres) *metres = total_metres;
+  if (kcal) *kcal = total_kcal;
+  return count;
+}
+#endif
 
 void workouts_draw(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;
@@ -533,6 +566,115 @@ static void draw_detail(GContext *ctx, Layout layout) {
 
 
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+/** One left-label, right-value row on the day detail. */
+static void day_metric_row(GContext *ctx, int x, int w, int y, int h,
+                           GFont label_font, GFont value_font,
+                           const char *label, const char *value) {
+  int label_w = w * 46 / 100;
+  graphics_context_set_text_color(ctx, ui_muted());
+  graphics_draw_text(ctx, label, label_font, GRect(x, y, label_w, h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_context_set_text_color(ctx, ui_ink());
+  graphics_draw_text(ctx, value, value_font, GRect(x + label_w + 2, y, w - label_w - 2, h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+}
+
+static void draw_day_detail(GContext *ctx, Layout layout) {
+  GRect inner = layout.inner;
+  int x = inner.origin.x;
+  int w = inner.size.w;
+  int offset = s_day_offset < WORKOUT_DAYS ? s_day_offset : 0;
+  int day_index = WORKOUT_DAYS - 1 - offset;
+  uint16_t steps = 0;
+  uint16_t active = 0;
+  uint8_t avg_hr = 0;
+  bool have_row = workout_forecast_row((uint8_t)day_index, &steps, &active, &avg_hr);
+  int minutes = 0;
+  uint32_t metres = 0;
+  uint32_t kcal = 0;
+  int sessions = day_session_totals(offset, &minutes, &metres, &kcal);
+  if (!have_row && sessions == 0) {
+    text_box(ctx, "No data", body_font(layout.big, layout.tight), inner, ui_muted());
+    return;
+  }
+
+  bool big = layout.big;
+  bool tight = layout.tight;
+  int title_h = big ? 30 : (tight ? 18 : 24);
+  int gap = tight ? 0 : 4;
+  int hint_h = sessions > 0 ? (tight ? 0 : (big ? 22 : 18)) : 0;
+  int row_count = 4 + (metres > 0 ? 1 : 0) + (kcal > 0 ? 1 : 0);
+  int min_row = big ? 22 : 18;
+  if (hint_h > 0 && inner.size.h - title_h - gap - hint_h < row_count * min_row) {
+    hint_h = 0;
+  }
+  int row_h = (inner.size.h - title_h - gap - hint_h) / row_count;
+  int max_row = big ? 28 : 22;
+  if (row_h > max_row) row_h = max_row;
+  int block_h = title_h + gap + row_h * row_count + hint_h;
+  int top = inner.origin.y;
+  if (block_h < inner.size.h) top += (inner.size.h - block_h) / 2;
+
+  char day[16];
+  offset_label(offset, false, day, sizeof(day));
+  GFont title_font = fonts_get_system_font(
+      tight ? FONT_KEY_GOTHIC_14_BOLD :
+      big ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD);
+  text_box(ctx, day, title_font, GRect(x, top, w, title_h), ui_ink());
+  graphics_context_set_stroke_color(ctx, ui_muted());
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(x, top + title_h - 1), GPoint(x + w, top + title_h - 1));
+
+  GFont label_font = fonts_get_system_font(row_h >= 24 ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  GFont value_font = fonts_get_system_font(
+      row_h >= 26 ? FONT_KEY_GOTHIC_24_BOLD :
+      row_h >= 22 ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD);
+  GFont hint_font = fonts_get_system_font(big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  int y = top + title_h + gap;
+  char value[32];
+
+  if (have_row) snprintf(value, sizeof(value), "%u", (unsigned)steps);
+  else snprintf(value, sizeof(value), "--");
+  day_metric_row(ctx, x, w, y, row_h, label_font, value_font, "Steps", value);
+  y += row_h;
+
+  if (have_row) snprintf(value, sizeof(value), "%u min", (unsigned)active);
+  else snprintf(value, sizeof(value), "--");
+  day_metric_row(ctx, x, w, y, row_h, label_font, value_font, "Active", value);
+  y += row_h;
+
+  if (avg_hr > 0) snprintf(value, sizeof(value), "%u bpm", (unsigned)avg_hr);
+  else snprintf(value, sizeof(value), "--");
+  day_metric_row(ctx, x, w, y, row_h, label_font, value_font, "Avg HR", value);
+  y += row_h;
+
+  if (sessions > 0) {
+    char length[12];
+    session_length(minutes, length, sizeof(length));
+    snprintf(value, sizeof(value), "%d \xC2\xB7 %s", sessions, length);
+  } else {
+    snprintf(value, sizeof(value), "None");
+  }
+  day_metric_row(ctx, x, w, y, row_h, label_font, value_font, "Workouts", value);
+  y += row_h;
+
+  if (metres > 0) {
+    format_distance(value, sizeof(value), (int)metres, true);
+    day_metric_row(ctx, x, w, y, row_h, label_font, value_font, "Distance", value);
+    y += row_h;
+  }
+  if (kcal > 0) {
+    snprintf(value, sizeof(value), "%u", (unsigned)kcal);
+    day_metric_row(ctx, x, w, y, row_h, label_font, value_font, "Calories", value);
+  }
+  if (hint_h > 0) {
+    text_box(ctx, "Select for workouts", hint_font,
+             GRect(x, top + block_h - hint_h, w, hint_h), ui_muted());
+  }
+}
+#endif
+
 void forecast_draw(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;
   if (s_forecast_empty) {
@@ -542,60 +684,84 @@ void forecast_draw(GContext *ctx, Layout layout) {
   if (!workout_forecast()) return;
   int x = inner.origin.x;
   int w = inner.size.w;
-  GFont small = small_font(layout.big);
-#if CAP_LOOK
-  GFont title_font = small;
-  GFont row_font = small;
-  int title_h = layout.line_small;
-  // Seven rows cannot carry huge type; the forecast falls back to compact face rows.
-  if (layout.line_small >= 32) {
-    title_font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
-    row_font = title_font;
-    title_h = 22;
-    if ((inner.size.h - title_h) / WORKOUT_DAYS < 22) {
-      title_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
-      row_font = title_font;
-      title_h = 16;
-    }
-  }
-  text_box(ctx, "Steps \xC2\xB7 min \xC2\xB7 bpm", title_font,
-           GRect(x, inner.origin.y, w, title_h), ui_muted());
-  int y = inner.origin.y + title_h;
-  int row_h = (inner.size.h - title_h) / WORKOUT_DAYS;
-  int max_row = (layout.line_small >= 32) ? title_h + 6 : layout.line_small + 6;
-  if (row_h > max_row) row_h = max_row;
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  int header_h = 18;
+  int hint_h = 18;
+  int row_h = (inner.size.h - header_h - hint_h) / WORKOUT_DAYS;
+  graphics_context_set_text_color(ctx, ui_muted());
+  graphics_draw_text(ctx, "  Day Steps   Min  HR", font,
+                     GRect(x + 4, inner.origin.y, w - 8, header_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   for (int day = 0; day < WORKOUT_DAYS; day++) {
-    GRect box = GRect(x, y + day * row_h, w, row_h);
-    if (day == s_sel) {
-      graphics_context_set_fill_color(ctx, ui_ink());
-      graphics_fill_rect(ctx, box, 3, GCornersAll);
-      graphics_context_set_text_color(ctx, ui_background_color());
-    } else {
-      graphics_context_set_text_color(ctx, ui_ink());
-    }
-    graphics_draw_text(ctx, s_forecast_texts[day], row_font,
-                       GRect(box.origin.x + 4, box.origin.y, box.size.w - 8, box.size.h),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    GRect row = GRect(x, inner.origin.y + header_h + day * row_h, w, row_h);
+    draw_row(ctx, row, s_forecast_texts[day], font, day == s_sel);
   }
+  text_box(ctx, "Select for workouts", font,
+           GRect(x, inner.origin.y + inner.size.h - hint_h, w, hint_h), ui_muted());
 #else
-  int title_h = layout.line_small;
-  text_box(ctx, "Steps \xC2\xB7 min \xC2\xB7 bpm", small,
-           GRect(x, inner.origin.y, w, title_h), ui_muted());
-  int y = inner.origin.y + title_h;
-  int row_h = (inner.size.h - title_h) / WORKOUT_DAYS;
-  if (row_h > layout.line_small + 6) row_h = layout.line_small + 6;
+  GFont font = fonts_get_system_font(
+      layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
+  int header_h = 18;
+  int hint_h = 18;
+  bool big = layout.big;
+  int font_h = big ? 22 : 18;
+  if (big) header_h = 22;
+  if (big) hint_h = 22;
+  if (inner.size.h - header_h - hint_h < WORKOUT_DAYS * font_h) hint_h = 0;
+  int row_h = (inner.size.h - header_h - hint_h) / WORKOUT_DAYS;
+  int day_w = w * 28 / 100;
+  int steps_right = x + w * 58 / 100;
+  int active_right = x + w * 80 / 100;
+  int steps_x = x + day_w + 1;
+  int active_x = steps_right + 1;
+  int hr_x = active_right + 1;
+
+  graphics_context_set_text_color(ctx, ui_muted());
+  graphics_draw_text(ctx, "Day", font, GRect(x, inner.origin.y, day_w, header_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, "Steps", font,
+                     GRect(steps_x, inner.origin.y, steps_right - steps_x, header_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  graphics_draw_text(ctx, "Min", font,
+                     GRect(active_x, inner.origin.y, active_right - active_x, header_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  graphics_draw_text(ctx, "HR", font,
+                     GRect(hr_x, inner.origin.y, x + w - hr_x, header_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  graphics_context_set_stroke_color(ctx, ui_muted());
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_line(ctx, GPoint(x, inner.origin.y + header_h - 1),
+                     GPoint(x + w, inner.origin.y + header_h - 1));
+
+  int grid_y = inner.origin.y + header_h;
   for (int day = 0; day < WORKOUT_DAYS; day++) {
-    GRect box = GRect(x, y + day * row_h, w, row_h);
-    if (day == s_sel) {
+    int y = grid_y + day * row_h;
+    GRect box = GRect(x, y, w, row_h);
+    bool selected = day == s_sel;
+    if (selected) {
       graphics_context_set_fill_color(ctx, ui_ink());
-      graphics_fill_rect(ctx, box, 3, GCornersAll);
-      graphics_context_set_text_color(ctx, ui_background_color());
-    } else {
-      graphics_context_set_text_color(ctx, ui_ink());
+      graphics_fill_rect(ctx, box, 4, GCornersAll);
     }
-    graphics_draw_text(ctx, s_forecast_texts[day], small,
-                       GRect(box.origin.x + 4, box.origin.y, box.size.w - 8, box.size.h),
+    graphics_context_set_text_color(ctx, selected ? ui_background_color() : ui_muted());
+    graphics_draw_text(ctx, s_forecast_label[day], font,
+                       GRect(x + 3, y, day_w - 3, row_h),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_context_set_text_color(ctx, selected ? ui_background_color() : accent_reading());
+    graphics_draw_text(ctx, s_forecast_steps[day], font,
+                       GRect(steps_x, y, steps_right - steps_x, row_h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    graphics_context_set_text_color(ctx, selected ? ui_background_color() : ui_ink());
+    graphics_draw_text(ctx, s_forecast_active[day], font,
+                       GRect(active_x, y, active_right - active_x, row_h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    graphics_draw_text(ctx, s_forecast_hr[day], font,
+                       GRect(hr_x, y, x + w - hr_x, row_h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  }
+  if (hint_h > 0) {
+    text_box(ctx, "Select for details", font,
+             GRect(x, inner.origin.y + inner.size.h - hint_h, w, hint_h), ui_muted());
   }
 #endif
 }
@@ -608,6 +774,11 @@ void overlay_draw(GContext *ctx, Layout layout) {
     case OVERLAY_DETAIL:
       draw_detail(ctx, layout);
       break;
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+    case OVERLAY_DAY:
+      draw_day_detail(ctx, layout);
+      break;
+#endif
     default:
       break;
   }
@@ -629,9 +800,23 @@ static void overlay_open_detail(void) {
   ui_redraw();
 }
 
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+static void overlay_open_day(int day) {
+  if (day < 0) day = 0;
+  if (day >= WORKOUT_DAYS) day = WORKOUT_DAYS - 1;
+  s_day_offset = (uint8_t)(WORKOUT_DAYS - 1 - day);
+  s_filter_day = -1;
+  s_overlay = OVERLAY_DAY;
+  ui_redraw();
+}
+#endif
+
 static void overlay_close(void) {
   s_overlay = OVERLAY_NONE;
   s_filter_day = -1;
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  s_day_offset = 0;
+#endif
   s_sel = 0;
   s_forecast_empty = false;
   ui_redraw();
@@ -640,6 +825,9 @@ static void overlay_close(void) {
 void overlay_reset(void) {
   s_overlay = OVERLAY_NONE;
   s_filter_day = -1;
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  s_day_offset = 0;
+#endif
   s_sel = 0;
   s_forecast_empty = false;
 }
@@ -650,6 +838,16 @@ bool overlay_is_open(void) {
 
 /** Up/Down inside the browser moves the selection; the page never changes there. */
 void overlay_move(int delta) {
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+  if (s_overlay == OVERLAY_DAY) {
+    int day = WORKOUT_DAYS - 1 - (int)s_day_offset + delta;
+    if (day < 0) day = 0;
+    if (day >= WORKOUT_DAYS) day = WORKOUT_DAYS - 1;
+    s_day_offset = (uint8_t)(WORKOUT_DAYS - 1 - day);
+    ui_redraw();
+    return;
+  }
+#endif
   int count = s_overlay == OVERLAY_FORECAST ? WORKOUT_DAYS : visible_count();
   if (count <= 0) return;
   s_sel += delta;
@@ -683,9 +881,23 @@ bool overlay_handle_key(ButtonId button, bool on_workouts_page) {
         return true;
       }
       if (s_overlay == OVERLAY_FORECAST) {
-        if (!s_forecast_empty) overlay_open_list(WORKOUT_DAYS - 1 - s_sel);
+        if (!s_forecast_empty) {
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+          overlay_open_list(WORKOUT_DAYS - 1 - s_sel);
+#else
+          overlay_open_day(s_sel);
+#endif
+        }
         return true;
       }
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+      if (s_overlay == OVERLAY_DAY) {
+        if (day_session_totals((int)s_day_offset, NULL, NULL, NULL) > 0) {
+          overlay_open_list((int)s_day_offset);
+        }
+        return true;
+      }
+#endif
       if (on_workouts_page && workout_count() > 0) {
         overlay_open_list(-1);
         return true;
@@ -696,6 +908,19 @@ bool overlay_handle_key(ButtonId button, bool on_workouts_page) {
         overlay_back_to_list();
         return true;
       }
+#if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+      if (s_overlay == OVERLAY_DAY) {
+        s_overlay = OVERLAY_FORECAST;
+        s_sel = WORKOUT_DAYS - 1 - (int)s_day_offset;
+        ui_redraw();
+        return true;
+      }
+      if (s_overlay == OVERLAY_LIST && s_filter_day >= 0) {
+        s_overlay = OVERLAY_DAY;
+        ui_redraw();
+        return true;
+      }
+#endif
       if (overlay_is_open()) {
         overlay_close();
         return true;
@@ -737,11 +962,20 @@ static void forecast_precompute(void) {
   for (int day = 0; day < WORKOUT_DAYS; day++) {
     uint16_t steps, active;
     uint8_t avgHr;
-    char label[16];
     if (!workout_forecast_row((uint8_t)day, &steps, &active, &avgHr)) continue;
+#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
+    char label[8];
     offset_label(WORKOUT_DAYS - 1 - day, true, label, sizeof(label));
-    snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%s %d %dm %d",
-             label, steps, active, avgHr);
+    snprintf(s_forecast_texts[day], sizeof(s_forecast_texts[day]), "%5s %5u %4um %3u",
+             label, (unsigned)steps, (unsigned)active, (unsigned)avgHr);
+#else
+    offset_label(WORKOUT_DAYS - 1 - day, true,
+                 s_forecast_label[day], sizeof(s_forecast_label[day]));
+    snprintf(s_forecast_steps[day], sizeof(s_forecast_steps[day]), "%u", (unsigned)steps);
+    snprintf(s_forecast_active[day], sizeof(s_forecast_active[day]), "%um", (unsigned)active);
+    if (avgHr > 0) snprintf(s_forecast_hr[day], sizeof(s_forecast_hr[day]), "%u", (unsigned)avgHr);
+    else snprintf(s_forecast_hr[day], sizeof(s_forecast_hr[day]), "--");
+#endif
   }
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   memcpy(s_forecast_cache, rows, WORKOUT_FORECAST_BYTES);
@@ -772,6 +1006,7 @@ bool overlay_handle_long_select(void) {
   // overlay with a hint, so a long Select never looks ignored.
   s_forecast_empty = !forecast_has_data();
   if (!s_forecast_empty) forecast_precompute();
+  s_filter_day = -1;
   s_overlay = OVERLAY_FORECAST;
   s_sel = WORKOUT_DAYS - 1;
   ui_redraw();

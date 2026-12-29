@@ -12,7 +12,7 @@ Six pages: Overview always first, then Today, Sleep, Heart, Battery, and Workout
 - **Today** — steps against your goal with a progress bar, plus distance, floors, active hours, active minutes, calories, active zone minutes (total plus fat-burn, cardio and peak), and exercise days (days this week with a workout; no progress bar on Classic Pebble).
 - **Sleep** — duration and efficiency, a stacked stage bar with a legend, awake minutes, respiratory rate, blood oxygen, and skin temperature.
 - **Heart** — latest heart rate as one line, such as `72 bpm`, plus a line of today's hourly average heart rate. Hours with no reading leave a gap. Resting heart rate, heart-rate variability, weight and VO2 max sit below when enabled.
-- **Workouts** — this week's total workout time and count, plus the latest session with its type, length, distance, and calories. Select opens the full session list, and Select again opens one session's time, distance, calories, and average heart rate (no average heart rate on Classic Pebble). Hold Select on any page for the seven-day forecast: steps, active minutes, and average heart rate per day, newest at the bottom. If the week has no forecast data yet, the overlay shows that message instead of doing nothing.
+- **Workouts** — this week's total workout time and count, plus the latest session with its type, length, distance, and calories. Select opens the full session list, and Select again opens one session's time, distance, calories, and average heart rate (no average heart rate on Classic Pebble). Hold Select on any page for the weekly overview: aligned steps, active minutes, and average heart rate columns per day, newest at the bottom. On color watches, Select on a day opens its detail page (steps, active minutes, average heart rate, workout count and time, distance, and calories), and Select again opens that day's sessions. On Aplite the overview stays compact and Select opens that day's sessions directly. If the week has no forecast data yet, the overlay shows that message instead of doing nothing.
 - **Battery** — the paired tracker's name, charge percent, a High, Medium, Low or Empty status, and the last sync time. On colour watches the fill is red at 20% or below, orange at 50% or below, and green above 50%. When the Google account has not granted the settings scope the page shows a reconnect hint instead of a stale level.
 
 Skin temperature is the nightly value relative to your own baseline, so the delta matters more than the absolute number. Blood oxygen is a sleep average, and respiratory rate is measured while asleep. The watch app does not read any sensor itself.
@@ -130,7 +130,7 @@ Pebble OS watchfaces that support Pebble Plugins can show readings from this app
 - One summary blob is cached on the phone for 5 minutes, keyed by local date and heart-rate device. There is no per-metric cache.
 - Opening the app or subscribing to the source uses the cache when it is inside the TTL. A manual refresh ignores the cache and always fetches.
 - The watch shows stored data immediately on launch and marks it stale after 15 minutes.
-- Select (on the Workouts page it opens the session list and inside session detail returns to it; an empty Workouts page refreshes instead; inside the overlay it otherwise picks the highlighted row) or a tap (touch on, not in the overlay; bottom quarter of the screen, or anywhere when tap is set to anywhere) requests a fresh summary.
+- Select (on the Workouts page it opens the session list and inside session detail returns to it; an empty Workouts page refreshes instead; inside the weekly overview it opens the selected day's detail on color watches, then that day's sessions; on Aplite it opens that day's session list directly; inside the overlay it otherwise picks the highlighted row) or a tap (touch on, not in the overlay; bottom quarter of the screen, or anywhere when tap is set to anywhere) requests a fresh summary.
 - On failure the watch keeps the last good summary and shows `Offline`, `Reconnect in settings`, or `Error`.
 - Missing readings show `--` or `No recent reading`, never `0`.
 - A failure in an optional request outside the core five never discards a core reading or marks the summary stale. Active zone minutes and resting heart rate are part of the core summary; turning either off stops its request.
@@ -151,11 +151,11 @@ npm test
 
 ## Status
 
-Version 1.2.7 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
+Version 1.2.8 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
 
 Known limits:
 
 - The Google app is now In production, unverified, for personal use. The 100-user cap and the "unverified app" warning remain, and a public listing still needs OAuth verification plus a CASA security assessment. Refresh tokens no longer expire after seven days.
 - Battery needs the settings.readonly scope, so a user who connected before 1.0.0 must reconnect once; until then the Battery page shows a reconnect hint.
-- Aplite (classic Pebble) has one 24 KiB code+heap segment. It gets Overview rows, the session browser and the weekly forecast; the appearance settings, the Battery page and the heartbeat animation stay compiled out.
+- Aplite (classic Pebble) has one 24 KiB code+heap segment. It gets Overview rows, the session browser and the compact weekly overview (Select opens that day's sessions); the weekly day-detail screen, appearance settings, Battery page and heartbeat animation stay compiled out to keep runtime heap.
 - Maintainer is awaiting a Pebble Round 2 to test both color and touch functionality on actual hardware. 

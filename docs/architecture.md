@@ -59,7 +59,7 @@ it as a required permission. Hidden internal fields are not available to watchfa
 
 ### Manual refresh
 
-Select outside the Workouts overlay (the Workouts page opens the session list, session detail returns to the list, an empty Workouts page refreshes, and inside the overlay Select otherwise picks the highlighted row), or a tap when touch is on and enabled (never inside the overlay, and only in the bottom quarter unless tap is set to anywhere), calls `health_refresh()`: it sets the updating
+Select outside the Workouts overlay (the Workouts page opens the session list, session detail returns to the list, an empty Workouts page refreshes, the weekly overview opens the selected day's detail on color watches and that day's sessions from there, or opens that day's sessions directly on Aplite, and inside the overlay Select otherwise picks the highlighted row), or a tap when touch is on and enabled (never inside the overlay, and only in the bottom quarter unless tap is set to anywhere), calls `health_refresh()`: it sets the updating
 flag, sends `{Refresh: 1}`, and redraws. PKJS `refresh()` invokes the plugin action
 `refresh` and ignores repeat presses while one is pending. The action handler always fetches (a manual refresh ignores the cache); it writes through `cacheWriteUnlessNewer()` (a partial fetch is stored with its stale flag; on a revision mismatch or a newer stored entry it answers from the stored cache instead), and calls
 `Pebble.refreshSources([SOURCE])` so subscribers get the new readings immediately. The watch
@@ -182,12 +182,11 @@ RAM for it in the summary record.
   per day for seven days (steps and active minutes as LE16, average heart rate, one pad byte), then a trailing CRC16-CCITT (2 bytes, little-endian) over every preceding byte. `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left):
-  fixed appearance, no Battery page, no sliding page transitions, no heartbeat animation, and
-  no Huge tier or per-page main-stat choice; Overview rows, the session browser and the weekly
-  forecast fit beside the rest (LTO on Aplite made the room).
-  The
-  Workouts page and its data stay. Every other platform has the full set. The settings page
-  reads the watch model from the status reply and hides the controls that model cannot use.
+  fixed appearance, no Battery page, no sliding page transitions, no heartbeat animation,
+  no Huge tier or per-page main-stat choice, and no weekly day-detail screen; Overview rows,
+  the session browser and the compact weekly overview fit beside the rest (LTO on Aplite made
+  the room). The Workouts page and its data stay. Every other platform has the full set. The
+  settings page reads the watch model from the status reply and hides the controls that model cannot use.
 - `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user
   kept and in their order: `S` steps, `L` sleep, `H` heart, `A` active minutes, `U` active
   hours, `F` floors. The Battery page adds `battery_level`, `battery_status`, `battery_sync`

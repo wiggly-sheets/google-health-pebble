@@ -4,10 +4,10 @@
 
 /**
  * Aplite fits code plus heap in one 24 KiB segment. The appearance settings, the
- * Battery page, sliding page transitions and the heartbeat animation compile out
- * there (the heap also has to hold the message buffers); Overview row choice, the
- * workout session browser and the weekly forecast fit (LTO on Aplite made the room).
- * The segment is nearly full. The phone settings page
+ * Battery page, sliding page transitions, the heartbeat animation and the weekly
+ * day-detail screen compile out there (the heap also has to hold the message buffers);
+ * Overview row choice, the workout session browser and the compact weekly forecast fit
+ * (LTO on Aplite made the room). The segment is nearly full. The phone settings page
  * reads the same gates from the watch model so it hides the controls that would do nothing.
  */
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
