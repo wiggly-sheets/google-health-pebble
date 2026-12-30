@@ -52,8 +52,9 @@ heart-rate filter.
 now plus the 5-minute cache TTL.
 
 **exercise days** — Mon-first bitmask of days this local week with an exercise session.
-Non-Aplite watches can show it as the Overview `E` row (`N/7`), and it is configured in the
-Workouts stats group.
+Non-Aplite watches show it as the Workouts page `N/7 active days` line and can also show the
+Overview `E` row; the Workouts stats group checkbox controls both. Aplite always shows the
+Workouts line and hides the toggle.
 
 **fat burn / cardio / peak** — The three active-zone intensities, read from
 `sumInFatBurnHeartZone`, `sumInCardioHeartZone` and `sumInPeakHeartZone`.

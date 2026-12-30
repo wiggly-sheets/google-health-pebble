@@ -14,7 +14,7 @@ and which platform constraints shaped the code.
 | Config page | `src/config/index.html` | Settings WebView in the Pebble phone app |
 
 The watchapp never talks to Google. It draws a stored summary and exchanges AppMessages with
-PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart, Battery and Workouts,
+PKJS. It draws Overview first, then the enabled pages from Today, Sleep, Heart, Body, Battery and Workouts,
 in the order stored in `Summary.page_order`. One canvas layer is restamped for the shown page; a page change slides a transient second layer over it on every model except Aplite (on Aplite, and before the first data arrives on any model, the change falls back to drawing the new page immediately). PKJS owns no network code and no tokens. The plugin owns OAuth, the
 Google Health calls and the phone cache. The config page sends config messages to the
 plugin and status or cache-clear messages to PKJS.
@@ -142,13 +142,13 @@ Rules:
   its own message (a plugin test asserts every part fits 256 bytes). The open result is checked and an `inbox_dropped` handler marks the status so a too-big update never fails silently. The worst single payload (53 declared keys; ~51 in
   the worst inbound message, plus a 236-byte `WatchBlob`) is about 920 bytes on the error-replay
   path (about 875 bytes on the data path), inside the 1024 ask.
-- `PageOrder` is `O` plus the enabled page letters, for example `OTSHBW` or `OB`. Aplite compiles the Battery page out, so `B` is dropped for it. `Flags` packs the display
+- `PageOrder` is `O` plus the enabled page letters, for example `OTSHYBW` or `OB`. Aplite compiles the Battery page out, so `B` is dropped for it. `Flags` packs the display
   choices: bit 1 dots, bit 2 clock, bit 4 header battery, bit 8 heartbeat animation, bit 16
   high contrast.
-- `TextSize` is 0 Compact through 4 Huge. `PageStats` packs the three per-page main-stat
-  choices into three nibbles (Today bits 0-3, Sleep bits 4-7, Heart bits 8-11; defaults all 0).
-  Sleep's choice 6 is skin temp delta; exercise days is not a Today main stat. Aplite ignores
-  `PageStats` and resets it to 0.
+- `TextSize` is 0 Compact through 4 Huge. `PageStats` packs the four per-page main-stat
+  choices into four nibbles (Today bits 0-3, Sleep bits 4-7, Heart bits 8-11, Body bits 12-15;
+  defaults all 0). Sleep's choice 6 is skin temp delta; exercise days is not a Today main stat.
+  Aplite ignores `PageStats` and resets it to 0.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
   `settings.readonly` scope reaches the watch.
@@ -159,7 +159,7 @@ Rules:
 ## Storage on the watch
 
 `src/c/storage.h` defines one `Summary` struct: the readings, the source names, the 24-hour
-heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 19. The workout
+heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 20. The workout
 records live in their own key `0x5757` as a byte array, so watches that never show one pay no
 RAM for it in the summary record.
 
@@ -181,7 +181,7 @@ RAM for it in the summary record.
   under today's hour labels.
 - `storage_load()` sanitizes every field: readings clamp into their ranges, a below-range skin
   temperature reads as unknown, an invalid `overview_rows` falls back to `SLHAUF`, and an
-  invalid `page_order` falls back to the platform default (`OTSHBW`, or `OTSHW` on Aplite), because a corrupt order would strand every other
+  invalid `page_order` falls back to the platform default (`OTSHYBW`, or `OTSHYW` on Aplite), because a corrupt order would strand every other
   page. A valid order is 1 to 6 letters, starts with `O`, and repeats no page. A valid
   overview row string is 1 to 10 distinct catalogue letters on non-Aplite watches, or 1 to 6
   original letters on Aplite.
@@ -192,7 +192,7 @@ RAM for it in the summary record.
   per day for seven days (steps and active minutes as LE16, average heart rate, one pad byte), then a trailing CRC16-CCITT (2 bytes, little-endian) over every preceding byte. `workout_apply()`
   validates the length before it writes.
 - `src/c/caps.h` compiles features out on Aplite, which has one 24 KiB code+heap segment (code, data, BSS and heap pool share it; `heap_bytes_free()` reports what is left).
-  Aplite keeps Theme (Auto/Light/Dark), Overview rows, the session browser with average heart
+  Aplite keeps Theme (Auto/Light/Dark), Overview rows, the Body page, the session browser with average heart
   rate and the compact weekly overview (no footer hint); those fit beside the rest (LTO on
   Aplite made the room). Other appearance settings, the Battery page, sliding page transitions,
   the heartbeat animation, the Huge tier and per-page main-stat choice, and the weekly

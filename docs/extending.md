@@ -61,35 +61,35 @@ Pitfalls:
 
 ## Add a page
 
-The pages are Overview, Today, Sleep, Heart, Battery and Workouts. Overview is always first; the other
-five can be turned off, so `PageOrder` is `O` plus the enabled letters (for example `OTSHBW` or
+The pages are Overview, Today, Sleep, Heart, Body, Battery and Workouts. Overview is always first; the other
+six can be turned off, so `PageOrder` is `O` plus the enabled letters (for example `OTSHYBW` or
 `OB`). Steps, in order:
 
 1. `src/plugin/index.js` — add the id to `PAGE_IDS` (`pageList()` follows automatically), and to `LEGACY_PAGE_IDS` only if
    the old order should still upgrade.
 2. `src/pkjs/index.js` — the same `PAGE_IDS`, plus the page's letter in the single
    `PAGE_LETTER` map, because PKJS encodes `PageOrder` itself.
-3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O` plus 0 to 5 unique letters
-   (total length 1 to 6) from `T`, `S`, `H`, `B`, `W`. Add the new letter to the allowed
+3. `src/c/storage.c` — `storage_valid_page_order()` accepts `O` plus 0 to 6 unique letters
+   (total length 1 to 7) from `T`, `S`, `H`, `Y`, `B`, `W`. Add the new letter to the allowed
    set, bump `PAGE_ORDER_MAX`, and add the letter to both `PAGE_LETTERS` strings (the
    Aplite string omits `B`), or the whole order is
    silently rejected and the default is drawn instead.
-4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
-   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (19 today). The default order is `STORE_DEFAULT_ORDER` "OTSHBW" in `storage.h`. `caps.h` hardcodes the Aplite default as "OTSHW" (no Battery page): update that literal too when the page set changes, or the new page is missing from the Aplite default order.
+4. `src/c/storage.h` — `page_order` is `char[9]` for one `O` plus six optional letters,
+   the terminator, and one deterministic zero pad byte. A larger page count needs a bigger array and a `STORE_VERSION` bump (20 today). The default order is `STORE_DEFAULT_ORDER` "OTSHYBW" in `storage.h`. `caps.h` hardcodes the Aplite default as "OTSHYW" (no Battery page): update that literal too when the page set changes, or the new page is missing from the Aplite default order.
 5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
    function, and the case in `draw_page_content()`. Bump `PAGE_COUNT` to the new page
    total. `PAGE_COUNT` is the maximum; `page_count()`
    reads the enabled length from `Summary.page_order`, and the dots and wrap-around use it.
 6. `src/config/index.html` — `PAGE_IDS` and `PAGE_LABELS` (the letters come from PKJS), and the page toggle in
    `renderPageList()`. Overview's toggle is locked on and it cannot be dragged or moved.
-7. Tests — the settings tests assert the exact six-id list, so they fail until they are updated.
+7. Tests — the settings tests assert the exact seven-id list, so they fail until they are updated.
 
 Pitfalls:
 
 - Three independent `PAGE_IDS` lists exist (plugin, PKJS, config) and must agree, or the
   watch draws the default order. `PAGE_LETTER` exists once, in PKJS, which encodes
   `PageOrder`; the C side accepts the letters in `storage_valid_page_order()`. A full order is
-  `OTSHBW`; a reduced one still starts with `O`.
+  `OTSHYBW`; a reduced one still starts with `O`.
 - A page persists in `Summary.page_order`, so forgetting the version bump reads old letters.
 - Overview is not a page you add: it is the first `PAGE_IDS` entry and draws the row string in
   `Summary.overview_rows`, which is `SLHAUF` by default. Its rows are a separate setting.
@@ -126,7 +126,7 @@ Pitfalls:
   (called from sanitize and health.c); `overview_rows_on()` only filters gated letters when
   drawing. Non-Aplite watches accept up to 10 letters from the full catalogue; Aplite accepts
   only the original six `SLHAUF`, up to 6. The battery page and the overview rows both ship in
-  1.0.0, so a new install gets `OTSHBW` and `SLHAUF` without a migration.
+  1.0.0, so a new install gets `OTSHYBW` and `SLHAUF` without a migration.
 
 ## Add a procedural icon
 
@@ -184,12 +184,12 @@ Pitfalls:
 
 ## Storage record
 
-`STORE_VERSION` is 19. `Summary` lives under key `0x4748`, is capped at 200 bytes by the
+`STORE_VERSION` is 20. `Summary` lives under key `0x4748`, is capped at 200 bytes by the
 `_Static_assert` in `src/c/storage.c`, and ends with `checksum` and `version`. Any change to
 the struct bumps `STORE_VERSION`, which discards old records instead of reading them. Persist
 ceilings: one value holds at most 256 bytes (`PERSIST_DATA_MAX_LENGTH`), and the store total is
 `persist_get_max_size()` — 4 KiB on Aplite, Basalt, Chalk and Diorite, 1 MiB elsewhere. The
-record (196 bytes on non-Aplite watches, 192 on Aplite) plus the ≤240-byte workout blob fit under
+record (200 bytes on non-Aplite watches, 196 on Aplite) plus the ≤240-byte workout blob fit under
 the per-value ceiling with little headroom; a longer record needs a second key.
 
 `checksum_of()` runs the 16-bit FNV-1a hash over every named field in declaration order. The
@@ -233,7 +233,7 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    in ONE `--string` flag (`--string 10010=ok "10012=Fitbit Air"`). Repeating the same flag
    silently drops all but the last group, and an empty string value drops the whole string send.
    `HeartSeries` needs `--bytes 10014=<48 hex characters>`, and `PageOrder` is a string of `O`
-   plus the enabled letters (`--string 10015=OTSHBW`), not an int.
+   plus the enabled letters (`--string 10015=OTSHYBW`), not an int.
 5. `pebble screenshot --no-open` for each platform, then compare against `docs/screenshots`.
 6. Bump the version in all three places: `package.json` `version`, `package.json`
    `pebble.version`, and the version string in `src/config/index.html`.
