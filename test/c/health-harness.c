@@ -544,9 +544,9 @@ int main(void) {
   deliver();
   CHECK(health_summary()->text_size == (CAP_LOOK ? 4 : 1));
   fm_reset();
-  fm_int(MESSAGE_KEY_PageStats, 0x456);
+  fm_int(MESSAGE_KEY_PageStats, 0x256);
   deliver();
-  CHECK(health_summary()->page_stats == (CAP_LOOK ? 0x456 : 0));
+  CHECK(health_summary()->page_stats == (CAP_LOOK ? 0x256 : 0));
   fm_reset();
   fm_int(MESSAGE_KEY_PageStats, 0x0F59);
   deliver();

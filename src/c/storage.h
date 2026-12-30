@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 19
+#define STORE_VERSION 20
 
 // Accepted ranges for the numeric readings. health.c drops an AppMessage value outside its
 // range; storage_load() clamps a stored one into the same range, so both layers agree.
@@ -28,7 +28,7 @@
 #define LIMIT_BATTERY_SYNC LIMIT_UPDATED_AT  // an epoch stamp, so the same window applies
 
 // Settings defaults, also used when an old-version record is discarded.
-#define STORE_DEFAULT_ORDER "OTSHBW"
+#define STORE_DEFAULT_ORDER "OTSHYBW"
 #define STORE_DEFAULT_FLAGS 0x0F
 #define STORE_DEFAULT_OVERVIEW "SLHAUF"
 #define STORE_DEFAULT_ACTIVE_HOURS_GOAL 9
@@ -105,7 +105,7 @@ typedef struct {
   char battery_name[21];   // 20 characters plus the terminator, as the plugin sends it
   uint8_t battery_status;  // BATTERY_STATUS_* code, 0 when unknown
   char overview_rows[OVERVIEW_ROWS_MAX + 1];  // Overview row letters plus the terminator
-  char page_order[7];  // enabled pages in order, always starting with Overview ('O')
+  char page_order[9];  // enabled pages in order, always starting with Overview ('O'); trailing pad keeps fields aligned
   uint8_t heart_series[24];  // today's average bpm per local hour, 0 = no reading that hour
   uint16_t enabled_mask;  // METRIC_* bits from gh.settings.metrics, one per bit
   int8_t sleep_efficiency;  // percent, -1 when unknown
@@ -120,12 +120,12 @@ typedef struct {
   uint8_t tap;         // 0 bottom quarter, 1 anywhere, 2 off
   uint8_t units;       // 0 auto (system locale), 1 metric, 2 imperial
   int8_t battery_level;
-  uint16_t page_stats;  // nibbles: Today choice bits 0-3, Sleep bits 4-7, Heart bits 8-11
+  uint16_t page_stats;  // nibbles: Today bits 0-3, Sleep bits 4-7, Heart bits 8-11, Body bits 12-15
   uint16_t checksum;   // integrity hash over every other field, written by storage_save()
   uint8_t version;
 } Summary;
 
-/** PageOrder starts with O, then 0..5 unique letters of T, S, H, B, W (B is invalid on Aplite, where CAP_BATTERY is 0); anything else is invalid. */
+/** PageOrder starts with O, then 0..6 unique letters of T, S, H, Y, B, W (B is invalid on Aplite, where CAP_BATTERY is 0); anything else is invalid. */
 bool storage_valid_page_order(const char *text);
 
 /**

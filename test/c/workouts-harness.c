@@ -348,11 +348,21 @@ int main(void) {
 
   memset(&test_summary, 0, sizeof(test_summary));
   CHECK(active_day_count(0x55) == 4);
+  test_summary.enabled_mask = (uint16_t)(1u << METRIC_EXERCISE_DAYS);
   test_summary.exercise_days = 0x55;
   clear_text();
   workouts_draw(&ctx, layout);
   CHECK(strstr(g_text, "3 workouts this week") != NULL);
   CHECK(strstr(g_text, "4/7 active days") != NULL);
+  test_summary.enabled_mask = 0;
+  clear_text();
+  workouts_draw(&ctx, layout);
+#if CAP_LOOK
+  CHECK(strstr(g_text, "active days") == NULL);
+#else
+  CHECK(strstr(g_text, "4/7 active days") != NULL);
+#endif
+  test_summary.enabled_mask = (uint16_t)(1u << METRIC_EXERCISE_DAYS);
   test_summary.exercise_days = -1;
   clear_text();
   workouts_draw(&ctx, layout);

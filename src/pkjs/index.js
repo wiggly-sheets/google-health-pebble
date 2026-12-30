@@ -15,8 +15,8 @@ var DEDUPE_MS = 2000;
 var ACTION_TIMEOUT_MS = 25000;
 
 // Mirrors the plugin's settings contract, which lives under the same localStorage key.
-var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
-var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' };
+var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'body', 'battery', 'workouts'];
+var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', body: 'Y', battery: 'B', workouts: 'W' };
 var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
 var OVERVIEW_DEFAULT = 'SLHAUF';
 var OVERVIEW_ROWS = 'SLHAUFCZEWDORTMVGYB';
@@ -40,10 +40,11 @@ var METRIC_KEYS = [
 var PAGE_STATS = {
   today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
   sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp', 'skin_temp_delta'],
-  heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max'],
+  heart: ['bpm', 'resting_heart_rate', 'hrv'],
+  body: ['weight', 'vo2_max'],
 };
-var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
-var PAGE_STAT_KEYS = ['today', 'sleep', 'heart'];
+var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' };
+var PAGE_STAT_KEYS = ['today', 'sleep', 'heart', 'body'];
 
 // The watch stores these as tenths of a unit, and -1 means unknown. A tenths field that is
 // missing goes out as -1 too, except the temperature delta where -1 is a real reading.
@@ -174,16 +175,23 @@ function isNumber(value) {
 /** An order saved before Battery or Workouts existed gets the new pages appended. */
 function upgradePages(pages) {
   if (!Array.isArray(pages)) return pages;
-  var known = null;
-  if (pages.length === LEGACY_PAGE_IDS.length) known = LEGACY_PAGE_IDS;
-  else if (pages.length === PAGE_IDS.length - 1) known = PAGE_IDS.slice(0, -1);
-  if (!known) return pages;
   var seen = {};
   for (var i = 0; i < pages.length; i += 1) {
-    if (known.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
+    if (PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
     seen[pages[i]] = true;
   }
-  return pages.concat(PAGE_IDS.slice(pages.length));
+  var list = pages.slice();
+  for (var j = 0; j < PAGE_IDS.length; j += 1) {
+    var id = PAGE_IDS[j];
+    if (list.indexOf(id) >= 0) continue;
+    var at = -1;
+    for (var k = j + 1; k < PAGE_IDS.length; k += 1) {
+      var pos = list.indexOf(PAGE_IDS[k]);
+      if (pos >= 0) { at = pos; break; }
+    }
+    if (at < 0) list.push(id); else list.splice(at, 0, id);
+  }
+  return list;
 }
 
 /** The stored page order upgraded and forced to start at Overview, or the default. */
@@ -274,7 +282,7 @@ function pageStatsValue(raw) {
   var stats = normalizePageStats(raw);
   return PAGE_STATS.today.indexOf(stats.today) |
     (PAGE_STATS.sleep.indexOf(stats.sleep) << 4) |
-    (PAGE_STATS.heart.indexOf(stats.heart) << 8);
+    (PAGE_STATS.heart.indexOf(stats.heart) << 8) | (PAGE_STATS.body.indexOf(stats.body) << 12);
 }
 
 /** Undefined stays undefined so the plugin's first-fetch detection still applies. */

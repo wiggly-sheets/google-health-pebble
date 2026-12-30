@@ -24,9 +24,9 @@
 #define CELLS_SKIP_CALL(v)
 #endif
 
-// Six pages, wrap-around. Every coordinate below comes from the layer bounds: the same code has
+// Seven pages, wrap-around. Every coordinate below comes from the layer bounds: the same code has
 // to work from 144x168 up to 260x260, round or square.
-#define PAGE_COUNT 6
+#define PAGE_COUNT 7
 
 // Every platform except Aplite slides page changes; the segment has no room for the
 // second layer there, so Aplite jumps directly (PAGE_ANIMATION in caps.h). On the
@@ -37,6 +37,7 @@ typedef enum {
   PAGE_TODAY,
   PAGE_SLEEP,
   PAGE_HEART,
+  PAGE_BODY,
   PAGE_BATTERY,
   PAGE_WORKOUTS,
 } PageType;
@@ -213,6 +214,8 @@ static PageType page_type_at(int index) {
       return PAGE_SLEEP;
     case 'H':
       return PAGE_HEART;
+    case 'Y':
+      return PAGE_BODY;
 #if CAP_BATTERY
     case 'B':
       return PAGE_BATTERY;
@@ -917,9 +920,14 @@ static int sleep_stat_metric(int choice) {
 }
 
 static int heart_stat_metric(int choice) {
-  static const int metrics[] = {-1, METRIC_RESTING_HEART_RATE, METRIC_HRV, METRIC_WEIGHT,
-                                METRIC_VO2_MAX};
+  static const int metrics[] = {-1, METRIC_RESTING_HEART_RATE, METRIC_HRV};
   return choice > 0 && choice < (int)(sizeof(metrics) / sizeof(metrics[0])) ? metrics[choice] : -1;
+}
+
+static int body_stat_metric(int choice) {
+  if (choice == 3) return METRIC_WEIGHT;
+  if (choice == 4) return METRIC_VO2_MAX;
+  return -1;
 }
 
 static int today_headline(void) {
@@ -938,10 +946,17 @@ static int sleep_headline(void) {
 
 #if CAP_LOOK
 static int heart_headline(void) {
-  int choice = page_stat_choice(8, 5);
+  int choice = page_stat_choice(8, 3);
   int bit = heart_stat_metric(choice);
   if (choice > 0 && (bit < 0 || !metric_on(bit))) choice = 0;
   return choice;
+}
+
+static int body_headline(void) {
+  int choice = page_stat_choice(12, 2) == 1 ? 4 : 3;
+  if (metric_on(body_stat_metric(choice))) return choice;
+  int alt = choice == 3 ? 4 : 3;
+  return metric_on(body_stat_metric(alt)) ? alt : 0;
 }
 #endif
 
@@ -1356,7 +1371,8 @@ static int today_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
     count = add_cell(cells, count, "Active", value);
   }
   if (metric_on(METRIC_CALORIES) && !CELLS_SKIP(METRIC_CALORIES)) {
-    count = add_num_cell(cells, count, "Cal", summary->calories);
+    // kcal as the label keeps the unit visible beside the number in the narrow two-column grid.
+    count = add_num_cell(cells, count, "kcal", summary->calories);
   }
   if (metric_on(METRIC_ACTIVE_ZONE_MINUTES)) {
     if (!CELLS_SKIP(METRIC_ACTIVE_ZONE_MINUTES)) {
@@ -1365,15 +1381,18 @@ static int today_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
     }
     const int16_t zones[3] = {summary->zone_fat_burn, summary->zone_cardio, summary->zone_peak};
     const char *names[3] = {"Fat", "Card", "Peak"};
-    for (int i = 0; i < 3; i++) count = add_num_cell(cells, count, names[i], zones[i]);
+    for (int i = 0; i < 3; i++) {
+      cell_minutes(value, sizeof(value), zones[i], big);
+      count = add_cell(cells, count, names[i], value);
+    }
   }
   if (metric_on(METRIC_ACTIVE_HOURS) && !CELLS_SKIP(METRIC_ACTIVE_HOURS)) {
     if (summary->active_hours >= 0) {
       if (summary->active_hours_goal > 0) {
-        snprintf(value, sizeof(value), "%d/%d", (int)summary->active_hours,
+        snprintf(value, sizeof(value), "%d/%dh", (int)summary->active_hours,
                  (int)summary->active_hours_goal);
       } else {
-        snprintf(value, sizeof(value), "%d", (int)summary->active_hours);
+        snprintf(value, sizeof(value), "%dh", (int)summary->active_hours);
       }
     } else {
       snprintf(value, sizeof(value), "--");
@@ -1433,13 +1452,20 @@ static int sleep_cells(MetricCell *cells, bool big, bool awake_in_legend CELLS_S
 static PAGE_DRAW_NOINLINE int heart_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
   const Summary *summary = health_summary();
   int count = 0;
-  char value[24];
   if (metric_on(METRIC_RESTING_HEART_RATE) && !CELLS_SKIP(METRIC_RESTING_HEART_RATE)) {
     count = add_num_cell(cells, count, "Rest", summary->resting_heart_rate);
   }
   if (metric_on(METRIC_HRV) && !CELLS_SKIP(METRIC_HRV)) {
     count = add_unit_cell(cells, count, "HRV", summary->hrv, big ? " ms" : "");
   }
+  return count;
+}
+
+/** Body's secondary metrics: weight and VO2 max moved here from Heart. */
+static PAGE_DRAW_NOINLINE int body_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
+  const Summary *summary = health_summary();
+  int count = 0;
+  char value[24];
   if (metric_on(METRIC_WEIGHT) && !CELLS_SKIP(METRIC_WEIGHT)) {
     format_weight(value, sizeof(value), (int)summary->weight_g, true);
     count = add_cell(cells, count, "Wt", value);
@@ -3219,6 +3245,36 @@ static PAGE_DRAW_NOINLINE void draw_heart(GContext *ctx, Layout layout) {
 #endif
 }
 
+static PAGE_DRAW_NOINLINE void draw_body(GContext *ctx, Layout layout) {
+#if CAP_LOOK
+  const Summary *summary = health_summary();
+#endif
+  GRect inner = layout.inner;
+  int x = inner.origin.x;
+  int w = inner.size.w;
+  int y = inner.origin.y + header_h(layout) +
+          ((CAP_LOOK && s_text == 4) ? 0 : inner.size.h / 16);
+  int provenance_h = layout.line_small;
+  int grid_bottom = inner.origin.y + inner.size.h - provenance_h;
+#if CAP_LOOK
+  int text_w = w - (show_dots() ? (layout.big ? 14 : 10) : 0);
+  int choice = body_headline();
+  int skip = body_stat_metric(choice);
+  MetricCell *cells = s_cells();
+  int count = body_cells(cells, layout.big CELLS_SKIP_CALL(skip));
+  int reserve = huge_grid_reserve(layout, count);
+  if (choice != 0) {
+    y = draw_heart_custom(ctx, layout, x, y, w, grid_bottom, reserve, text_w, choice, summary);
+  }
+  draw_grid(ctx, layout, x, w, y, grid_bottom, cells, count);
+#else
+  MetricCell *cells = s_cells();
+  int count = body_cells(cells, layout.big CELLS_SKIP_CALL(0));
+  draw_grid(ctx, layout, x, w, y, grid_bottom, cells, count);
+#endif
+  draw_footer(ctx, layout, true, NULL);
+}
+
 static PAGE_DRAW_NOINLINE void draw_empty(GContext *ctx, Layout layout) {
   GRect inner = layout.inner;
   int w = inner.size.w;
@@ -3294,6 +3350,9 @@ static void draw_page_content(GContext *ctx, Layout layout, int page) {
       break;
     case PAGE_TODAY:
       draw_today(ctx, layout);
+      break;
+    case PAGE_BODY:
+      draw_body(ctx, layout);
       break;
     case PAGE_WORKOUTS:
       workouts_draw(ctx, layout);

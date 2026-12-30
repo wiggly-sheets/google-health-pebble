@@ -228,8 +228,10 @@
     <div id="statsToday"></div>
     <h3 class="group">Sleep</h3>
     <div id="statsSleep"></div>
-    <h3 class="group">Heart &amp; body</h3>
+    <h3 class="group">Heart</h3>
     <div id="statsHeart"></div>
+    <h3 class="group">Body</h3>
+    <div id="statsBody"></div>
     <h3 class="group" id="statsWorkoutsTitle">Workouts</h3>
     <div id="statsWorkouts"></div>
     <button id="useDetected" class="secondary" type="button" disabled>Use detected values</button>
@@ -320,10 +322,10 @@
   var MAX_GOAL = 100000;
   var CONNECT_LABEL = 'Connect with Google';
 
-  var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
+  var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'body', 'battery', 'workouts'];
   var PAGE_LABELS = {
-    overview: 'Overview', today: 'Today', sleep: 'Sleep', heart: 'Heart', battery: 'Battery',
-    workouts: 'Workouts'
+    overview: 'Overview', today: 'Today', sleep: 'Sleep', heart: 'Heart', body: 'Body',
+    battery: 'Battery', workouts: 'Workouts'
   };
   var OVERVIEW_LETTERS = [
     'S', 'L', 'H', 'A', 'U', 'F', 'C', 'Z', 'E', 'W', 'D', 'O', 'R', 'T', 'M', 'V', 'G', 'Y', 'B'
@@ -364,12 +366,13 @@
     hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max',
     active_hours: 'Active hours', exercise_days: 'Exercise days'
   };
-  var PAGE_STAT_KEYS = ['today', 'sleep', 'heart'];
-  var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
+  var PAGE_STAT_KEYS = ['today', 'sleep', 'heart', 'body'];
+  var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' };
   var PAGE_STATS = {
     today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
     sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp', 'skin_temp_delta'],
-    heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max']
+    heart: ['bpm', 'resting_heart_rate', 'hrv'],
+    body: ['weight', 'vo2_max']
   };
   var PAGE_STAT_LABELS = {
     steps: 'Steps', distance: 'Distance', floors: 'Floors', active_minutes: 'Active minutes',
@@ -381,15 +384,15 @@
     hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max'
   };
   var STYLE_PRESETS = {
-    minimal: { hiddenPages: ['battery', 'workouts'], overviewRows: 'SLH', textSize: 'large',
+    minimal: { hiddenPages: ['body', 'battery', 'workouts'], overviewRows: 'SLH', textSize: 'large',
       metrics: [],
-      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } },
+      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' } },
     classic: { hiddenPages: [], overviewRows: 'SLHAUF', textSize: 'regular',
       metrics: ['floors', 'active_minutes', 'active_hours'],
-      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } },
+      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' } },
     bold: { hiddenPages: [], overviewRows: 'SLHAUF', textSize: 'xlarge',
       metrics: ['floors', 'active_minutes', 'active_hours', 'calories', 'sleep_stages', 'resting_heart_rate'],
-      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' } }
+      pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' } }
   };
   var METRIC_GROUPS = [
     { title: 'Today', host: 'statsToday', page: 'today', statId: 'todayStat',
@@ -397,8 +400,10 @@
         'active_hours'] },
     { title: 'Sleep', host: 'statsSleep', page: 'sleep', statId: 'sleepStat',
       keys: ['sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'] },
-    { title: 'Heart & body', host: 'statsHeart', page: 'heart', statId: 'heartStat',
-      keys: ['resting_heart_rate', 'hrv', 'weight', 'vo2_max'] },
+    { title: 'Heart', host: 'statsHeart', page: 'heart', statId: 'heartStat',
+      keys: ['resting_heart_rate', 'hrv'] },
+    { title: 'Body', host: 'statsBody', page: 'body', statId: 'bodyStat',
+      keys: ['weight', 'vo2_max'] },
     { title: 'Workouts', host: 'statsWorkouts', page: null, statId: null,
       keys: ['exercise_days'] }
   ];
@@ -407,7 +412,7 @@
     overviewRows: OVERVIEW_ROW_DEFAULT,
     theme: 'auto', accent: 'auto', textSize: 'regular', font: 'bitham', heartDevice: '',
     swipe: 'horizontal', tap: 'bottom', units: 'auto', activeHoursGoal: 9, metrics: undefined,
-    pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' }, highContrast: false
+    pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' }, highContrast: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -673,7 +678,8 @@
       activeHoursGoal: value.activeHoursGoal,
       metrics: value.metrics ? cloneMetrics(value.metrics) : undefined,
       pageStats: {
-        today: value.pageStats.today, sleep: value.pageStats.sleep, heart: value.pageStats.heart
+        today: value.pageStats.today, sleep: value.pageStats.sleep, heart: value.pageStats.heart,
+        body: value.pageStats.body
       },
       highContrast: value.highContrast,
       connection: value.connection
@@ -690,11 +696,24 @@
     return true;
   }
 
-  /** A stored shorter order predates Battery and Workouts, so they join at the end. */
+  /** A stored shorter order gains each missing page where it sits in the canonical order. */
   function normalisePages(pages) {
     var list = Array.isArray(pages) ? pages.slice() : [];
-    if (list.length === PAGE_IDS.length - 2) list.push('battery', 'workouts');
-    else if (list.length === PAGE_IDS.length - 1) list.push('workouts');
+    if (list.length > PAGE_IDS.length) return PAGE_IDS.slice();
+    var seen = {};
+    for (var i = 0; i < list.length; i += 1) {
+      if (PAGE_IDS.indexOf(list[i]) < 0 || seen[list[i]]) return PAGE_IDS.slice();
+      seen[list[i]] = true;
+    }
+    PAGE_IDS.forEach(function (id) {
+      if (seen[id]) return;
+      var at = list.length;
+      for (var j = 0; j < list.length; j += 1) {
+        if (PAGE_IDS.indexOf(list[j]) > PAGE_IDS.indexOf(id)) { at = j; break; }
+      }
+      list.splice(at, 0, id);
+      seen[id] = true;
+    });
     if (!validPages(list)) return PAGE_IDS.slice();
     var overview = list.indexOf('overview');
     if (overview > 0) {
@@ -1287,7 +1306,7 @@
     METRIC_KEYS.forEach(function (key) { metrics[key] = preset.metrics.indexOf(key) >= 0; });
     next.metrics = metrics;
     next.pageStats = { today: preset.pageStats.today, sleep: preset.pageStats.sleep,
-      heart: preset.pageStats.heart };
+      heart: preset.pageStats.heart, body: preset.pageStats.body };
     settings = next;
     renderSettings();
     renderStats();

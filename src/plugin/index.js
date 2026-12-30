@@ -49,7 +49,7 @@ var SOURCE_VISIBLE_PROPERTIES = [
   'workout_count', 'latest_workout_type', 'latest_workout_minutes', 'battery_level',
 ];
 
-var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
+var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'body', 'battery', 'workouts'];
 // A stored order saved before the Battery page existed, or one naming an unknown page.
 var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
 // Overview rows: the original six plus the colour-watch catalogue; colour watches keep ten.
@@ -74,10 +74,11 @@ var METRIC_KEYS = [
 var PAGE_STATS = {
   today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
   sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp', 'skin_temp_delta'],
-  heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max'],
+  heart: ['bpm', 'resting_heart_rate', 'hrv'],
+  body: ['weight', 'vo2_max'],
 };
-var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
-var PAGE_STAT_KEYS = ['today', 'sleep', 'heart'];
+var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' };
+var PAGE_STAT_KEYS = ['today', 'sleep', 'heart', 'body'];
 var DEVICE_MAX = 64;
 var DEVICE_DISPLAY_MAX = 20;
 var DEVICES_MAX = 32;
@@ -242,16 +243,23 @@ function saneDate(year, month, day) {
 /** An order saved before Battery or Workouts existed gets the new pages appended. */
 function upgradePages(pages) {
   if (!Array.isArray(pages)) return pages;
-  var known = null;
-  if (pages.length === LEGACY_PAGE_IDS.length) known = LEGACY_PAGE_IDS;
-  else if (pages.length === PAGE_IDS.length - 1) known = PAGE_IDS.slice(0, -1);
-  if (!known) return pages;
   var seen = {};
   for (var i = 0; i < pages.length; i += 1) {
-    if (known.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
+    if (PAGE_IDS.indexOf(pages[i]) < 0 || seen[pages[i]]) return pages;
     seen[pages[i]] = true;
   }
-  return pages.concat(PAGE_IDS.slice(pages.length));
+  var list = pages.slice();
+  for (var j = 0; j < PAGE_IDS.length; j += 1) {
+    var id = PAGE_IDS[j];
+    if (list.indexOf(id) >= 0) continue;
+    var at = -1;
+    for (var k = j + 1; k < PAGE_IDS.length; k += 1) {
+      var pos = list.indexOf(PAGE_IDS[k]);
+      if (pos >= 0) { at = pos; break; }
+    }
+    if (at < 0) list.push(id); else list.splice(at, 0, id);
+  }
+  return list;
 }
 
 /** The stored page order upgraded and forced to start at Overview, or the default. */
@@ -309,7 +317,7 @@ function pageStatsValue(raw) {
   var stats = normalizePageStats(raw);
   return PAGE_STATS.today.indexOf(stats.today) |
     (PAGE_STATS.sleep.indexOf(stats.sleep) << 4) |
-    (PAGE_STATS.heart.indexOf(stats.heart) << 8);
+    (PAGE_STATS.heart.indexOf(stats.heart) << 8) | (PAGE_STATS.body.indexOf(stats.body) << 12);
 }
 
 /** Every field falls back on its own, so one bad value never resets the rest. */

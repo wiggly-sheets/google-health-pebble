@@ -51,7 +51,7 @@ function tokenValues(items) {
 }
 
 const DEFAULTS = {
-  pages: ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'],
+  pages: ['overview', 'today', 'sleep', 'heart', 'body', 'battery', 'workouts'],
   hiddenPages: [],
   dots: true,
   time: true,
@@ -69,7 +69,7 @@ const DEFAULTS = {
   activeHoursGoal: 9,
   overviewRows: 'SLHAUF',
   metrics: undefined,
-  pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm' },
+  pageStats: { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' },
   highContrast: false,
 };
 
@@ -111,7 +111,7 @@ test('settings: each invalid field falls back without resetting the others', () 
     accent: 'blue',
     heartDevice: '  Fitbit Air  ',
   });
-  assert.deepStrictEqual(settings.pages, ['overview', 'heart', 'sleep', 'today', 'battery', 'workouts']);
+  assert.deepStrictEqual(settings.pages, ['overview', 'heart', 'sleep', 'today', 'body', 'battery', 'workouts']);
   assert.strictEqual(settings.dots, false);
   assert.strictEqual(settings.time, true);
   assert.strictEqual(settings.battery, true);
@@ -122,11 +122,11 @@ test('settings: each invalid field falls back without resetting the others', () 
   assert.strictEqual(settings.heartDevice, 'Fitbit Air');
 });
 
-test('settings: pages must be exactly the six ids, each once', () => {
+test('settings: pages must be exactly the seven ids, each once', () => {
   assert.deepStrictEqual(health.normalizeSettings({}).pages, DEFAULTS.pages);
   assert.deepStrictEqual(
     health.normalizeSettings({ pages: ['battery', 'heart', 'today', 'overview', 'sleep', 'workouts'] }).pages,
-    ['overview', 'battery', 'heart', 'today', 'sleep', 'workouts']);
+    ['overview', 'body', 'battery', 'heart', 'today', 'sleep', 'workouts']);
 
   for (const pages of [
     ['overview', 'today', 'sleep'],
@@ -145,12 +145,12 @@ test('settings: a four-page order saved before the Battery page upgrades in plac
   // Appended, never reset: the user's own arrangement survives.
   assert.deepStrictEqual(
     health.normalizeSettings({ pages: ['sleep', 'heart', 'overview', 'today'] }).pages,
-    ['overview', 'sleep', 'heart', 'today', 'battery', 'workouts']);
+    ['overview', 'sleep', 'heart', 'today', 'body', 'battery', 'workouts']);
   assert.deepStrictEqual(health.normalizeSettings({ pages: ['today', 'overview', 'sleep', 'heart'] }).pages,
-    ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']);
+    ['overview', 'today', 'sleep', 'heart', 'body', 'battery', 'workouts']);
   // Four ids that are not the legacy set are not an old order, so the fallback wins.
   for (const pages of [
-    ['overview', 'today', 'sleep', 'battery', 'workouts'],
+    ['overview', 'today', 'sleep', 'battery', 'workouts', 'bogus'],
     ['overview', 'today', 'sleep', 'sleep'],
     ['overview', 'today', 'sleep', 'steps'],
   ]) {
@@ -174,10 +174,10 @@ test('settings: read and write share the gh.settings key', () => {
   try {
     health.writeSettings({ pages: ['sleep', 'heart', 'overview', 'today'], dots: false });
     assert.match(global.localStorage.getItem('gh.settings'),
-      /"overview","sleep","heart","today","battery"/);
+      /"overview","sleep","heart","today","body","battery"/);
     assert.deepStrictEqual(health.readSettings(), {
       ...DEFAULTS,
-      pages: ['overview', 'sleep', 'heart', 'today', 'battery', 'workouts'],
+      pages: ['overview', 'sleep', 'heart', 'today', 'body', 'battery', 'workouts'],
       dots: false,
     });
     global.localStorage.setItem('gh.settings', '{not json');
@@ -199,20 +199,20 @@ test('settings: text size accepts only the five named sizes', () => {
 
 test('settings: each page headline stat validates on its own and packs to nibbles', () => {
   assert.deepStrictEqual(health.normalizeSettings({}).pageStats,
-    { today: 'steps', sleep: 'sleep', heart: 'bpm' });
+    { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' });
   assert.deepStrictEqual(health.normalizeSettings({
-    pageStats: { today: 'calories', sleep: 'efficiency', heart: 'vo2_max' },
-  }).pageStats, { today: 'calories', sleep: 'efficiency', heart: 'vo2_max' });
+    pageStats: { today: 'calories', sleep: 'efficiency', heart: 'hrv', body: 'vo2_max' },
+  }).pageStats, { today: 'calories', sleep: 'efficiency', heart: 'hrv', body: 'vo2_max' });
   assert.deepStrictEqual(health.normalizeSettings({
-    pageStats: { today: 'bogus', sleep: 'spo2', heart: 7 },
-  }).pageStats, { today: 'steps', sleep: 'spo2', heart: 'bpm' });
+    pageStats: { today: 'bogus', sleep: 'spo2', heart: 7, body: 'bogus' },
+  }).pageStats, { today: 'steps', sleep: 'spo2', heart: 'bpm', body: 'weight' });
   assert.deepStrictEqual(health.normalizeSettings({ pageStats: 'steps' }).pageStats,
-    { today: 'steps', sleep: 'sleep', heart: 'bpm' });
+    { today: 'steps', sleep: 'sleep', heart: 'bpm', body: 'weight' });
   assert.strictEqual(health.pageStatsValue({}), 0);
-  assert.strictEqual(health.pageStatsValue({ today: 'calories', sleep: 'efficiency', heart: 'hrv' }),
-    4 | (1 << 4) | (2 << 8));
-  assert.strictEqual(health.pageStatsValue({ today: 'nope', sleep: 'spo2', heart: 'weight' }),
-    0 | (4 << 4) | (3 << 8));
+  assert.strictEqual(health.pageStatsValue({ today: 'calories', sleep: 'efficiency', heart: 'hrv', body: 'vo2_max' }),
+    4 | (1 << 4) | (2 << 8) | (1 << 12));
+  assert.strictEqual(health.pageStatsValue({ today: 'nope', sleep: 'spo2', heart: 'weight', body: 'vo2_max' }),
+    0 | (4 << 4) | (1 << 12));
 });
 
 test('settings: font accepts only the three named families', () => {
@@ -245,7 +245,7 @@ test('settings: stored settings without swipe or tap keep the defaults', () => {
     }));
     assert.deepStrictEqual(health.readSettings(), {
       ...DEFAULTS,
-      pages: ['overview', 'sleep', 'today', 'heart', 'battery', 'workouts'],
+      pages: ['overview', 'sleep', 'today', 'heart', 'body', 'battery', 'workouts'],
       dots: false,
       theme: 'light',
       accent: 'green',
@@ -3469,7 +3469,7 @@ test('custom token: an expired access token refreshes straight against Google', 
   }
 });
 
-test('config: the status reply carries the six pages, heartbeat and overview rows', async () => {
+test('config: the status reply carries the seven pages, heartbeat and overview rows', async () => {
   global.localStorage = fakeStorage();
   const handlers = { items: new Map([['gh.accessToken', 'token']]), refreshes: 0 };
   const realFetch = global.fetch;
@@ -3486,7 +3486,7 @@ test('config: the status reply carries the six pages, heartbeat and overview row
     await handlers.config({ type: 'status' }, (value) => { reply = value; });
 
     assert.deepStrictEqual(reply.settings.pages,
-      ['overview', 'sleep', 'heart', 'today', 'battery', 'workouts']);
+      ['overview', 'sleep', 'heart', 'today', 'body', 'battery', 'workouts']);
     assert.strictEqual(reply.settings.heartbeat, false);
     assert.strictEqual(reply.settings.overviewRows, 'HS');
   } finally {
@@ -3496,9 +3496,9 @@ test('config: the status reply carries the six pages, heartbeat and overview row
   }
 });
 
-test('settings: a stored five-page order gains workouts at the end', () => {
+test('settings: a stored five-page order gains body and workouts at the end', () => {
   const saved = health.normalizeSettings({ pages: ['overview', 'today', 'sleep', 'heart', 'battery'] });
-  assert.deepStrictEqual(saved.pages, ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']);
+  assert.deepStrictEqual(saved.pages, ['overview', 'today', 'sleep', 'heart', 'body', 'battery', 'workouts']);
 });
 
 test('tokens: a malformed broker refresh response keeps the old token', async () => {

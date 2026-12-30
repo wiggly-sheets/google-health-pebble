@@ -201,7 +201,12 @@ void workouts_draw(GContext *ctx, Layout layout) {
   int total = 0;
   for (uint8_t i = 0; i < count; i++) total += session_minutes(workout_record(i));
   const Summary *summary = health_summary();
+#if CAP_LOOK
+  bool have_active_days = summary && summary->exercise_days >= 0 &&
+                          (summary->enabled_mask & (1u << METRIC_EXERCISE_DAYS)) != 0;
+#else
   bool have_active_days = summary && summary->exercise_days >= 0;
+#endif
   int hint_top = inner.origin.y + inner.size.h - layout.line_small;
 
   char line[32];

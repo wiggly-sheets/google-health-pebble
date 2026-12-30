@@ -117,11 +117,11 @@ static bool distinct_letters(const char *text, size_t count, const char *allowed
 }
 
 #if CAP_BATTERY
-#define PAGE_LETTERS "OTSHBW"
+#define PAGE_LETTERS "OTSHYBW"
 #else
-#define PAGE_LETTERS "OTSHW"
+#define PAGE_LETTERS "OTSHYW"
 #endif
-#define PAGE_ORDER_MAX 6
+#define PAGE_ORDER_MAX 7
 
 bool storage_valid_page_order(const char *text) {
   if (!text) return false;
@@ -224,10 +224,10 @@ void storage_sanitize(Summary *record) {
   if (record->theme > 2) record->theme = 0;
 #if CAP_LOOK
   if (record->text_size > 4) record->text_size = 1;
-  record->page_stats &= 0x0FFFu;
   if ((record->page_stats & 0x000Fu) > 6) record->page_stats &= (uint16_t)~0x000Fu;
   if (((record->page_stats >> 4) & 0x0Fu) > 6) record->page_stats &= (uint16_t)~0x00F0u;
-  if (((record->page_stats >> 8) & 0x0Fu) > 4) record->page_stats &= (uint16_t)~0x0F00u;
+  if (((record->page_stats >> 8) & 0x0Fu) > 2) record->page_stats &= (uint16_t)~0x0F00u;
+  if (((record->page_stats >> 12) & 0x0Fu) > 1) record->page_stats &= (uint16_t)~0xF000u;
   if (record->font > 2) record->font = 1;
   if (record->accent > 5) record->accent = 0;
 #else
@@ -244,6 +244,7 @@ void storage_sanitize(Summary *record) {
     memset(record->page_order, 0, sizeof(record->page_order));
     memcpy(record->page_order, CAP_PAGE_ORDER, sizeof(CAP_PAGE_ORDER) - 1);
   }
+  record->page_order[sizeof(record->page_order) - 1] = '\0';
 }
 
 

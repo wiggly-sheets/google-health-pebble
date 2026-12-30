@@ -158,12 +158,12 @@ test('config: an invalid main stat falls back on its own', () => {
   const { normalisePageStats } = loadWith(prelude, 'normalisePageStats');
   const defaults = objectIn(SCRIPT, 'PAGE_STAT_DEFAULTS');
   assert.deepStrictEqual(normalisePageStats(undefined), defaults);
-  assert.deepStrictEqual(normalisePageStats({ today: 'calories', sleep: 'skin_temp', heart: 'vo2_max' }),
-    { today: 'calories', sleep: 'skin_temp', heart: 'vo2_max' });
-  assert.deepStrictEqual(normalisePageStats({ today: 'bogus', sleep: 'spo2', heart: 7 }),
-    { today: 'steps', sleep: 'spo2', heart: 'bpm' });
-  assert.deepStrictEqual(normalisePageStats({ today: 'steps', sleep: 'efficiency', heart: 'hrv' }),
-    { today: 'steps', sleep: 'efficiency', heart: 'hrv' });
+  assert.deepStrictEqual(normalisePageStats({ today: 'calories', sleep: 'skin_temp', heart: 'hrv', body: 'vo2_max' }),
+    { today: 'calories', sleep: 'skin_temp', heart: 'hrv', body: 'vo2_max' });
+  assert.deepStrictEqual(normalisePageStats({ today: 'bogus', sleep: 'spo2', heart: 7, body: 'bogus' }),
+    { today: 'steps', sleep: 'spo2', heart: 'bpm', body: 'weight' });
+  assert.deepStrictEqual(normalisePageStats({ today: 'steps', sleep: 'efficiency', heart: 'hrv', body: 'bogus' }),
+    { today: 'steps', sleep: 'efficiency', heart: 'hrv', body: 'weight' });
 });
 
 test('config: choosing a main stat enables its reading and unchecking resets it', () => {
@@ -823,9 +823,9 @@ function letterMap(source) {
   return map;
 }
 
-test('config: six pages with Workouts last, and a stored four-page order gains Battery and Workouts', () => {
+test('config: seven pages with Body before Battery, and old page orders upgrade', () => {
   const ids = arrayIn(SCRIPT, 'PAGE_IDS');
-  assert.deepStrictEqual(ids, ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']);
+  assert.deepStrictEqual(ids, ['overview', 'today', 'sleep', 'heart', 'body', 'battery', 'workouts']);
   assert.match(SCRIPT, /pages: PAGE_IDS\.slice\(\), hiddenPages: \[\], dots: true, time: true, battery: true,/,
     'the default order is the full page list');
   assert.match(PAGE, /Overview is always first\. Turn the other pages on or off/);
@@ -834,12 +834,12 @@ test('config: six pages with Workouts last, and a stored four-page order gains B
     'var PAGE_IDS = ' + JSON.stringify(ids) + ';\n', 'validPages', 'normalisePages');
 
   assert.deepStrictEqual(normalisePages(['heart', 'sleep', 'today', 'overview']),
-    ['overview', 'heart', 'sleep', 'today', 'battery', 'workouts'],
-    'a legacy four-page order gains Battery and Overview leads');
+    ['overview', 'heart', 'sleep', 'today', 'body', 'battery', 'workouts'],
+    'a legacy four-page order gains Body, Battery and Workouts and Overview leads');
   assert.deepStrictEqual(normalisePages(['overview', 'today', 'sleep', 'heart', 'battery', 'workouts']),
-    ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'], 'a five-page order gains Workouts last');
+    ['overview', 'today', 'sleep', 'heart', 'body', 'battery', 'workouts'], 'an old full order gains Body before Battery');
   assert.deepStrictEqual(normalisePages(['battery', 'overview', 'today', 'sleep', 'heart', 'workouts']),
-    ['overview', 'battery', 'today', 'sleep', 'heart', 'workouts'], 'any valid five-page order is re-anchored');
+    ['overview', 'body', 'battery', 'today', 'sleep', 'heart', 'workouts'], 'a stored order is re-anchored with Body inserted');
 
   assert.deepStrictEqual(normalisePages(['heart', 'heart', 'today', 'overview', 'battery', 'workouts']), ids,
     'a duplicate falls back to the default');
@@ -873,17 +873,17 @@ test('config: a settings save keeps the custom OAuth mode', () => {
   assert.match(SCRIPT, /type: 'setSettings'/);
 });
 
-test('config: the default page order is OTSHBW', () => {
+test('config: the default page order is OTSHYBW', () => {
   const letters = arrayIn(SCRIPT, 'PAGE_IDS').map((id) => letterMap(PKJS)[id]);
-  assert.deepStrictEqual(letters, ['O', 'T', 'S', 'H', 'B', 'W']);
-  assert.strictEqual(letters.join(''), 'OTSHBW', 'the default PageOrder is six letters');
-  assert.strictEqual(arrayIn(SCRIPT, 'PAGE_IDS').length, 6);
+  assert.deepStrictEqual(letters, ['O', 'T', 'S', 'H', 'Y', 'B', 'W']);
+  assert.strictEqual(letters.join(''), 'OTSHYBW', 'the default PageOrder is seven letters');
+  assert.strictEqual(arrayIn(SCRIPT, 'PAGE_IDS').length, 7);
 });
 
 test('config: the page letters and labels agree with PKJS', () => {
   const ids = arrayIn(SCRIPT, 'PAGE_IDS');
   assert.deepStrictEqual(letterMap(PKJS),
-    { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' },
+    { overview: 'O', today: 'T', sleep: 'S', heart: 'H', body: 'Y', battery: 'B', workouts: 'W' },
     'PKJS letters match the stored PageOrder alphabet');
 
   const labels = SCRIPT.match(/var PAGE_LABELS = \{([\s\S]*?)\n  \};/);

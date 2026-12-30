@@ -401,10 +401,10 @@ static void check_sanitize(void) {
   record.text_size = 4;
   record.font = 2;
   record.accent = 5;
-  record.page_stats = 0x456;
+  record.page_stats = 0x256;
   storage_sanitize(&record);
   CHECK(record.theme == 2 && record.text_size == 4 && record.font == 2 && record.accent == 5);
-  CHECK(record.page_stats == 0x456);
+  CHECK(record.page_stats == 0x256);
   record = base_record();
   record.page_stats = 0x066;
   storage_sanitize(&record);
@@ -466,11 +466,16 @@ static void check_sanitize(void) {
 static void check_validators(void) {
   CHECK(storage_valid_page_order("O"));
   CHECK(storage_valid_page_order("OTSHW"));
+  CHECK(storage_valid_page_order("OTSHYW"));
 #if CAP_BATTERY
   CHECK(storage_valid_page_order("OTSHBW"));
+  CHECK(storage_valid_page_order("OTSHYBW"));
 #else
   CHECK(!storage_valid_page_order("OTSHBW"));
+  CHECK(!storage_valid_page_order("OTSHYBW"));
 #endif
+  CHECK(!storage_valid_page_order("OTSHYBWW"));
+  CHECK(!storage_valid_page_order("OTSHYBZW"));
   CHECK(!storage_valid_page_order("TO"));
   CHECK(!storage_valid_page_order("OO"));
   CHECK(!storage_valid_page_order("OX"));

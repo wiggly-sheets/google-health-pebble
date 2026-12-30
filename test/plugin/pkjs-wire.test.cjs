@@ -350,17 +350,17 @@ test('pkjs: settings ride with every payload', () => {
     theme: 'light', accent: 'blue', textSize: 'huge', font: 'roboto',
     swipe: 'both', tap: 'off', units: 'imperial',
     metrics: { distance: true, spo2: true },
-    pageStats: { today: 'calories', sleep: 'efficiency', heart: 'hrv' },
+    pageStats: { today: 'calories', sleep: 'efficiency', heart: 'hrv', body: 'vo2_max' },
   })));
   h.start().data({ updated_at: { timestamp: { value: 10 } }, status: { shortText: { text: 'ok' } } });
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'OHSTBW');
+  assert.strictEqual(payload.PageOrder, 'OHSTYBW');
   assert.strictEqual(payload.Flags, 10);
   assert.strictEqual(payload.OverviewRows, 'SLHAUF');
   assert.strictEqual(payload.Theme, 2);
   assert.strictEqual(payload.Accent, 4);
   assert.strictEqual(payload.TextSize, 4);
-  assert.strictEqual(payload.PageStats, 4 | (1 << 4) | (2 << 8));
+  assert.strictEqual(payload.PageStats, 4 | (1 << 4) | (2 << 8) | (1 << 12));
   assert.strictEqual(payload.Font, 2);
   assert.strictEqual(payload.Swipe, 2);
   assert.strictEqual(payload.Tap, 2);
@@ -696,7 +696,7 @@ test('pkjs: on Aplite the PageOrder sent never carries Battery', () => {
   h.data(FULL);
   assert.ok(h.sent.length >= 2, 'the payload splits into several messages on Aplite');
   const merged = Object.assign({}, ...h.sent);
-  assert.strictEqual(merged.PageOrder, 'OTSHW');
+  assert.strictEqual(merged.PageOrder, 'OTSHYW');
   for (const part of h.sent) {
     assert.ok(!String(part.PageOrder || '').includes('B'), 'no part carries Battery');
   }
@@ -817,7 +817,7 @@ test('pkjs: a connect clear drops only the phone copy and tells the watch nothin
   const payload = h.lastSent();
   assert.strictEqual(payload.Steps, undefined);
   assert.strictEqual(payload.Status, undefined);
-  assert.strictEqual(payload.PageOrder, 'OTSHBW');
+  assert.strictEqual(payload.PageOrder, 'OTSHYBW');
 
   // With no cache at all the clear is still a success, so the page shows no warning.
   assert.strictEqual(
@@ -1222,7 +1222,7 @@ test('pkjs: the gap payload keeps the layout and the stored mask', () => {
 
   h.request();
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'OHSTBW');
+  assert.strictEqual(payload.PageOrder, 'OHSTYBW');
   assert.strictEqual(payload.Flags, 10);
   assert.strictEqual(payload.EnabledMask, 1 << 8, 'the optional rows are not zeroed');
   assert.strictEqual(payload.Steps, undefined);
@@ -1234,7 +1234,7 @@ test('pkjs: the gap payload keeps the layout and the stored mask', () => {
   bare.sent.length = 0;
   bare.request();
   assert.strictEqual('EnabledMask' in bare.lastSent(), false);
-  assert.strictEqual(bare.lastSent().PageOrder, 'OTSHBW');
+  assert.strictEqual(bare.lastSent().PageOrder, 'OTSHYBW');
 });
 
 test('pkjs: a Request never replays a cache the plugin removed', () => {
@@ -1250,7 +1250,7 @@ test('pkjs: a Request never replays a cache the plugin removed', () => {
   const payload = h.lastSent();
   assert.strictEqual(payload.Steps, undefined, 'the removed readings stay removed');
   assert.strictEqual(payload.Status, undefined);
-  assert.strictEqual(payload.PageOrder, 'OTSHBW');
+  assert.strictEqual(payload.PageOrder, 'OTSHYBW');
 });
 
 test('pkjs: an error after the plugin removed the key does not revive old readings', () => {
@@ -1387,19 +1387,19 @@ test('pkjs: a refresh that never answers times out after 25 seconds', () => {
 
 // ------------------------------------------------------------------ pages and heartbeat
 
-test('pkjs: six page letters reach the watch, and a four-letter order upgrades', () => {
+test('pkjs: seven page letters reach the watch, and old orders upgrade', () => {
   const legacy = harness();
   legacy.store.set(SETTINGS_KEY, JSON.stringify(settings({
     pages: ['sleep', 'heart', 'overview', 'today'],
     heartbeat: false,
   })));
   legacy.start().data({ status: { shortText: { text: 'ok' } } });
-  assert.strictEqual(legacy.lastSent().PageOrder, 'OSHTBW', 'battery is appended and Overview leads');
+  assert.strictEqual(legacy.lastSent().PageOrder, 'OSHTYBW', 'body, battery and workouts are appended and Overview leads');
   assert.strictEqual(legacy.lastSent().Flags, 7, 'dots, time and battery stay on, heartbeat off');
 
   const full = harness();
   full.start().data({ status: { shortText: { text: 'ok' } } });
-  assert.strictEqual(full.lastSent().PageOrder, 'OTSHBW');
+  assert.strictEqual(full.lastSent().PageOrder, 'OTSHYBW');
   assert.strictEqual(full.lastSent().Flags, 15, 'dots 1, time 2, battery 4, heartbeat 8');
 });
 
@@ -1410,14 +1410,14 @@ test('pkjs: hidden pages shorten PageOrder and Overview stays first', () => {
     hiddenPages: ['sleep', 'heart'],
   })));
   h.start().data({ status: { shortText: { text: 'ok' } } });
-  assert.strictEqual(h.lastSent().PageOrder, 'OBTW');
+  assert.strictEqual(h.lastSent().PageOrder, 'OYBTW');
 
   const only = harness();
   only.store.set(SETTINGS_KEY, JSON.stringify(settings({
     hiddenPages: ['today', 'sleep', 'heart', 'battery', 'workouts'],
   })));
   only.start().data({ status: { shortText: { text: 'ok' } } });
-  assert.strictEqual(only.lastSent().PageOrder, 'O');
+  assert.strictEqual(only.lastSent().PageOrder, 'OY');
 });
 
 test('pkjs: heartbeat defaults on and rides in Flags bit 8', () => {
@@ -1477,7 +1477,7 @@ test('pkjs: a settings-only payload carries OverviewRows and the page order', ()
   // No cached summary at all, so the settings travel alone.
   h.start().request();
   const payload = h.lastSent();
-  assert.strictEqual(payload.PageOrder, 'OTSHBW');
+  assert.strictEqual(payload.PageOrder, 'OTSHYBW');
   assert.strictEqual(payload.OverviewRows, 'HUS');
   assert.strictEqual(payload.Flags, 7);
   assert.strictEqual(payload.Steps, undefined);
@@ -1601,11 +1601,11 @@ test('pkjs-wire: C defaults agree with the JS literals', () => {
     assert.ok(m, name);
     return m[1];
   };
-  assert.strictEqual(str('STORE_DEFAULT_ORDER', storageH), 'OTSHBW');
+  assert.strictEqual(str('STORE_DEFAULT_ORDER', storageH), 'OTSHYBW');
   assert.strictEqual(num('STORE_DEFAULT_FLAGS', storageH), 15);
   assert.strictEqual(str('STORE_DEFAULT_OVERVIEW', storageH), 'SLHAUF');
   assert.strictEqual(num('STORE_DEFAULT_ACTIVE_HOURS_GOAL', storageH), 9);
-  assert.strictEqual(num('STORE_VERSION', storageH), 19);
+  assert.strictEqual(num('STORE_VERSION', storageH), 20);
   assert.strictEqual(num('WORKOUT_MAX', storageH), 240);
   assert.strictEqual(num('WORKOUT_DAYS', storageH), 7);
   assert.strictEqual(num('WORKOUT_RECORD_BYTES', storageH), 10);
@@ -1621,7 +1621,7 @@ test('pkjs-wire: C defaults agree with the JS literals', () => {
   assert.doesNotMatch(healthC, /\.units\s*=/);
   const capsOrder = capsH.match(/#define CAP_PAGE_ORDER "([^"]+)"/);
   assert.ok(capsOrder, 'CAP_PAGE_ORDER aplite literal');
-  assert.strictEqual(capsOrder[1], 'OTSHW');
+  assert.strictEqual(capsOrder[1], 'OTSHYW');
 });
 
 test('aplite payloads omit the battery keys the watch compiles out', () => {
@@ -1694,13 +1694,13 @@ test('wire: the whole payload fits the 1024-byte inbox on other watches', () => 
   assert.ok(wireBytes(h.sent[0]) <= 1024, 'single message fits: ' + wireBytes(h.sent[0]));
 });
 
-test('pkjs: a stored five-page order gains workouts at the end', () => {
+test('pkjs: a stored five-page order gains body and workouts', () => {
   const h = harness();
   h.store.set('gh.settings', JSON.stringify({
     pages: ['overview', 'today', 'sleep', 'heart', 'battery'],
   }));
   h.ready();
-  assert.strictEqual(h.lastSent().PageOrder, 'OTSHBW');
+  assert.strictEqual(h.lastSent().PageOrder, 'OTSHYBW');
 });
 
 test('pkjs: bare settings payload carries the C defaults', () => {
@@ -1715,7 +1715,7 @@ test('pkjs: bare settings payload carries the C defaults', () => {
   assert.strictEqual(sent.Tap, 0);
   assert.strictEqual(sent.Units, 0);
   assert.strictEqual(sent.Flags, 15);
-  assert.strictEqual(sent.PageOrder, 'OTSHBW');
+  assert.strictEqual(sent.PageOrder, 'OTSHYBW');
   assert.strictEqual(sent.PageStats, 0);
 });
 
