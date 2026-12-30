@@ -1360,7 +1360,8 @@ static int today_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
   }
   if (metric_on(METRIC_ACTIVE_ZONE_MINUTES)) {
     if (!CELLS_SKIP(METRIC_ACTIVE_ZONE_MINUTES)) {
-      count = add_num_cell(cells, count, "AZM", summary->active_zone_minutes);
+      cell_minutes(value, sizeof(value), summary->active_zone_minutes, big);
+      count = add_cell(cells, count, "Zone", value);
     }
     const int16_t zones[3] = {summary->zone_fat_burn, summary->zone_cardio, summary->zone_peak};
     const char *names[3] = {"Fat", "Card", "Peak"};

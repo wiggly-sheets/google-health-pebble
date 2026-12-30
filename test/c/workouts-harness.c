@@ -54,6 +54,12 @@ int persist_write_data(const uint32_t key, const void *data, const size_t data_s
 #include "../../src/c/storage.c"
 #include "../../src/c/workouts.c"
 
+static Summary test_summary;
+
+const Summary *health_summary(void) {
+  return &test_summary;
+}
+
 struct GContext {
   int unused;
 };
@@ -340,6 +346,18 @@ int main(void) {
   CHECK(workout_apply(blob, (uint16_t)len));
   CHECK(workout_count() == 3);
 
+  memset(&test_summary, 0, sizeof(test_summary));
+  CHECK(active_day_count(0x55) == 4);
+  test_summary.exercise_days = 0x55;
+  clear_text();
+  workouts_draw(&ctx, layout);
+  CHECK(strstr(g_text, "3 workouts this week") != NULL);
+  CHECK(strstr(g_text, "4/7 active days") != NULL);
+  test_summary.exercise_days = -1;
+  clear_text();
+  workouts_draw(&ctx, layout);
+  CHECK(strstr(g_text, "active days") == NULL);
+
 #if !defined(PBL_PLATFORM_APLITE)
   {
     int minutes = -1;
@@ -461,6 +479,16 @@ int main(void) {
   CHECK(len == 46);
   CHECK(workout_apply(blob, (uint16_t)len));
   CHECK(workout_count() == 0);
+  test_summary.exercise_days = 0x55;
+  clear_text();
+  workouts_draw(&ctx, layout);
+  CHECK(strstr(g_text, "No workouts") != NULL);
+  CHECK(strstr(g_text, "4/7 active days") != NULL);
+  test_summary.exercise_days = 0x0c;
+  clear_text();
+  workouts_draw(&ctx, layout);
+  CHECK(strstr(g_text, "2/7 active days") != NULL);
+  test_summary.exercise_days = -1;
   CHECK(overlay_handle_long_select());
   CHECK(s_overlay == OVERLAY_FORECAST && s_forecast_empty);
   clear_text();

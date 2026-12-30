@@ -5,6 +5,7 @@
 #include "workouts.h"
 
 #include "caps.h"
+#include "health.h"
 #include "storage.h"
 
 // ---------------------------------------------------------------- workouts
@@ -89,6 +90,14 @@ static int session_hr(const uint8_t *record) {
   WorkoutSession decoded;
   workout_decode_record(record, &decoded);
   return decoded.avgHr;
+}
+
+static int active_day_count(int mask) {
+  int days = 0;
+  for (int i = 0; i < 7; i++) {
+    if (mask & (1 << i)) days++;
+  }
+  return days;
 }
 
 static void offset_label(int offset, bool short_form, char *out, size_t size) {
@@ -191,6 +200,9 @@ void workouts_draw(GContext *ctx, Layout layout) {
   uint8_t count = workout_count();
   int total = 0;
   for (uint8_t i = 0; i < count; i++) total += session_minutes(workout_record(i));
+  const Summary *summary = health_summary();
+  bool have_active_days = summary && summary->exercise_days >= 0;
+  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
 
   char line[32];
 #if CAP_LOOK
@@ -201,25 +213,35 @@ void workouts_draw(GContext *ctx, Layout layout) {
     const char *span = "in the last 7 days";
 #if CAP_LOOK
     int base_y = y + inner.size.h / 4;
-    int hint_top = inner.origin.y + inner.size.h - layout.line_small;
     int span_y = base_y + layout.line_body + 8;
+    int days_y = span_y + layout.line_small + 2;
     text_box(ctx, none, ui_fit_body_font(none, layout.big, layout.tight, text_w, layout.line_body + 6),
              GRect(x, base_y, w, layout.line_body + 6), ui_ink());
     if (!ui_status_is_alert() || span_y + layout.line_small <= hint_top) {
       text_box(ctx, span, ui_fit_small_font(span, layout.big, text_w, layout.line_small),
                GRect(x, span_y, w, layout.line_small), ui_muted());
     }
+    if (have_active_days && (!ui_status_is_alert() || days_y + layout.line_small <= hint_top)) {
+      snprintf(line, sizeof(line), "%d/7 active days", active_day_count(summary->exercise_days));
+      text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
+               GRect(x, days_y, w, layout.line_small), ui_muted());
+    }
     if (ui_status_is_alert()) {
       ui_draw_alert_line(ctx, layout, GRect(x, hint_top, w, layout.line_small),
                          ui_status_line_text(layout));
     }
 #else
+    int base_y = y + inner.size.h / 4;
+    int span_y = base_y + layout.line_body + 8;
+    int days_y = span_y + layout.line_small + 2;
     text_box(ctx, none, body_font(layout.big, layout.tight),
-             GRect(x, y + inner.size.h / 4, w, layout.line_body + 6), ui_ink());
-    text_box(ctx, span, small,
-             GRect(x, y + inner.size.h / 4 + layout.line_body + 8, w, layout.line_small), ui_muted());
+             GRect(x, base_y, w, layout.line_body + 6), ui_ink());
+    text_box(ctx, span, small, GRect(x, span_y, w, layout.line_small), ui_muted());
+    if (have_active_days) {
+      snprintf(line, sizeof(line), "%d/7 active days", active_day_count(summary->exercise_days));
+      text_box(ctx, line, small, GRect(x, days_y, w, layout.line_small), ui_muted());
+    }
     if (ui_status_is_alert()) {
-      int hint_top = inner.origin.y + inner.size.h - layout.line_small;
       ui_draw_alert_line(ctx, layout, GRect(x, hint_top, w, layout.line_small),
                          ui_status_line_text(layout));
     }
@@ -228,7 +250,6 @@ void workouts_draw(GContext *ctx, Layout layout) {
   }
 
 #if CAP_LOOK
-  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
   int content_bottom = (ui_status_is_alert() || forecast_has_data()) ? hint_top
                                                                    : inner.origin.y + inner.size.h;
 #endif
@@ -237,6 +258,7 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #if CAP_LOOK
   // With the old activity dots gone, spread the summary and latest session into the spare height.
   int full_h = (layout.line_body + 8) + (layout.line_small + 2) + (layout.line_small + 2) +
+               (have_active_days ? layout.line_small + 2 : 0) +
                (session_metres(latest) > 0 ? layout.line_small : 0);
   int mid_gap = 0;
   if (y + full_h <= content_bottom) {
@@ -275,6 +297,21 @@ void workouts_draw(GContext *ctx, Layout layout) {
 #endif
     y += layout.line_small + 2;
   }
+  if (have_active_days) {
+    snprintf(line, sizeof(line), "%d/7 active days", active_day_count(summary->exercise_days));
+#if CAP_LOOK
+    if (y + layout.line_small + 2 <= content_bottom) {
+      text_box(ctx, line, ui_fit_small_font(line, layout.big, text_w, layout.line_small),
+               GRect(x, y, w, layout.line_small), ui_muted());
+      y += layout.line_small + 2;
+    }
+#else
+    if (y + layout.line_small + 2 <= hint_top) {
+      text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_muted());
+      y += layout.line_small + 2;
+    }
+#endif
+  }
 #if CAP_LOOK
   y += mid_gap;
 #endif
@@ -310,7 +347,6 @@ void workouts_draw(GContext *ctx, Layout layout) {
     text_box(ctx, line, small, GRect(x, y, w, layout.line_small), ui_muted());
     y += layout.line_small;
   }
-  int hint_top = inner.origin.y + inner.size.h - layout.line_small;
 #endif
 
 #if CAP_LOOK
