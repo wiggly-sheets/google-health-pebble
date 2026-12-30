@@ -29,8 +29,10 @@ happens to publish the same source.
    `health_request()`.
 2. `health_init()` resets the summary, loads the stored record, and registers the inbox,
    inbox-dropped and outbox-failed handlers; `health_open_messages()` then opens AppMessage (1024-byte inbox,
-   128-byte outbox; 256/128 on Aplite) before the window is created.
-3. `health_request()` sends `{Request: 1}`.
+   128-byte outbox; 256/32 on Aplite) before the window is created.
+3. `health_request()` sends `{Refresh: 1}` when the stored summary is missing or at least
+   five minutes old, and otherwise sends `{Request: 1}`. Opening the app therefore syncs by
+   itself once stale, while a quick reopen still replays the phone's cached copy.
 4. PKJS on `ready` sends its last payload and subscribes to source `googlehealth/summary` for
    the app's own plugin UUID, listing every property it wants.
 5. `Request` does not reach the plugin. PKJS answers from its own cached payload
@@ -46,6 +48,10 @@ happens to publish the same source.
 While the watchapp runs, the subscription also refreshes at
 `suggestedRefreshIntervalSec` (300 s in `package.json`), matching `CACHE_TTL_MS`. Fresh data
 runs the same PKJS to watch path.
+
+The heart-series request asks for today from local midnight with the maximum list page size
+(10,000) and follows `nextPageToken` across up to ten pages, so dense heart samples still fill
+the early hours of the chart.
 
 The plugin source schema in `package.json` lists only face-friendly complication readings.
 `buildProperties()` still builds the full internal record; `sourceVisible()` stores that full
@@ -91,7 +97,8 @@ account is connected. See `docs/byo-oauth.md`.
 - iOS suspends the Pebble app. No timer or background fetch is trustworthy, so every path has to
   work from a cold start and from cache.
 - The plugin is not a background service. There is no sync while the watchapp is closed.
-- The phone cache lives 5 minutes; the watch treats data older than 15 minutes as stale.
+- The phone cache lives 5 minutes; the watch auto-refreshes on open once its stored data is 5
+  minutes old, and treats data older than 15 minutes as stale.
 - The watch keeps the last summary in persistent storage, so it has something to draw with no
   phone.
 - On-watch `HealthService` is deliberately unused: it excludes Aplite, and Google Health is
@@ -130,8 +137,8 @@ Rules:
   reading arrives. PKJS sends them alone when it has no cached data.
 - Size budget: `health_open_messages()` opens AppMessage before the window is created
   (opening after the window push hangs on Aplite). Other watches ask for a 1024-byte inbox
-  and 128-byte outbox; Aplite asks for 256 bytes inbox and 128 bytes outbox (the SDK guarantees a 124-byte inbox
-  and 636-byte outbox; the watch sends only one-int flags, so 128 suffice), and PKJS splits Aplite payloads into quarters plus the `WatchBlob` as
+  and 128-byte outbox; Aplite asks for a 256-byte inbox and 32-byte outbox (the SDK guarantees a 124-byte inbox
+  and 636-byte outbox; the watch sends only one-int flags, so 32 bytes suffice and leave heap headroom for the inbox), and PKJS splits Aplite payloads into quarters plus the `WatchBlob` as
   its own message (a plugin test asserts every part fits 256 bytes). The open result is checked and an `inbox_dropped` handler marks the status so a too-big update never fails silently. The worst single payload (53 declared keys; ~51 in
   the worst inbound message, plus a 236-byte `WatchBlob`) is about 920 bytes on the error-replay
   path (about 875 bytes on the data path), inside the 1024 ask.
@@ -140,7 +147,8 @@ Rules:
   high contrast.
 - `TextSize` is 0 Compact through 4 Huge. `PageStats` packs the three per-page main-stat
   choices into three nibbles (Today bits 0-3, Sleep bits 4-7, Heart bits 8-11; defaults all 0).
-  Aplite ignores `PageStats` and resets it to 0.
+  Sleep's choice 6 is skin temp delta; exercise days is not a Today main stat. Aplite ignores
+  `PageStats` and resets it to 0.
 - `BatteryLevel` is -1 when unknown, `BatterySync` is 0 when there is no sync time, and an
   empty `BatteryStatus` means no word. The plugin's `Reconnect` status is how a missing
   `settings.readonly` scope reaches the watch.
@@ -151,7 +159,7 @@ Rules:
 ## Storage on the watch
 
 `src/c/storage.h` defines one `Summary` struct: the readings, the source names, the 24-hour
-heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 18. The workout
+heart series, and the settings the UI decodes. Key `0x4748`, `STORE_VERSION` 19. The workout
 records live in their own key `0x5757` as a byte array, so watches that never show one pay no
 RAM for it in the summary record.
 
@@ -174,7 +182,9 @@ RAM for it in the summary record.
 - `storage_load()` sanitizes every field: readings clamp into their ranges, a below-range skin
   temperature reads as unknown, an invalid `overview_rows` falls back to `SLHAUF`, and an
   invalid `page_order` falls back to the platform default (`OTSHBW`, or `OTSHW` on Aplite), because a corrupt order would strand every other
-  page. A valid order is 1 to 6 letters, starts with `O`, and repeats no page.
+  page. A valid order is 1 to 6 letters, starts with `O`, and repeats no page. A valid
+  overview row string is 1 to 10 distinct catalogue letters on non-Aplite watches, or 1 to 6
+  original letters on Aplite.
 - `src/c/storage.c` holds `_Static_assert(sizeof(Summary) <= 200, ...)`, which fails the build
   when the record outgrows the small persistent slot.
 - The workout blob is `[version, count]`, then ten bytes per session (type, day offset,
@@ -190,9 +200,14 @@ RAM for it in the summary record.
   has the full set. The settings page reads the watch model from the status reply and hides the
   controls that model cannot use.
 - `overview_rows` is a short letter string, `SLHAUF` by default, holding only the rows the user
-  kept and in their order: `S` steps, `L` sleep, `H` heart, `A` active minutes, `U` active
-  hours, `F` floors. The Battery page adds `battery_level`, `battery_status`, `battery_sync`
-  and a 21-byte `battery_name` to the same record.
+  kept and in their order. The catalogue is `S` steps, `L` sleep, `H` heart, `A` active
+  minutes, `U` active hours, `F` floors, `C` total calories, `Z` active zone minutes,
+  `E` exercise days, `W` workouts (7 days), `D` distance, `O` overnight blood oxygen,
+  `R` respiratory rate, `T` skin temp delta, `M` resting heart rate, `V` HRV, `G` weight,
+  `Y` VO2 max, and `B` tracker battery. Non-Aplite watches store up to 10 rows; Aplite stores up
+  to 6 and accepts only `SLHAUF`. Optional letters draw only while their metric is enabled;
+  `W`, `B`, and the original letters remain available. The Battery page adds `battery_level`,
+  `battery_status`, `battery_sync` and a 21-byte `battery_name` to the same record.
 - Settings fields are stored as the encoded values the watch uses (letters, small integers),
   not as the config page's strings.
 
@@ -279,11 +294,12 @@ reads as up to date.
 
 ## Known limits
 
-- One refresh can issue up to 22 Google Health requests through `Promise.allSettled`: 5 core, 11 optional gated metrics, 3 always-on requests (exercise, heart series and battery; battery except on Aplite) and 3 forecast calls = 22; disabled gated metrics are skipped,
-  except the exercise, heart-series and battery requests, which always run (battery except
-  on Aplite). Partial results are kept; nothing is
-  retried automatically.
-- No background sync. Data moves only while the watchapp is open or when the user refreshes.
+- One refresh can issue up to 22 Google Health requests through `Promise.allSettled`: 5 core, 10 optional gated metrics, 4 always-on requests (heart series, hourly steps, exercise, and paired devices/battery; battery except on Aplite) and 3 forecast calls = 22; disabled gated metrics are skipped,
+  except the exercise, heart-series, hourly-steps and battery requests, which always run
+  (battery except on Aplite). Heart-series pagination adds up to nine further pages. Partial results are
+  kept; nothing is retried automatically.
+- No background sync. Data moves only while the watchapp is open or refreshes itself on open
+  when stale.
 - Watchface complications use the plugin source `googlehealth/summary` and require the plugin-defined `HealthData` read permission. The phone settings page remains the only place to sign in.
 - The Google app is In production, unverified, for personal use. The 100-user cap and the
   unverified warning remain, and broker refresh tokens no longer expire after 7 days. A public

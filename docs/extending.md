@@ -75,7 +75,7 @@ five can be turned off, so `PageOrder` is `O` plus the enabled letters (for exam
    Aplite string omits `B`), or the whole order is
    silently rejected and the default is drawn instead.
 4. `src/c/storage.h` — `page_order` is `char[7]` for one `O` plus five optional letters and the
-   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (18 today). The default order is `STORE_DEFAULT_ORDER` "OTSHBW" in `storage.h`. `caps.h` hardcodes the Aplite default as "OTSHW" (no Battery page): update that literal too when the page set changes, or the new page is missing from the Aplite default order.
+   terminator. A larger page count needs a bigger array and a `STORE_VERSION` bump (19 today). The default order is `STORE_DEFAULT_ORDER` "OTSHBW" in `storage.h`. `caps.h` hardcodes the Aplite default as "OTSHW" (no Battery page): update that literal too when the page set changes, or the new page is missing from the Aplite default order.
 5. `src/c/ui.c` — add the `PageType` enum value, the case in `page_type_at()`, the draw
    function, and the case in `draw_page_content()`. Bump `PAGE_COUNT` to the new page
    total. `PAGE_COUNT` is the maximum; `page_count()`
@@ -124,24 +124,25 @@ Pitfalls:
 - Overview rows are a setting of their own: a letter string such as `SLHAUF`, normalised in the
   plugin and the config page and validated by `storage_valid_overview_rows()` in storage.c
   (called from sanitize and health.c); `overview_rows_on()` only filters gated letters when
-  drawing. The
-  battery page and the overview rows both ship in 1.0.0, so a new install gets `OTSHBW` and
-  `SLHAUF` without a migration.
+  drawing. Non-Aplite watches accept up to 10 letters from the full catalogue; Aplite accepts
+  only the original six `SLHAUF`, up to 6. The battery page and the overview rows both ship in
+  1.0.0, so a new install gets `OTSHBW` and `SLHAUF` without a migration.
 
 ## Add a procedural icon
 
 1. `src/c/icons.h` — declare `icons_draw_<name>(GContext *, GPoint origin, int size, GColor
    colour, GColor background)`.
-2. `src/c/icons.c` — add the mask rows as `static const uint16_t` bit rows (14 bits, leftmost
-   column is the top bit, like `FOOT_ROWS`) and call `draw_mask()`, which centres the rows in
-   `size` and scales by whole pixels only (`scale` 2 when `size >= rows * 2`). Glyphs that
-   need cut-outs, like the warning triangle, draw the second colour after the mask.
+2. `src/c/icons.c` — add the mask rows as `static const uint16_t` bit rows (16 bits,
+   leftmost column is the top bit, like `MOON_ROWS`) and call `draw_mask()`, which centres
+   the rows in `size` and scales by whole pixels only (`scale` 2 when `size >= rows * 2`).
+   Glyphs that need cut-outs, like the warning triangle, draw the second colour after the
+   mask.
 3. `src/c/ui.c` — call it from the site that needs it: a new `ROW_ICON_*` value in
    `overview_row()`, the icon spot returned by `figure_layout()`, or the provenance line.
 
 Pitfalls:
 
-- Masks are 14 bits wide (`ICON_WIDTH`). Bits beyond the glyph in a row are just empty
+- Masks are 16 bits wide (`ICON_WIDTH`). Bits beyond the glyph in a row are just empty
   columns; the run detection reads bits, not characters.
 - Scaled circles and rectangles look wrong at 16 px; that is why these are pixel masks.
 - The icon is drawn in `s_muted` beside a figure, so pass the theme's background when a glyph
@@ -168,7 +169,7 @@ Pitfalls:
   then the goal line; the hourly graph lives only on Heart (`draw_heart()`), before a stat
   is hidden behind +N anywhere. Huge keeps the page's main reading and key line, then shows
   secondary metrics as full-width rows where they fit: Overview shows at most three rows and no
-  progress bar; Today drops the progress bar, seven-day step strip, exercise strip, and gives the
+  progress bar; Today drops the progress bar and seven-day step strip, and gives the
   goal line up to a secondary row when space is tight; Sleep drops the stages bar but keeps
   efficiency and as many secondary rows as fit, reserving room on custom headlines so the
   duration/efficiency line stays when present; Heart drops the graph and second provenance line
@@ -183,13 +184,13 @@ Pitfalls:
 
 ## Storage record
 
-`STORE_VERSION` is 18. `Summary` lives under key `0x4748`, is capped at 200 bytes by the
+`STORE_VERSION` is 19. `Summary` lives under key `0x4748`, is capped at 200 bytes by the
 `_Static_assert` in `src/c/storage.c`, and ends with `checksum` and `version`. Any change to
 the struct bumps `STORE_VERSION`, which discards old records instead of reading them. Persist
 ceilings: one value holds at most 256 bytes (`PERSIST_DATA_MAX_LENGTH`), and the store total is
 `persist_get_max_size()` — 4 KiB on Aplite, Basalt, Chalk and Diorite, 1 MiB elsewhere. The
-record (~192 bytes in use) plus the ≤240-byte workout blob fit under the per-value ceiling with
-little headroom; a longer record needs a second key.
+record (196 bytes on non-Aplite watches, 192 on Aplite) plus the ≤240-byte workout blob fit under
+the per-value ceiling with little headroom; a longer record needs a second key.
 
 `checksum_of()` runs the 16-bit FNV-1a hash over every named field in declaration order. The
 table lists what must stay covered:
@@ -215,11 +216,11 @@ record can keep a corrupt value. Add `F(field)` in the same commit.
    variants.
 2. `pebble build` — all seven platforms. The PBW lands in `build/`.
 3. `pebble doctor` — manifest and resource checks. Flexible-binary advisories are expected
-   for every platform-conditional in the C code: 65 `PBL_PLATFORM_APLITE` sites (30 carry
-   `pebble-doctor: ignore` — one each in `src/c/caps.h` and `src/c/health.c`, six in
-   `src/c/icons.c`, fourteen in `src/c/ui.c`, and eight in `src/c/workouts.c`; the 35 without
-   an ignore are 26 in `src/c/ui.c`, five in `src/c/storage.c`, and four in
-   `src/c/workouts.c`), plus 10 `PBL_COLOR`/`PBL_TOUCH` sites in `src/c/ui.c`.
+   for every platform-conditional in the C code: 75 `PBL_PLATFORM_APLITE` sites (40 carry
+   `pebble-doctor: ignore` — one each in `src/c/caps.h` and `src/c/health.c`, four in
+   `src/c/icons.c`, fourteen in `src/c/ui.c`, and twenty in `src/c/workouts.c`; the 35 without
+   an ignore are 26 in `src/c/ui.c`, six in `src/c/storage.c`, two in `src/c/workouts.c`, and
+   one in `src/c/storage.h`), plus 10 `PBL_COLOR`/`PBL_TOUCH` sites in `src/c/ui.c`.
    Do not chase them: this app ships one binary per platform, not a flexible binary. The `package.json` manifest is legacy v1 (no
    `manifestVersion`) while the build already emits manifestVersion 2 in `build/appinfo.json`;
    before committing a manifest change, run `pebble convert-manifest` in a scratch copy and

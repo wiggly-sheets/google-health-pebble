@@ -534,7 +534,7 @@ Calculate efficiency as `minutesAsleep / minutesInSleepPeriod * 100` and round t
 Latest sample:
 
 ```http
-GET /v4/users/me/dataTypes/heart-rate/dataPoints?filter=heart-rate.sample_time.physical_time >= "2026-12-08T00:00:00Z"&pageSize=1
+GET /v4/users/me/dataTypes/heart-rate/dataPoints?filter=heart_rate.sample_time.physical_time >= "2026-12-08T00:00:00Z"&pageSize=1
 Authorization: Bearer ACCESS_TOKEN
 Accept: application/json
 ```

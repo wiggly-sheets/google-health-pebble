@@ -51,17 +51,19 @@ heart-rate filter.
 **envelope** — The source response: `{pluginUuid, validUntilMs, instances}`. `validUntilMs` is
 now plus the 5-minute cache TTL.
 
-**exercise days** — Mon-first bitmask of days this local week with an exercise session. The watch
-draws it as a MTWTFSS strip.
+**exercise days** — Mon-first bitmask of days this local week with an exercise session.
+Non-Aplite watches can show it as the Overview `E` row (`N/7`), and it is configured in the
+Workouts stats group.
 
 **fat burn / cardio / peak** — The three active-zone intensities, read from
 `sumInFatBurnHeartZone`, `sumInCardioHeartZone` and `sumInPeakHeartZone`.
 
 **flexible binary** — One binary that adapts to several platforms at launch (colour, touch).
 This app ships one binary per platform instead, so `pebble doctor` flexible-binary advisories
-are expected; 30 of the 65 `PBL_PLATFORM_APLITE` sites carry `pebble-doctor: ignore` (in
-`caps.h`, `health.c`, `icons.c`, `ui.c` and `workouts.c`), and the 35 without an ignore are in
-`ui.c`, `storage.c` and `workouts.c`. The 10 `PBL_COLOR`/`PBL_TOUCH` sites are all in `ui.c`.
+are expected; 40 of the 75 `PBL_PLATFORM_APLITE` sites carry `pebble-doctor: ignore` (one in
+`caps.h`, one in `health.c`, four in `icons.c`, fourteen in `ui.c` and twenty in
+`workouts.c`), and the 35 without an ignore are in `ui.c` (26), `storage.c` (6), `workouts.c`
+(2) and `storage.h` (1). The 10 `PBL_COLOR`/`PBL_TOUCH` sites are all in `ui.c`.
 
 **heartbeat flag** — Bit 8 of `Flags`. Set when the heartbeat animation is on, which is the
 default; the settings page exposes it as one checkbox.
@@ -89,9 +91,13 @@ so new keys are appended, never inserted.
 **numericValue** — A property shape: `{value, unit, min, max}`. PKJS reads `value` and rounds
 it; `unit` and the bounds are metadata.
 
-**overview rows** — The six readings Overview can show, as a letter string in the order chosen:
-`S` steps, `L` sleep, `H` heart, `A` active minutes, `U` active hours, `F` floors. Default
-`SLHAUF`; the Steps row also carries the progress bar.
+**overview rows** — The readings Overview can show, as a letter string in the order chosen.
+The original six are `S` steps, `L` sleep, `H` heart, `A` active minutes, `U` active hours,
+and `F` floors; non-Aplite watches add `C` total calories, `Z` active zone minutes, `E` exercise
+days, `W` workouts (7 days), `D` distance, `O` overnight blood oxygen, `R` respiratory rate,
+`T` skin temp delta, `M` resting heart rate, `V` HRV, `G` weight, `Y` VO2 max, and `B` tracker
+battery. Default `SLHAUF`; non-Aplite watches store up to 10 rows and Aplite keeps the original
+six letters only. The Steps row also carries the progress bar.
 
 **PBW** — The Pebble app package: watch binaries for every target platform, PKJS, plugin code and
 the config page.
