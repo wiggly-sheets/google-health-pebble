@@ -11,22 +11,14 @@ Pebble Health Connect — your health summary on your wrist
 
 ## Short description
 
-Steps, sleep, heart rate, and your tracker's battery from your Google Health account, read
-through Google Health. The watch keeps the last summary, so the numbers stay readable without
-a connection.
+Steps, sleep, heart rate, workouts, and your tracker's battery from your Google Health
+account, read through Google Health. The watch keeps the last summary, so the numbers stay
+readable without a connection.
 
 ## Full description
 
 Pebble Health Connect brings the readings your devices and apps save to Google Health onto your Pebble.
-Six pages: Overview first, the rest reorderable: Overview with the rows you choose, Today's steps and goal plus
-active zone minutes, last night's sleep and efficiency, your latest and resting heart rate, the
-paired tracker's battery level and last sync, and a Workouts page with the week's total time and
-latest session. Select opens the session browser, and holding Select shows a seven-day forecast
-of steps, active time, and average heart rate. Active time shows minutes under an hour and
-hours+minutes otherwise. Classic Pebble has five pages: the same set without Battery. Display settings cover Minimal, Classic and Bold presets, Huge text size, MIP-aware Light, Dark and Auto themes, high contrast, units, overview rows, and metric toggles. The phone does the talking: it signs in to
-Google Health once, fetches the data, and sends a small summary to the watch. The settings page
-also lists the last seven days of workouts, grouped by day, with duration, distance, calories,
-steps, average heart rate, pace, heart-rate zones, splits, and notes.
+Six pages: Overview first, the rest reorderable: Overview with the rows you choose, Today's steps and goal plus total calories and active zone minutes, last night's sleep and efficiency, your latest and resting heart rate, the paired tracker's battery level and last sync, and a Workouts page with the week's total time, count, active days, and latest session. Overview starts with the original six rows in order: Steps, Sleep, Heart, Active minutes, Active hours, and Floors. Other readings are optional: Total calories, Active zone minutes, Exercise days, Workouts (7 days), Distance, Overnight blood oxygen, Respiratory rate, Skin temp delta, Resting heart rate, HRV, Weight, VO2 max, and Tracker battery. Every watch except Classic Pebble can keep up to ten Overview rows; Classic Pebble keeps the original six. Opening the app syncs when the cached summary is missing or over five minutes old, and replays the cached copy otherwise; the heart graph fills in the day's earlier hours. Sleep offers skin temp delta as a main reading, and blood oxygen, respiratory rate, and skin temperature sit under Sleep. Select opens the session browser, and holding Select shows a seven-day forecast of steps, active time, and average heart rate. Active time shows minutes under an hour and hours+minutes otherwise. Classic Pebble has five pages: the same set without Battery. Display settings cover Minimal, Classic and Bold presets, Huge text size, MIP-aware Light, Dark and Auto themes, high contrast, units, overview rows, and metric toggles. The phone does the talking: it signs in to Google Health once, fetches the data, and sends a small summary to the watch.
 
 Readings refresh while the app is open and when you press Select on most pages (on Workouts it opens the session list). Older readings stay on
 screen with their timestamp when the phone is offline or the token expires, and the status
