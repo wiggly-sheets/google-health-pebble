@@ -145,6 +145,7 @@
     <h2 id="overviewTitle">Overview rows</h2>
     <p class="hint">Choose the readings on Overview and their order. One row always stays on.</p>
     <div id="overviewRows"></div>
+    <p class="hint" id="overviewHint"></p>
   </section>
 
   <section class="card" aria-labelledby="displayTitle">
@@ -227,8 +228,10 @@
     <div id="statsToday"></div>
     <h3 class="group">Sleep</h3>
     <div id="statsSleep"></div>
-    <h3 class="group">Heart</h3>
+    <h3 class="group">Heart &amp; body</h3>
     <div id="statsHeart"></div>
+    <h3 class="group" id="statsWorkoutsTitle">Workouts</h3>
+    <div id="statsWorkouts"></div>
     <button id="useDetected" class="secondary" type="button" disabled>Use detected values</button>
     <p class="hint">Detected from the last refresh: only readings your account actually returned.</p>
   </section>
@@ -322,9 +325,21 @@
     overview: 'Overview', today: 'Today', sleep: 'Sleep', heart: 'Heart', battery: 'Battery',
     workouts: 'Workouts'
   };
-  var OVERVIEW_LETTERS = ['S', 'L', 'H', 'A', 'U', 'F'];
+  var OVERVIEW_LETTERS = [
+    'S', 'L', 'H', 'A', 'U', 'F', 'C', 'Z', 'E', 'W', 'D', 'O', 'R', 'T', 'M', 'V', 'G', 'Y', 'B'
+  ];
   var OVERVIEW_LABELS = {
-    S: 'Steps', L: 'Sleep', H: 'Heart', A: 'Active minutes', U: 'Active hours', F: 'Floors'
+    S: 'Steps', L: 'Sleep', H: 'Heart', A: 'Active minutes', U: 'Active hours', F: 'Floors',
+    C: 'Total calories', Z: 'Active zone minutes', E: 'Exercise days',
+    W: 'Workouts (7 days)', D: 'Distance', O: 'Overnight blood oxygen',
+    R: 'Respiratory rate', T: 'Skin temp delta', M: 'Resting heart rate', V: 'HRV',
+    G: 'Weight', Y: 'VO2 max', B: 'Tracker battery'
+  };
+  var OVERVIEW_METRICS = {
+    A: 'active_minutes', U: 'active_hours', F: 'floors', C: 'calories',
+    Z: 'active_zone_minutes', E: 'exercise_days', D: 'distance', O: 'spo2',
+    R: 'respiratory_rate', T: 'skin_temp', M: 'resting_heart_rate', V: 'hrv',
+    G: 'weight', Y: 'vo2_max'
   };
   var OVERVIEW_ROW_DEFAULT = 'SLHAUF';
   var THEMES = ['auto', 'dark', 'light'];
@@ -342,9 +357,9 @@
   ];
   var METRIC_LABELS = {
     distance: 'Distance', floors: 'Floors', active_minutes: 'Active minutes',
-    calories: 'Calories', active_zone_minutes: 'Active zone minutes',
+    calories: 'Total calories', active_zone_minutes: 'Active zone minutes',
     sleep_stages: 'Sleep stages', sleep_awake: 'Awake minutes',
-    respiratory_rate: 'Respiratory rate', spo2: 'Blood oxygen',
+    respiratory_rate: 'Respiratory rate', spo2: 'Overnight blood oxygen',
     skin_temp: 'Skin temperature', resting_heart_rate: 'Resting heart rate',
     hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max',
     active_hours: 'Active hours', exercise_days: 'Exercise days'
@@ -353,14 +368,15 @@
   var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
   var PAGE_STATS = {
     today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
-    sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'],
+    sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp', 'skin_temp_delta'],
     heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max']
   };
   var PAGE_STAT_LABELS = {
     steps: 'Steps', distance: 'Distance', floors: 'Floors', active_minutes: 'Active minutes',
-    calories: 'Calories', active_zone_minutes: 'Active zone minutes', active_hours: 'Active hours',
+    calories: 'Total calories', active_zone_minutes: 'Active zone minutes', active_hours: 'Active hours',
     sleep: 'Sleep length', efficiency: 'Sleep efficiency', sleep_awake: 'Awake minutes',
-    respiratory_rate: 'Respiratory rate', spo2: 'Blood oxygen', skin_temp: 'Skin temperature',
+    respiratory_rate: 'Respiratory rate', spo2: 'Overnight blood oxygen',
+    skin_temp: 'Skin temperature', skin_temp_delta: 'Skin temp delta',
     bpm: 'Latest heart rate', resting_heart_rate: 'Resting heart rate',
     hrv: 'Heart-rate variability', weight: 'Weight', vo2_max: 'VO2 max'
   };
@@ -378,11 +394,13 @@
   var METRIC_GROUPS = [
     { title: 'Today', host: 'statsToday', page: 'today', statId: 'todayStat',
       keys: ['distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes',
-        'active_hours', 'exercise_days'] },
+        'active_hours'] },
     { title: 'Sleep', host: 'statsSleep', page: 'sleep', statId: 'sleepStat',
       keys: ['sleep_stages', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'] },
-    { title: 'Heart', host: 'statsHeart', page: 'heart', statId: 'heartStat',
-      keys: ['resting_heart_rate', 'hrv', 'weight', 'vo2_max'] }
+    { title: 'Heart & body', host: 'statsHeart', page: 'heart', statId: 'heartStat',
+      keys: ['resting_heart_rate', 'hrv', 'weight', 'vo2_max'] },
+    { title: 'Workouts', host: 'statsWorkouts', page: null, statId: null,
+      keys: ['exercise_days'] }
   ];
   var DEFAULT_SETTINGS = {
     pages: PAGE_IDS.slice(), hiddenPages: [], dots: true, time: true, battery: true, heartbeat: true,
@@ -423,6 +441,7 @@
   var heartbeatRow = $('heartbeatRow');
   var gesturesCard = $('gesturesCard');
   var overviewRowsEl = $('overviewRows');
+  var overviewHintEl = $('overviewHint');
   var lookFields = $('lookFields');
   var presetsHint = $('presetsHint');
   var capsNote = $('capsNote');
@@ -436,6 +455,8 @@
   var unitsEl = $('units');
   var statsEl = document.getElementById('statsToday').parentElement;
   var useDetectedBtn = $('useDetected');
+  var statsWorkoutsTitleEl = $('statsWorkoutsTitle');
+  var statsWorkoutsEl = $('statsWorkouts');
   var swipeEl = $('swipe');
   var tapEl = $('tap');
   var heartDeviceEl = $('heartDevice');
@@ -594,6 +615,7 @@
   var connectOk = false;
   var connectTimedOut = false;
   var connecting = false;
+  var connectGen = 0;
   var savedTimer = 0;
   var settings = cloneSettings(DEFAULT_SETTINGS);
   // Aplite (classic Pebble) keeps Theme but compiles the other appearance settings out to fit its 24 KiB segment.
@@ -612,6 +634,11 @@
       : 'Presets set pages, text size and readings. Fine-tune anything below.';
     capsNote.hidden = !limited;
     accentRow.hidden = limited || platform === 'diorite' || platform === 'flint';
+    statsWorkoutsTitleEl.hidden = limited;
+    statsWorkoutsEl.hidden = limited;
+    overviewHintEl.textContent = limited
+      ? 'Classic Pebble keeps up to 6 rows and shows what fits at Regular text.'
+      : 'Pick up to 10 rows. Your watch shows what fits at the current text size; Huge caps at 3.';
   }
   var devices = [];
   var detected = {};
@@ -696,7 +723,7 @@
       time: typeof source.time === 'boolean' ? source.time : true,
       battery: typeof source.battery === 'boolean' ? source.battery : true,
       heartbeat: typeof source.heartbeat === 'boolean' ? source.heartbeat : true,
-      overviewRows: normaliseOverviewRows(source.overviewRows),
+      overviewRows: normaliseOverviewRows(source.overviewRows, overviewRowLimit()),
       theme: THEMES.indexOf(source.theme) >= 0 ? source.theme : 'auto',
       accent: ACCENTS.indexOf(source.accent) >= 0 ? source.accent : 'auto',
       textSize: TEXTS.indexOf(source.textSize) >= 0 ? source.textSize : 'regular',
@@ -718,24 +745,53 @@
     return number === Math.floor(number) && number >= min && number <= max ? number : fallback;
   }
 
+  /** Classic Pebble keeps six rows; colour watches keep ten. */
+  function overviewRowLimit() { return platform === 'aplite' ? 6 : 10; }
+  function overviewLetters() {
+    return platform === 'aplite' ? OVERVIEW_LETTERS.slice(0, 6) : OVERVIEW_LETTERS;
+  }
+
   /** The rows string lists only the enabled rows, in draw order. */
-  function normaliseOverviewRows(raw) {
+  function normaliseOverviewRows(raw, limit) {
     if (typeof raw !== 'string') return OVERVIEW_ROW_DEFAULT;
+    var max = typeof limit === 'number' && limit > 0 ? limit : 10;
     var rows = '';
-    for (var i = 0; i < raw.length; i += 1) {
+    var catalog = overviewLetters();
+    for (var i = 0; i < raw.length && rows.length < max; i += 1) {
       var letter = raw.charAt(i).toUpperCase();
-      if (OVERVIEW_LETTERS.indexOf(letter) >= 0 && rows.indexOf(letter) < 0) rows += letter;
+      if (catalog.indexOf(letter) >= 0 && rows.indexOf(letter) < 0) rows += letter;
     }
     return rows || OVERVIEW_ROW_DEFAULT;
   }
 
   /** Turning on appends the row last; turning off the only row leaves it on. */
-  function overviewRowsWith(rows, letter, on) {
-    if (OVERVIEW_LETTERS.indexOf(letter) < 0) return rows;
+  function overviewRowsWith(rows, letter, on, limit) {
+    if (overviewLetters().indexOf(letter) < 0) return rows;
+    var max = typeof limit === 'number' && limit > 0 ? limit : 10;
     var has = rows.indexOf(letter) >= 0;
-    if (on) return has ? rows : rows + letter;
+    if (on) return has || rows.length >= max ? rows : rows + letter;
     if (!has || rows.length === 1) return rows;
     return rows.replace(letter, '');
+  }
+
+  /** The metric that backs a page's main stat; skin temp delta shares skin temperature's toggle. */
+  function pageStatMetric(page, choice) {
+    if (page === 'sleep' && choice === 'skin_temp_delta') return 'skin_temp';
+    return METRIC_KEYS.indexOf(choice) >= 0 ? choice : '';
+  }
+
+  /** Drop Overview rows whose optional metric is off; Steps remains when none are left. */
+  function pruneOverviewRows(rows, metrics, limit) {
+    if (typeof rows !== 'string') return 'S';
+    var max = typeof limit === 'number' && limit > 0 ? limit : 10;
+    var out = '';
+    for (var i = 0; i < rows.length && out.length < max; i += 1) {
+      var letter = rows.charAt(i);
+      var metric = OVERVIEW_METRICS[letter];
+      if (metric && (!metrics || metrics[metric] !== true)) continue;
+      out += letter;
+    }
+    return out || 'S';
   }
 
   function moveOverviewRow(rows, letter, delta) {
@@ -899,7 +955,8 @@
 
   function renderOverviewRows() {
     // Saved order first, then the disabled rows in the canonical order.
-    var hidden = OVERVIEW_LETTERS.filter(function (letter) {
+    var catalog = overviewLetters();
+    var hidden = catalog.filter(function (letter) {
       return settings.overviewRows.indexOf(letter) < 0;
     });
     var order = settings.overviewRows.split('').concat(hidden);
@@ -1162,14 +1219,30 @@
   overviewRowsEl.addEventListener('change', function (event) {
     var box = event.target;
     if (!box || !box.dataset || !box.dataset.row) return;
-    var rows = overviewRowsWith(settings.overviewRows, box.dataset.row, box.checked === true);
+    var rows = overviewRowsWith(settings.overviewRows, box.dataset.row,
+      box.checked === true, overviewRowLimit());
     if (rows === settings.overviewRows) {
-      // The last enabled row stays on, so the box goes back to its saved state.
+      // The last enabled row (or the row limit) keeps the saved state.
       box.checked = settings.overviewRows.indexOf(box.dataset.row) >= 0;
-      showSettingsMsg('Keep at least one Overview row.');
+      if (box.checked !== true && settings.overviewRows.length >= overviewRowLimit()) {
+        showSettingsMsg('This watch keeps up to ' + overviewRowLimit() + ' Overview rows.');
+      } else {
+        showSettingsMsg('Keep at least one Overview row.');
+      }
       return;
     }
     settings.overviewRows = rows;
+    if (box.checked === true && OVERVIEW_METRICS[box.dataset.row]) {
+      var metric = OVERVIEW_METRICS[box.dataset.row];
+      if (!settings.metrics) {
+        settings.metrics = {};
+        METRIC_KEYS.forEach(function (key) { settings.metrics[key] = false; });
+      }
+      if (settings.metrics[metric] !== true) {
+        settings.metrics[metric] = true;
+        renderStats();
+      }
+    }
     renderOverviewRows();
     queueSettingsSave();
   });
@@ -1246,27 +1319,29 @@
     METRIC_GROUPS.forEach(function (group) {
       var host = $(group.host);
       host.textContent = '';
-      var statRow = document.createElement('div');
-      statRow.className = 'row look-only';
-      statRow.hidden = platform === 'aplite';
-      var statLabel = document.createElement('label');
-      statLabel.setAttribute('for', group.statId);
-      statLabel.textContent = 'Main stat';
-      var select = document.createElement('select');
-      select.id = group.statId;
-      select.className = 'settings-input';
-      select.dataset.pageStat = group.page;
-      PAGE_STATS[group.page].forEach(function (value) {
-        var option = document.createElement('option');
-        option.value = value;
-        option.textContent = PAGE_STAT_LABELS[value] || value;
-        select.appendChild(option);
-      });
-      select.value = settings.pageStats[group.page];
-      select.disabled = !settingsReady;
-      statRow.appendChild(statLabel);
-      statRow.appendChild(select);
-      host.appendChild(statRow);
+      if (group.page && group.statId) {
+        var statRow = document.createElement('div');
+        statRow.className = 'row look-only';
+        statRow.hidden = platform === 'aplite';
+        var statLabel = document.createElement('label');
+        statLabel.setAttribute('for', group.statId);
+        statLabel.textContent = 'Main stat';
+        var select = document.createElement('select');
+        select.id = group.statId;
+        select.className = 'settings-input';
+        select.dataset.pageStat = group.page;
+        PAGE_STATS[group.page].forEach(function (value) {
+          var option = document.createElement('option');
+          option.value = value;
+          option.textContent = PAGE_STAT_LABELS[value] || value;
+          select.appendChild(option);
+        });
+        select.value = settings.pageStats[group.page];
+        select.disabled = !settingsReady;
+        statRow.appendChild(statLabel);
+        statRow.appendChild(select);
+        host.appendChild(statRow);
+      }
       group.keys.forEach(function (key) {
         var row = document.createElement('div');
         row.className = 'row';
@@ -1299,12 +1374,13 @@
       var page = input.dataset.pageStat;
       if (!settings.pageStats) settings.pageStats = normalisePageStats(null);
       settings.pageStats[page] = input.value;
-      if (METRIC_KEYS.indexOf(input.value) >= 0) {
+      var backing = pageStatMetric(page, input.value);
+      if (backing) {
         if (!settings.metrics) {
           settings.metrics = {};
           METRIC_KEYS.forEach(function (key) { settings.metrics[key] = false; });
         }
-        settings.metrics[input.value] = true;
+        settings.metrics[backing] = true;
       }
       renderStats();
       queueSettingsSave();
@@ -1319,10 +1395,17 @@
     settings.metrics[metric] = input.checked === true;
     if (input.checked !== true) {
       PAGE_STAT_KEYS.forEach(function (pageKey) {
-        if (settings.pageStats && settings.pageStats[pageKey] === metric) {
+        var choice = settings.pageStats ? settings.pageStats[pageKey] : '';
+        if (pageStatMetric(pageKey, choice) === metric) {
           settings.pageStats[pageKey] = PAGE_STAT_DEFAULTS[pageKey];
         }
       });
+      var overviewRows = pruneOverviewRows(settings.overviewRows, settings.metrics,
+        overviewRowLimit());
+      if (overviewRows !== settings.overviewRows) {
+        settings.overviewRows = overviewRows;
+        renderOverviewRows();
+      }
       renderStats();
     }
     queueSettingsSave();
@@ -1335,10 +1418,16 @@
     settings.metrics = metrics;
     PAGE_STAT_KEYS.forEach(function (pageKey) {
       var choice = settings.pageStats[pageKey];
-      if (METRIC_KEYS.indexOf(choice) >= 0 && metrics[choice] !== true) {
+      var backing = pageStatMetric(pageKey, choice);
+      if (backing && metrics[backing] !== true) {
         settings.pageStats[pageKey] = PAGE_STAT_DEFAULTS[pageKey];
       }
     });
+    var overviewRows = pruneOverviewRows(settings.overviewRows, settings.metrics, overviewRowLimit());
+    if (overviewRows !== settings.overviewRows) {
+      settings.overviewRows = overviewRows;
+      renderOverviewRows();
+    }
     renderStats();
     queueSettingsSave();
   });
@@ -1442,6 +1531,7 @@
     // A queued edit or an in-flight save owns the form. Replacing the object from a status
     // message would throw the newer values away and the debounce would then persist whatever
     // the older reply said.
+    if (typeof data.platform === 'string' && data.platform) platform = data.platform;
     if (mayApplySettings(data, settingsDirty, settingsTimer)) {
       settings = normalise(data.settings);
     }
@@ -1455,7 +1545,6 @@
         return typeof name === 'string' && name;
       });
     }
-    if (typeof data.platform === 'string' && data.platform) platform = data.platform;
     applyCaps();
     if (settingsReady) renderSettings();
 
@@ -1633,6 +1722,8 @@
 
   connectBtn.addEventListener('click', function () {
     if (!hasPebble || connecting) return;
+    connectGen += 1;
+    var gen = connectGen;
 
     // Diagnostic only: the phone copy is dropped whatever it holds, because fetch time cannot
     // tell an old account's late answer from the new account's first one.
@@ -1649,6 +1740,7 @@
     setState('Waiting for Google sign-in...', 'Finish signing in with Google in your browser.');
 
     send({ type: 'connect' }, 270000).then(function (reply) {
+      if (gen !== connectGen) return;
       var wasPending = connectPending;
       connectPending = false;
       if (reply && reply.error) {
@@ -1681,6 +1773,7 @@
       }
       finishConnect();
     }, function (error) {
+      if (gen !== connectGen) return;
       var wasPending = connectPending;
       connectPending = false;
       if (wasPending) { connectTimedOut = true; connectError = 'Sign-in failed. ' + reason(error); lastDetail = connectError; setState('Error', connectError); }
@@ -1705,6 +1798,8 @@
       setState('Error', 'Enter the client ID, client secret, and refresh token.');
       return;
     }
+    connectGen += 1;
+    var gen = connectGen;
     connectError = '';
     connectOk = false;
     connecting = true;
@@ -1716,6 +1811,7 @@
     setState('Connecting...', 'Checking your custom OAuth client with Google.');
     send({ type: 'connectCustom', clientId: clientId, clientSecret: clientSecret,
       refreshToken: refreshToken }, 180000).then(function (reply) {
+      if (gen !== connectGen) return;
       var wasPendingCustom = connectPending;
       connectPending = false;
       // Secrets are not kept in the page once the plugin has them.
@@ -1749,6 +1845,7 @@
       }
       finishCustomConnect();
     }, function (error) {
+      if (gen !== connectGen) return;
       var wasPendingCustom = connectPending;
       connectPending = false;
       // Secrets are not kept in the page whatever the outcome.
@@ -1768,9 +1865,14 @@
 
   disconnectBtn.addEventListener('click', function () {
     if (!hasPebble) return;
+    connectGen += 1;
     connectError = '';
     connectPending = false;
     connectOk = false;
+    connecting = false;
+    connectTimedOut = false;
+    finishConnect();
+    finishCustomConnect();
     disconnectBtn.disabled = true;
     connectBtn.disabled = true;
     send({ type: 'disconnect' }).then(function (reply) {
@@ -1940,9 +2042,10 @@
       // The bridge shares gh.settings with the plugin, so its copy is the stored settings.
       if (!reply || !reply.settings || typeof reply.settings !== 'object') return;
       if (settingsReady || settingsDirty || settingsTimer) return;
+      if (reply.platform) platform = reply.platform;
       settings = normalise(reply.settings);
       settingsReady = true;
-      if (reply.platform) { platform = reply.platform; applyCaps(); }
+      applyCaps();
       renderSettings();
     }, function () {});
   }

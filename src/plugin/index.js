@@ -52,8 +52,10 @@ var SOURCE_VISIBLE_PROPERTIES = [
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
 // A stored order saved before the Battery page existed, or one naming an unknown page.
 var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
-// Overview rows, in default order: Steps, Sleep, Heart, Active minutes, Active hours, Floors.
-var OVERVIEW_ROWS = 'SLHAUF';
+// Overview rows: the original six plus the colour-watch catalogue; colour watches keep ten.
+var OVERVIEW_DEFAULT = 'SLHAUF';
+var OVERVIEW_ROWS = 'SLHAUFCZEWDORTMVGYB';
+var OVERVIEW_MAX = 10;
 var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
@@ -71,7 +73,7 @@ var METRIC_KEYS = [
 ];
 var PAGE_STATS = {
   today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
-  sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'],
+  sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp', 'skin_temp_delta'],
   heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max'],
 };
 var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
@@ -86,6 +88,9 @@ var BATTERY_STATUSES = ['High', 'Medium', 'Low', 'Empty'];
 var CORE = 5;
 // The paired-devices request is optional too, and never decides the summary's state.
 var BATTERY_INDEX = 18;
+// Today's heart samples are paginated so early hours still reach the chart.
+var HEART_SERIES_INDEX = 15;
+var HEART_MAX_PAGES = 10;
 // One exercise response feeds both the week mask and the workouts page.
 var EXERCISE_INDEX = 17;
 // The three forecast rollups (steps, active minutes, heart rate) run at FORECAST_INDEX..+2.
@@ -281,14 +286,14 @@ function hiddenPageList(raw) {
 
 /** Unique Overview-row letters in the order given; unknown or empty input takes the default. */
 function overviewRowsText(raw) {
-  if (typeof raw !== 'string') return OVERVIEW_ROWS;
+  if (typeof raw !== 'string') return OVERVIEW_DEFAULT;
   var rows = '';
-  for (var i = 0; i < raw.length; i += 1) {
+  for (var i = 0; i < raw.length && rows.length < OVERVIEW_MAX; i += 1) {
     var letter = raw.charAt(i).toUpperCase();
     if (OVERVIEW_ROWS.indexOf(letter) < 0 || rows.indexOf(letter) >= 0) continue;
     rows += letter;
   }
-  return rows || OVERVIEW_ROWS;
+  return rows || OVERVIEW_DEFAULT;
 }
 
 function normalizePageStats(raw) {
@@ -728,8 +733,8 @@ async function removeLegacyTokens() {
  * The bundle for [epoch], migrating the legacy single keys once. Only the current account
  * migrates: a stale epoch must not adopt tokens that belong to whoever is signed in now.
  */
-async function readTokenBundle(epoch) {
-  var stored = await readStoredBundle(epoch);
+async function readTokenBundle(epoch, strict) {
+  var stored = strict ? await readStoredBundleRaw(epoch) : await readStoredBundle(epoch);
   if (hasTokenCredential(stored)) {
     // The stored bundle wins; legacy keys left behind by a non-migration writer go now,
     // but only once the stored bundle is complete: a partial bundle (a migration whose
@@ -747,8 +752,8 @@ async function readTokenBundle(epoch) {
     var legacyBroker = '';
     var accessOk2 = false;
     var brokerOk2 = false;
-    try { legacyAccess = await secureItem(LEGACY_TOKEN_KEY); accessOk2 = true; } catch (e) {}
-    try { legacyBroker = await secureItem(LEGACY_BROKER_KEY); brokerOk2 = true; } catch (e) {}
+    try { legacyAccess = await secureItem(LEGACY_TOKEN_KEY); accessOk2 = true; } catch (e) { if (strict) throw e; }
+    try { legacyBroker = await secureItem(LEGACY_BROKER_KEY); brokerOk2 = true; } catch (e) { if (strict) throw e; }
     var fillAccess = !stored.accessToken && !!stored.brokerRefresh &&
       !!legacyAccess && legacyBroker === stored.brokerRefresh;
     var fillBroker = !stored.brokerRefresh && !!stored.accessToken &&
@@ -779,8 +784,8 @@ async function readTokenBundle(epoch) {
   var legacy = emptyBundle();
   var accessOk = false;
   var brokerOk = false;
-  try { legacy.accessToken = await secureItem(LEGACY_TOKEN_KEY); accessOk = true; } catch (e) {}
-  try { legacy.brokerRefresh = await secureItem(LEGACY_BROKER_KEY); brokerOk = true; } catch (e) {}
+  try { legacy.accessToken = await secureItem(LEGACY_TOKEN_KEY); accessOk = true; } catch (e) { if (strict) throw e; }
+  try { legacy.brokerRefresh = await secureItem(LEGACY_BROKER_KEY); brokerOk = true; } catch (e) { if (strict) throw e; }
   var legacyExpires = 0;
   try { legacyExpires = Number(localStorage.getItem(LEGACY_EXPIRES_KEY) || 0); } catch (e) {}
   if (isFinite(legacyExpires) && legacyExpires > 0) legacy.expiresAt = legacyExpires;
@@ -1319,6 +1324,35 @@ async function apiRequest(token, method, path, body) {
   }
 }
 
+/** All of today's heart samples, following nextPageToken across pages. */
+async function loadHeartSeries(token, now, deadline) {
+  var base = heartSeriesQuery(now);
+  var all = [];
+  var next = '';
+  var seen = {};
+  var first = null;
+  for (var page = 0; page < HEART_MAX_PAGES; page += 1) {
+    // Keep the pages already fetched instead of starting a page that would outlast the handler.
+    if (page > 0 && deadline && Date.now() + API_TIMEOUT_MS > deadline) break;
+    var path = base + (next ? '&pageToken=' + encodeURIComponent(next) : '');
+    var result = await apiRequest(token, 'GET', path);
+    if (!result.ok) {
+      if (!first) return result;
+      break;
+    }
+    if (!result.json || !Array.isArray(result.json.dataPoints)) {
+      if (!first) return result;
+      break;
+    }
+    if (!first) first = result;
+    Array.prototype.push.apply(all, result.json.dataPoints);
+    next = typeof result.json.nextPageToken === 'string' ? result.json.nextPageToken : '';
+    if (!next || seen[next]) break;
+    seen[next] = true;
+  }
+  return { ok: true, status: first.status, json: { dataPoints: all } };
+}
+
 function errorCodeFor(status) {
   // Only 401 revokes the grant. A 403 is a refused metric, not an auth abort.
   if (status === 'PERMISSION_DENIED') return 'PERMISSION_DENIED';
@@ -1418,7 +1452,7 @@ function heartSeriesQuery(now) {
   var filter = 'heart_rate.sample_time.physical_time >= "' +
     start.toISOString().replace(/\.\d{3}Z$/, 'Z') + '"';
   return '/v4/users/me/dataTypes/heart-rate/dataPoints?filter=' +
-    encodeURIComponent(filter) + '&pageSize=1000';
+    encodeURIComponent(filter) + '&pageSize=10000';
 }
 
 function restingHeartRateQuery(now) {
@@ -1968,6 +2002,22 @@ function hasForecastData(forecast) {
   });
 }
 
+function cachedBlobDates() {
+  try {
+    var dates = JSON.parse(localStorage.getItem(WATCH_BLOB_DATES_KEY));
+    return Array.isArray(dates) && dates.length === WATCH_FORECAST_DAYS ? dates : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function dateMidnight(dateText) {
+  if (typeof dateText !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return null;
+  var date = new Date(dateText + 'T12:00:00');
+  if (isNaN(date.getTime()) || localDate(date.getTime()) !== dateText) return null;
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
 function cachedBlobBytes() {
   var raw = null;
   try { raw = localStorage.getItem(WATCH_BLOB_KEY); } catch (e) { return null; }
@@ -2176,7 +2226,7 @@ function collectDevices(body) {
  * Every metric at once; a failed metric is null and leaves the rest usable. [epoch] is the
  * account the caller started on: a switch mid-fetch owns none of this result.
  */
-async function loadSummary(token, now, settings, epoch) {
+async function loadSummary(token, now, settings, epoch, deadline) {
   var device = settings && settings.heartDevice ? settings.heartDevice : '';
   var rollup = {
     range: { start: { date: civilDate(now) }, end: { date: civilDate(now, 1) } },
@@ -2231,6 +2281,7 @@ async function loadSummary(token, now, settings, epoch) {
   // shortcut: the timerless plugin engine cannot time out one optional request; host
   // 20 s request timeout bounds the whole handler instead. Upgrade if host exposes timers/cancel.
   var settled = await Promise.allSettled(wanted.map(function (index) {
+    if (index === HEART_SERIES_INDEX) return loadHeartSeries(token, now, deadline);
     return apiRequest(token, plan[index][0], plan[index][1], plan[index][2]);
   }));
   var results = plan.map(function () { return { status: 'skipped' }; });
@@ -2334,7 +2385,8 @@ async function loadSummary(token, now, settings, epoch) {
   }
   // A parsed exercise response replaces the stored sessions; a skipped or failed one keeps
   // them from the cached blob. Forecast rows still reach the watch either way.
-  if (!accountChanged(epoch) && (workouts || hasForecastData(forecast))) {
+  if (!accountChanged(epoch) &&
+      (workouts || hasForecastData(forecast) || cachedBlobOutdated(now))) {
     saveWatchBlob(workouts, forecast, now);
   }
   // Fallback provenance follows the reading that is actually shown, never a device on a
@@ -2474,6 +2526,35 @@ function cachedForecastRows() {
   return rows;
 }
 
+/** A cached blob whose pack day is not now must rebase or drop its relative session days. */
+function cachedBlobOutdated(now) {
+  if (!cachedBlobBytes()) return false;
+  var dates = cachedBlobDates();
+  var at = now instanceof Date ? now : new Date(now);
+  return !dates || dates[6] !== localDate(at.getTime());
+}
+
+/** Reuses cached session records at their new day offsets, dropping any past the 7-day window. */
+function rebaseCachedSessions(prior, now) {
+  var dates = cachedBlobDates();
+  var at = now instanceof Date ? now : new Date(now);
+  var today = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+  var priorDay = dates ? dateMidnight(dates[6]) : null;
+  var shift = priorDay === null ? -1 : Math.round((today - priorDay) / DAY_MS);
+  var bytes = [WATCH_BLOB_VERSION, 0];
+  if (shift < 0) return bytes;
+  for (var i = 0; i < prior[1]; i += 1) {
+    var offset = WATCH_HEADER_BYTES + i * WATCH_RECORD_BYTES;
+    var dayOffset = prior[offset + 1] + shift;
+    if (dayOffset < 0 || dayOffset > WATCH_FORECAST_DAYS - 1) continue;
+    var record = prior.slice(offset, offset + WATCH_RECORD_BYTES);
+    record[1] = dayOffset;
+    Array.prototype.push.apply(bytes, record);
+  }
+  bytes[1] = (bytes.length - WATCH_HEADER_BYTES) / WATCH_RECORD_BYTES;
+  return bytes;
+}
+
 function saveWatchBlob(workouts, forecast, now) {
   try {
     var blob = null;
@@ -2482,7 +2563,7 @@ function saveWatchBlob(workouts, forecast, now) {
     } else {
       var prior = cachedBlobBytes();
       if (prior) {
-        var bytes = prior.slice(0, WATCH_HEADER_BYTES + prior[1] * WATCH_RECORD_BYTES);
+        var bytes = rebaseCachedSessions(prior, now);
         appendForecastRows(bytes, forecast);
         var crc = blobCrc16(bytes);
         bytes.push(crc & 0xff, (crc >> 8) & 0xff);
@@ -2877,7 +2958,7 @@ function customFailureMessage(error) {
  */
 async function loadSummaryWithRefresh(token, now, settings, startEpoch, deadline) {
   try {
-    return await loadSummary(token, now, settings, startEpoch);
+    return await loadSummary(token, now, settings, startEpoch, deadline);
   } catch (error) {
     if (!error || error.code !== 'AUTH_REQUIRED' || accountChanged(startEpoch)) throw error;
     if (!HAS_TIMERS && deadline && Date.now() >= deadline - REFRESH_TIMEOUT_MS) throw error;
@@ -2900,7 +2981,7 @@ async function loadSummaryWithRefresh(token, now, settings, startEpoch, deadline
       throw error;
     }
     if (!HAS_TIMERS && deadline && Date.now() >= deadline) throw { code: 'TIMEOUT' };
-    return await loadSummary(next, now, settings, startEpoch);
+    return await loadSummary(next, now, settings, startEpoch, deadline);
   }
 }
 
@@ -2936,7 +3017,8 @@ if (typeof Pebble !== 'undefined') {
       var revBeforeUnits2 = settingsRevNow();
       units = await resolveUnits(settings);
       if (settingsRevNow() !== revBeforeUnits2) {
-        respond.error('AUTH_REQUIRED');
+        if (accountChanged(startEpoch)) { switchedReply(respond); return; }
+        respond.error('SETTINGS_CHANGED', 'Settings changed, try again.');
         return;
       }
       revAtStart = revBeforeUnits2;
@@ -2974,14 +3056,17 @@ if (typeof Pebble !== 'undefined') {
         now, settings.activeHoursGoal, units);
       // Partial summaries are cached too, so a manual refresh is not repeated per cycle.
       var wrote = cacheWriteUnlessNewer(key, { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
-      if (wrote === 'newer' || wrote === 'rev') {
+      if (wrote === 'rev') {
+        respond.error('SETTINGS_CHANGED', 'Settings changed, try again.');
+        return;
+      }
+      if (wrote === 'newer') {
         var cached = getCached(key, now, false);
         if (cached) {
           respondSource(respond, buildProperties(cached.value.values, stepGoal(),
             cached.stale ? 'stale' : 'ok', cached.value.updatedAtMs, settings.activeHoursGoal, units));
           return;
         }
-        if (wrote === 'rev') { respond.error('AUTH_REQUIRED'); return; }
       }
       respondSource(respond, properties);
     } catch (error) {
@@ -3027,7 +3112,8 @@ if (typeof Pebble !== 'undefined') {
       var revBeforeUnits2 = settingsRevNow();
       units = await resolveUnits(settings);
       if (settingsRevNow() !== revBeforeUnits2) {
-        respond.error('AUTH_REQUIRED', 'Google Health refresh failed.');
+        if (accountChanged(startEpoch)) { switchedReply(respond); return; }
+        respond.error('SETTINGS_CHANGED', 'Settings changed, try again.');
         return;
       }
       revAtStart = revBeforeUnits2;
@@ -3049,11 +3135,14 @@ if (typeof Pebble !== 'undefined') {
       if (settingsRevNow() === revAtStart) detectOnCore(settings, summary);
       var wroteAction = cacheWriteUnlessNewer(cacheKey(now, settings.heartDevice),
         { values: summary.values, updatedAtMs: now }, now, summary.stale, revAtStart);
+      if (wroteAction === 'rev') {
+        respond.error('SETTINGS_CHANGED', 'Settings changed, try again.');
+        return;
+      }
       var answerValues = summary.values;
-      if (wroteAction === 'newer' || wroteAction === 'rev') {
+      if (wroteAction === 'newer') {
         var cachedAction = getCached(cacheKey(now, settings.heartDevice), now, false);
         if (cachedAction) answerValues = cachedAction.value.values;
-        else if (wroteAction === 'rev') { respond.error('AUTH_REQUIRED', 'Google Health refresh failed.'); return; }
       }
       // Subscribers get the new readings now rather than at their next interval.
       Pebble.refreshSources([SOURCE]);
@@ -3135,7 +3224,8 @@ if (typeof Pebble !== 'undefined') {
         // tolerated: bundleMoved gates keep old work from overwriting the new bundle.
         bumpAccountEpoch();
         var claimedEpoch = accountEpoch();
-        await withBundleLock(claimedEpoch, async function () {
+        await withBundleLock(claimedEpoch, async function (owner) {
+          if (!owner) return;
           await holdTokenBundle(claimedEpoch, priorBundle, true);
         });
         var switchEpoch = 0;
@@ -3323,6 +3413,7 @@ if (typeof Pebble !== 'undefined') {
                   try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
                   try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
                   try { localStorage.removeItem(DETECTED_KEY); } catch (e) {}
+                  try { localStorage.removeItem(WATCH_INTERNAL_KEY); } catch (e) {}
                   try {
                     var restoreSettings = readSettings();
                     restoreSettings.metrics = undefined;
@@ -3411,7 +3502,12 @@ if (typeof Pebble !== 'undefined') {
           return;
         }
         var existing = emptyBundle();
-        try { existing = await readTokenBundle(accountEpoch()); } catch (e) {}
+        try {
+          existing = await readTokenBundle(accountEpoch(), true);
+        } catch (e) {
+          respond({ connected: false, error: 'Could not read the stored sign-in on this phone. Try again.' });
+          return;
+        }
         if (hasTokenCredential(existing)) {
           respond({ connected: true, error: 'Disconnect before switching accounts.' });
           return;
@@ -3518,6 +3614,7 @@ if (typeof Pebble !== 'undefined') {
                 try { localStorage.removeItem(LAST_MESSAGE_KEY); } catch (e) {}
                 try { localStorage.removeItem(DEVICES_KEY); } catch (e) {}
                 try { localStorage.removeItem(DETECTED_KEY); } catch (e) {}
+                try { localStorage.removeItem(WATCH_INTERNAL_KEY); } catch (e) {}
                 try {
                   var rs = readSettings();
                   rs.metrics = undefined;

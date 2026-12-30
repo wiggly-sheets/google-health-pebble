@@ -4,7 +4,7 @@
 
 // One compact summary record: everything the watch shows and its settings, nothing else.
 #define STORE_KEY 0x4748
-#define STORE_VERSION 18
+#define STORE_VERSION 19
 
 // Accepted ranges for the numeric readings. health.c drops an AppMessage value outside its
 // range; storage_load() clamps a stored one into the same range, so both layers agree.
@@ -61,6 +61,14 @@
 #define BATTERY_STATUS_EMPTY 4
 #define BATTERY_STATUS_RECONNECT 5
 
+// How many Overview rows a watch stores. Classic Pebble keeps the original six; colour
+// watches can keep ten so bigger screens and compact type can show more of the catalogue.
+#if defined(PBL_PLATFORM_APLITE)
+#define OVERVIEW_ROWS_MAX 6
+#else
+#define OVERVIEW_ROWS_MAX 10
+#endif
+
 // Unknown values are -1, except skin_temp_delta: -1 is a real reading there, so it uses
 // INT16_MIN instead. Same convention as the AppMessage payload.
 typedef struct {
@@ -96,7 +104,7 @@ typedef struct {
   char resting_source[21];
   char battery_name[21];   // 20 characters plus the terminator, as the plugin sends it
   uint8_t battery_status;  // BATTERY_STATUS_* code, 0 when unknown
-  char overview_rows[7];    // Overview row letters, e.g. "SLHAUF", six plus the terminator
+  char overview_rows[OVERVIEW_ROWS_MAX + 1];  // Overview row letters plus the terminator
   char page_order[7];  // enabled pages in order, always starting with Overview ('O')
   uint8_t heart_series[24];  // today's average bpm per local hour, 0 = no reading that hour
   uint16_t enabled_mask;  // METRIC_* bits from gh.settings.metrics, one per bit
@@ -121,8 +129,8 @@ typedef struct {
 bool storage_valid_page_order(const char *text);
 
 /**
- * OverviewRows must be 1..6 distinct letters of S, L, H, A, U, F: a row that repeats or names
- * nothing would draw the page twice or not at all.
+ * OverviewRows must be 1..OVERVIEW_ROWS_MAX distinct letters from the catalogue: a row that
+ * repeats or names nothing would draw the page twice or not at all.
  */
 bool storage_valid_overview_rows(const char *text);
 

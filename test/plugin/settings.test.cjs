@@ -271,8 +271,14 @@ test('settings: overview rows keep the known letters once, in the order given', 
   assert.strictEqual(health.normalizeSettings({ overviewRows: 'SSHH' }).overviewRows, 'SH');
   assert.strictEqual(health.normalizeSettings({ overviewRows: 'SHX' }).overviewRows, 'SH');
   assert.strictEqual(health.normalizeSettings({ overviewRows: 'sh' }).overviewRows, 'SH');
+  assert.strictEqual(health.normalizeSettings({ overviewRows: 'CZEWDO' }).overviewRows, 'CZEWDO');
+  assert.strictEqual(health.normalizeSettings({ overviewRows: 'SLHAUFCZEW' }).overviewRows,
+    'SLHAUFCZEW');
+  assert.strictEqual(health.normalizeSettings({ overviewRows: 'SLHAUFCZEWD' }).overviewRows,
+    'SLHAUFCZEW', 'ten-row cap');
+  assert.strictEqual(health.normalizeSettings({ overviewRows: 'XYZ' }).overviewRows, 'YZ');
 
-  for (const overviewRows of ['', 'XYZ', 0, null, true, ['S'], {}]) {
+  for (const overviewRows of ['', 'QX', 0, null, true, ['S'], {}]) {
     assert.strictEqual(health.normalizeSettings({ overviewRows }).overviewRows, 'SLHAUF',
       String(overviewRows));
   }

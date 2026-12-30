@@ -6,9 +6,9 @@ static GPoint at(GPoint origin, int size, int x, int y) {
 }
 #endif
 
-// Masks are 14 px wide, one bit per pixel, so a glyph costs 2 bytes a row instead of 15. The
+// Masks are 16 px wide, one bit per pixel, so a glyph costs 2 bytes a row instead of 16. The
 // leftmost column is the top bit; the comment on each row is the art it encodes.
-#define ICON_WIDTH 14
+#define ICON_WIDTH 16
 
 /** One mask renderer shared by the pixel-art glyphs. */
 static void draw_mask(GContext *ctx, GPoint origin, int size, const uint16_t *rows, int rows_count,
@@ -34,22 +34,22 @@ static void draw_mask(GContext *ctx, GPoint origin, int size, const uint16_t *ro
 // Pixel art, because scaled circles and rects turn into beans or a mushroom at watch
 // sizes. Rows: four toes, wide ball, arch on the inner edge, round heel.
 static const uint16_t FOOT_ROWS[] = {
-    0x199b,  // .XX..XX..XX.XX
-    0x199b,  // .XX..XX..XX.XX
-    0x199b,  // .XX..XX..XX.XX
-    0x0ffc,  // ..XXXXXXXXXX..
-    0x1ffe,  // .XXXXXXXXXXXX.
-    0x1ffe,  // .XXXXXXXXXXXX.
-    0x1ffe,  // .XXXXXXXXXXXX.
-    0x0ffc,  // ..XXXXXXXXXX..
-    0x07f8,  // ...XXXXXXXX...
-    0x03f8,  // ....XXXXXXX...
-    0x07f8,  // ...XXXXXXXX...
-    0x0ffc,  // ..XXXXXXXXXX..
-    0x0ffc,  // ..XXXXXXXXXX..
-    0x07f8,  // ...XXXXXXXX...
-    0x07f8,  // ...XXXXXXXX...
-    0x03f0,  // ....XXXXXX....
+    0x666c,  // .XX..XX..XX.XX
+    0x666c,  // .XX..XX..XX.XX
+    0x666c,  // .XX..XX..XX.XX
+    0x3ff0,  // ..XXXXXXXXXX..
+    0x7ff8,  // .XXXXXXXXXXXX.
+    0x7ff8,  // .XXXXXXXXXXXX.
+    0x7ff8,  // .XXXXXXXXXXXX.
+    0x3ff0,  // ..XXXXXXXXXX..
+    0x1fe0,  // ...XXXXXXXX...
+    0x0fe0,  // ....XXXXXXX...
+    0x1fe0,  // ...XXXXXXXX...
+    0x3ff0,  // ..XXXXXXXXXX..
+    0x3ff0,  // ..XXXXXXXXXX..
+    0x1fe0,  // ...XXXXXXXX...
+    0x1fe0,  // ...XXXXXXXX...
+    0x0fc0,  // ....XXXXXX....
 };
 
 /** One footprint. size is the glyph height; the mask scales by whole pixels only. */
@@ -61,17 +61,17 @@ void icons_draw_steps(GContext *ctx, GPoint origin, int size, GColor colour, GCo
 }
 
 static const uint16_t CLOCK_ROWS[] = {
-    0x03f0,  // ....XXXXXX....
-    0x0c0c,  // ..XX......XX..
-    0x1002,  // .X..........X.
-    0x2041,  // X......X.....X
-    0x2041,  // X......X.....X
-    0x2071,  // X......XXX...X
-    0x2001,  // X............X
-    0x2001,  // X............X
-    0x1002,  // .X..........X.
-    0x0c0c,  // ..XX......XX..
-    0x03f0,  // ....XXXXXX....
+    0x0fc0,  // ....XXXXXX....
+    0x3030,  // ..XX......XX..
+    0x4008,  // .X..........X.
+    0x8104,  // X......X.....X
+    0x8104,  // X......X.....X
+    0x81c4,  // X......XXX...X
+    0x8004,  // X............X
+    0x8004,  // X............X
+    0x4008,  // .X..........X.
+    0x3030,  // ..XX......XX..
+    0x0fc0,  // ....XXXXXX....
 };
 
 void icons_draw_clock(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
@@ -84,18 +84,18 @@ void icons_draw_clock(GContext *ctx, GPoint origin, int size, GColor colour, GCo
 
 // Four ascending steps read as floors at 16 px without needing a figure or an arrow.
 static const uint16_t FLOOR_ROWS[] = {
-    0x000e,  // ..........XXX.
-    0x000e,  // ..........XXX.
-    0x000e,  // ..........XXX.
-    0x007e,  // .......XXXXXX.
-    0x007e,  // .......XXXXXX.
-    0x007e,  // .......XXXXXX.
-    0x03fe,  // ....XXXXXXXXX.
-    0x03fe,  // ....XXXXXXXXX.
-    0x03fe,  // ....XXXXXXXXX.
-    0x1ffe,  // .XXXXXXXXXXXX.
-    0x1ffe,  // .XXXXXXXXXXXX.
-    0x1ffe,  // .XXXXXXXXXXXX.
+    0x0038,  // ..........XXX.
+    0x0038,  // ..........XXX.
+    0x0038,  // ..........XXX.
+    0x01f8,  // .......XXXXXX.
+    0x01f8,  // .......XXXXXX.
+    0x01f8,  // .......XXXXXX.
+    0x0ff8,  // ....XXXXXXXXX.
+    0x0ff8,  // ....XXXXXXXXX.
+    0x0ff8,  // ....XXXXXXXXX.
+    0x7ff8,  // .XXXXXXXXXXXX.
+    0x7ff8,  // .XXXXXXXXXXXX.
+    0x7ff8,  // .XXXXXXXXXXXX.
 };
 
 void icons_draw_floors(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
@@ -107,16 +107,16 @@ void icons_draw_floors(GContext *ctx, GPoint origin, int size, GColor colour, GC
 
 static const uint16_t WARNING_ROWS[] = {
     0x0000,  // ..............
-    0x00c0,  // ......XX......
-    0x01e0,  // .....XXXX.....
-    0x01e0,  // .....XXXX.....
-    0x03f0,  // ....XXXXXX....
-    0x03f0,  // ....XXXXXX....
-    0x07f8,  // ...XXXXXXXX...
-    0x07f8,  // ...XXXXXXXX...
-    0x0ffc,  // ..XXXXXXXXXX..
-    0x0ffc,  // ..XXXXXXXXXX..
-    0x1ffe,  // .XXXXXXXXXXXX.
+    0x0300,  // ......XX......
+    0x0780,  // .....XXXX.....
+    0x0780,  // .....XXXX.....
+    0x0fc0,  // ....XXXXXX....
+    0x0fc0,  // ....XXXXXX....
+    0x1fe0,  // ...XXXXXXXX...
+    0x1fe0,  // ...XXXXXXXX...
+    0x3ff0,  // ..XXXXXXXXXX..
+    0x3ff0,  // ..XXXXXXXXXX..
+    0x7ff8,  // .XXXXXXXXXXXX.
     0x0000,  // ..............
 };
 
@@ -142,12 +142,12 @@ void icons_draw_warning(GContext *ctx, GPoint origin, int size, GColor colour, G
 // A barbell reads as activity at 16 px where a walking figure turns to mush: two plates, a bar.
 static const uint16_t BARBELL_ROWS[] = {
     0x0000,  // ..............
-    0x1c0e,  // .XXX......XXX.
-    0x1c0e,  // .XXX......XXX.
-    0x3fff,  // XXXXXXXXXXXXXX
-    0x3fff,  // XXXXXXXXXXXXXX
-    0x1c0e,  // .XXX......XXX.
-    0x1c0e,  // .XXX......XXX.
+    0x7038,  // .XXX......XXX.
+    0x7038,  // .XXX......XXX.
+    0xfffc,  // XXXXXXXXXXXXXX
+    0xfffc,  // XXXXXXXXXXXXXX
+    0x7038,  // .XXX......XXX.
+    0x7038,  // .XXX......XXX.
     0x0000,  // ..............
 };
 
@@ -158,53 +158,44 @@ void icons_draw_active(GContext *ctx, GPoint origin, int size, GColor colour, GC
   draw_mask(ctx, origin, size, BARBELL_ROWS, rows, size >= rows * 2 + 8 ? 2 : 1);
 }
 
-#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
-// Aplite draws the moon and stars as one mask; the shared mask renderer is already linked for
-// the footprint, so this costs the segment a few dozen bytes instead of four circle calls.
+// Shared pixel moon used on every platform.
 static const uint16_t MOON_ROWS[] = {
-    0x03ec,  // ....XXXXX.XX..
-    0x0ffc,  // ..XXXXXXXXXX..
-    0x1ffc,  // .XXXXXXXXXXX..
-    0x1be0,  // .XX.XXXXX.....
-    0x1e00,  // .XXXX.........
-    0x1e00,  // .XXXX.........
-    0x1be4,  // .XX.XXXXX..X..
-    0x1ffc,  // .XXXXXXXXXXX..
-    0x0ffc,  // ..XXXXXXXXXX..
-    0x03e0,  // ....XXXXX.....
+    0x0c00,  // ....XX..........
+    0x1808,  // ...XX.......X...
+    0x301c,  // ..XX.......XXX..
+    0x7008,  // .XXX........X...
+    0xf000,  // XXXX............
+    0xf000,  // XXXX............
+    0xf002,  // XXXX..........X.
+    0xf807,  // XXXXX........XXX
+    0xfc02,  // XXXXXX........X.
+    0x7e04,  // .XXXXXX......X..
+    0x3f8e,  // ..XXXXXXX...XXX.
+    0x1fe4,  // ...XXXXXXXX..X..
+    0x0fc0,  // ....XXXXXX......
 };
-#endif
 
 void icons_draw_sleep(GContext *ctx, GPoint origin, int size, GColor colour, GColor background) {
-#if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   (void)background;
   graphics_context_set_fill_color(ctx, colour);
   int rows = sizeof(MOON_ROWS) / sizeof(MOON_ROWS[0]);
-  draw_mask(ctx, origin, size, MOON_ROWS, rows, size >= rows * 2 ? 2 : 1);
-#else
-  graphics_context_set_fill_color(ctx, colour);
-  graphics_fill_circle(ctx, at(origin, size, 44, 46), size * 38 / 100);
-  graphics_context_set_fill_color(ctx, background);
-  graphics_fill_circle(ctx, at(origin, size, 62, 34), size * 34 / 100);
-  graphics_context_set_fill_color(ctx, colour);
-  graphics_fill_circle(ctx, at(origin, size, 78, 68), size / 14);
-  graphics_fill_circle(ctx, at(origin, size, 88, 50), size / 18);
-#endif
+  origin.x += size >= 24 ? 4 : 1;
+  draw_mask(ctx, origin, size, MOON_ROWS, rows, 1);
 }
 
 #if defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
 // The same trade as the moon: one mask through the shared renderer instead of circle and
 // scanline code the segment cannot spare.
 static const uint16_t HEART_ROWS[] = {
-    0x0c0c,  // ..XX......XX..
-    0x1ffe,  // .XXXXXXXXXXXX.
-    0x1ffe,  // .XXXXXXXXXXXX.
-    0x1ffe,  // .XXXXXXXXXXXX.
-    0x0ff0,  // ..XXXXXXXX....
-    0x07e0,  // ...XXXXXX.....
-    0x03c0,  // ....XXXX......
-    0x0180,  // .....XX.......
-    0x0080,  // ......X.......
+    0x3030,  // ..XX......XX..
+    0x7ff8,  // .XXXXXXXXXXXX.
+    0x7ff8,  // .XXXXXXXXXXXX.
+    0x7ff8,  // .XXXXXXXXXXXX.
+    0x3fc0,  // ..XXXXXXXX....
+    0x1f80,  // ...XXXXXX.....
+    0x0f00,  // ....XXXX......
+    0x0600,  // .....XX.......
+    0x0200,  // ......X.......
 };
 #endif
 
@@ -215,7 +206,7 @@ void icons_draw_heart(GContext *ctx, GPoint origin, int size, GColor colour, GCo
   // Centre the glyph in the caller's slot: the big pulse slot passes a nominal size of
   // 23+ but the glyph draws at 28px, so centre as 28 there; smaller slots centre in
   // ICON_WIDTH (size 17-22) or their own size.
-  draw_mask(ctx, origin, size >= 23 ? 28 : (size > 16 ? ICON_WIDTH : size), HEART_ROWS, rows,
+  draw_mask(ctx, origin, size >= 23 ? 28 : (size > 16 ? 14 : size), HEART_ROWS, rows,
             size >= 23 ? 2 : 1);
   (void)background;
 #else

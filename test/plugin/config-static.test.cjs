@@ -176,12 +176,69 @@ test('config: choosing a main stat enables its reading and unchecking resets it'
 
   const change = SCRIPT.match(/statsEl\.addEventListener\('change',[\s\S]*?\n  \}\);/)[0];
   assert.match(change, /settings\.pageStats\[page\] = input\.value/);
-  assert.match(change, /METRIC_KEYS\.indexOf\(input\.value\) >= 0/);
-  assert.match(change, /settings\.metrics\[input\.value\] = true/);
+  assert.match(change, /var backing = pageStatMetric\(page, input\.value\)/);
+  assert.match(change, /settings\.metrics\[backing\] = true/);
+  assert.match(change, /pageStatMetric\(pageKey, choice\) === metric/);
   assert.match(change, /settings\.pageStats\[pageKey\] = PAGE_STAT_DEFAULTS\[pageKey\]/);
+  assert.match(change, /pruneOverviewRows\(settings\.overviewRows, settings\.metrics,\s*overviewRowLimit\(\)\)/);
 
   const detected = SCRIPT.match(/useDetectedBtn\.addEventListener\('click',[\s\S]*?\n  \}\);/)[0];
-  assert.match(detected, /METRIC_KEYS\.indexOf\(choice\) >= 0 && metrics\[choice\] !== true/);
+  assert.match(detected, /var backing = pageStatMetric\(pageKey, choice\)/);
+  assert.match(detected, /metrics\[backing\] !== true/);
+  assert.match(detected, /pruneOverviewRows\(settings\.overviewRows, settings\.metrics, overviewRowLimit\(\)\)/);
+});
+
+test('config: skin temp delta depends on skin temperature and Overview rows prune safely', () => {
+  const map = SCRIPT.match(/var OVERVIEW_METRICS = \{([\s\S]*?)\n  \};/)[1];
+  const overviewMetrics = {};
+  for (const item of map.matchAll(/(\w): '([^']+)'/g)) overviewMetrics[item[1]] = item[2];
+  const { pageStatMetric, pruneOverviewRows } = loadWith(
+    'var METRIC_KEYS = ' + JSON.stringify(arrayIn(SCRIPT, 'METRIC_KEYS')) + ';\n' +
+      'var OVERVIEW_METRICS = ' + JSON.stringify(overviewMetrics) + ';\n',
+    'pageStatMetric', 'pruneOverviewRows');
+
+  assert.strictEqual(pageStatMetric('sleep', 'skin_temp_delta'), 'skin_temp');
+  assert.strictEqual(pageStatMetric('sleep', 'skin_temp'), 'skin_temp');
+  assert.strictEqual(pageStatMetric('today', 'calories'), 'calories');
+  assert.strictEqual(pageStatMetric('today', 'steps'), '', 'steps has no optional metric bit');
+
+  assert.strictEqual(pruneOverviewRows('SLHAUFCE', {
+    active_minutes: true, active_hours: true, floors: true,
+    calories: false, exercise_days: false,
+  }, 10), 'SLHAUF');
+  assert.strictEqual(pruneOverviewRows('C', { calories: false }, 10), 'S',
+    'an empty result falls back to Steps');
+  assert.strictEqual(pruneOverviewRows('CZE', { calories: true, exercise_days: true }, 10), 'CE',
+    'only rows with enabled metrics stay');
+  assert.strictEqual(pruneOverviewRows('SLHAUFCZ', {
+    active_minutes: true, active_hours: true, floors: true, calories: true, active_zone_minutes: true,
+  }, 4), 'SLHA', 'the row cap still applies');
+});
+
+test('config: the PKJS status path applies the watch platform before normalising', () => {
+  const handler = SCRIPT.match(/function requestPkjsStatus\(\)[\s\S]*?\n  \}/)[0];
+  const platformAt = handler.indexOf('platform = reply.platform');
+  const normaliseAt = handler.indexOf('normalise(reply.settings)');
+  assert.ok(platformAt >= 0 && normaliseAt > platformAt,
+    'Aplite saves must be normalised with the six-row catalogue');
+});
+
+test('config: Aplite hides the Workouts stats group and connect attempts can be invalidated', () => {
+  assert.match(PAGE, /<h3 class="group" id="statsWorkoutsTitle">Workouts<\/h3>/);
+  assert.match(SCRIPT, /var statsWorkoutsTitleEl = \$\('statsWorkoutsTitle'\);/);
+  assert.match(SCRIPT, /var statsWorkoutsEl = \$\('statsWorkouts'\);/);
+  assert.match(SCRIPT, /statsWorkoutsTitleEl\.hidden = limited;/);
+  assert.match(SCRIPT, /statsWorkoutsEl\.hidden = limited;/);
+
+  assert.match(SCRIPT, /var connectGen = 0;/);
+  assert.match(SCRIPT, /connectGen \+= 1;/);
+  assert.match(SCRIPT, /if \(gen !== connectGen\) return;/);
+  const disconnect = SCRIPT.match(
+    /disconnectBtn\.addEventListener\('click', function \(\) \{[\s\S]*?\n  \}\);/)[0];
+  assert.match(disconnect, /connectGen \+= 1;/);
+  assert.match(disconnect, /connecting = false;/);
+  assert.match(disconnect, /finishConnect\(\);/);
+  assert.match(disconnect, /finishCustomConnect\(\);/);
 });
 
 test('config: every select offers exactly the values the script knows', () => {
@@ -752,8 +809,9 @@ function defaultOverviewRows() {
   return match[1];
 }
 
-function overviewPrelude() {
-  return 'var OVERVIEW_LETTERS = ' + JSON.stringify(arrayIn(SCRIPT, 'OVERVIEW_LETTERS')) + ';\n' +
+function overviewPrelude(platform) {
+  return "var platform = '" + (platform || '') + "';\n" +
+    'var OVERVIEW_LETTERS = ' + JSON.stringify(arrayIn(SCRIPT, 'OVERVIEW_LETTERS')) + ';\n' +
     "var OVERVIEW_ROW_DEFAULT = '" + defaultOverviewRows() + "';\n";
 }
 
@@ -834,8 +892,10 @@ test('config: the page letters and labels agree with PKJS', () => {
   assert.deepStrictEqual(keys, ids, 'PAGE_LABELS covers every page and nothing else');
 });
 
-test('config: overview rows default to the six letters in draw order', () => {
-  assert.deepStrictEqual(arrayIn(SCRIPT, 'OVERVIEW_LETTERS'), ['S', 'L', 'H', 'A', 'U', 'F']);
+test('config: overview rows default to the catalogue in draw order', () => {
+  assert.deepStrictEqual(arrayIn(SCRIPT, 'OVERVIEW_LETTERS'), [
+    'S', 'L', 'H', 'A', 'U', 'F', 'C', 'Z', 'E', 'W', 'D', 'O', 'R', 'T', 'M', 'V', 'G', 'Y', 'B',
+  ]);
   assert.strictEqual(defaultOverviewRows(), 'SLHAUF');
 
   const labels = SCRIPT.match(/var OVERVIEW_LABELS = \{([\s\S]*?)\n  \};/);
@@ -844,33 +904,55 @@ test('config: overview rows default to the six letters in draw order', () => {
   for (const item of labels[1].matchAll(/(\w): '([^']+)'/g)) parsed[item[1]] = item[2];
   assert.deepStrictEqual(parsed, {
     S: 'Steps', L: 'Sleep', H: 'Heart', A: 'Active minutes', U: 'Active hours', F: 'Floors',
+    C: 'Total calories', Z: 'Active zone minutes', E: 'Exercise days',
+    W: 'Workouts (7 days)', D: 'Distance', O: 'Overnight blood oxygen',
+    R: 'Respiratory rate', T: 'Skin temp delta', M: 'Resting heart rate', V: 'HRV',
+    G: 'Weight', Y: 'VO2 max', B: 'Tracker battery',
   });
 
-  const { normaliseOverviewRows } = loadWith(overviewPrelude(), 'normaliseOverviewRows');
+  const { normaliseOverviewRows } = loadWith(
+    overviewPrelude(), 'overviewLetters', 'normaliseOverviewRows');
   assert.strictEqual(normaliseOverviewRows('SLHAUF'), 'SLHAUF');
+  assert.strictEqual(normaliseOverviewRows('SLHAUFCZEW'), 'SLHAUFCZEW');
+  assert.strictEqual(normaliseOverviewRows('SLHAUFCZEWD'), 'SLHAUFCZEW', 'ten-row cap');
   assert.strictEqual(normaliseOverviewRows('HLS'), 'HLS', 'a saved order is kept as written');
   assert.strictEqual(normaliseOverviewRows('SSLLHH'), 'SLH', 'a letter counts once');
   assert.strictEqual(normaliseOverviewRows('SLHAUFL'), 'SLHAUF');
   assert.strictEqual(normaliseOverviewRows(''), 'SLHAUF', 'an empty string is not a choice');
-  assert.strictEqual(normaliseOverviewRows('XYZ'), 'SLHAUF', 'unknown letters are dropped');
+  assert.strictEqual(normaliseOverviewRows('XYZ'), 'YZ', 'new letters are valid');
+  assert.strictEqual(normaliseOverviewRows('QX'), 'SLHAUF', 'unknown letters are dropped');
   assert.strictEqual(normaliseOverviewRows('slhauf'), 'SLHAUF', 'letters are case-insensitive');
   assert.strictEqual(normaliseOverviewRows('sLhAuf'), 'SLHAUF');
   assert.strictEqual(normaliseOverviewRows(undefined), 'SLHAUF');
   assert.strictEqual(normaliseOverviewRows(['S', 'L']), 'SLHAUF');
 
-  assert.match(SCRIPT, /overviewRows: normaliseOverviewRows\(source\.overviewRows\),/,
+  const classic = loadWith(overviewPrelude('aplite'), 'overviewLetters', 'normaliseOverviewRows');
+  assert.strictEqual(classic.normaliseOverviewRows('SLHAUF'), 'SLHAUF');
+  assert.strictEqual(classic.normaliseOverviewRows('HLSZ'), 'HLS', 'classic drops rows it cannot draw');
+  assert.strictEqual(classic.normaliseOverviewRows('SLHAUFCZEWD', 6), 'SLHAUF', 'classic caps at six');
+  assert.strictEqual(classic.normaliseOverviewRows('Z'), 'SLHAUF', 'classic falls back when nothing fits');
+
+  assert.match(SCRIPT, /overviewRows: normaliseOverviewRows\(source\.overviewRows, overviewRowLimit\(\)\),/,
     'the normaliser owns the setting');
+  assert.match(SCRIPT, /function overviewRowLimit\(\) \{ return platform === 'aplite' \? 6 : 10; \}/);
 });
 
 test('config: an overview row can be reordered and the last one cannot be removed', () => {
   const { overviewRowsWith, moveOverviewRow } = loadWith(
-    overviewPrelude(), 'overviewRowsWith', 'moveOverviewRow');
+    overviewPrelude(), 'overviewLetters', 'overviewRowsWith', 'moveOverviewRow');
 
   assert.strictEqual(overviewRowsWith('SLHAUF', 'F', true), 'SLHAUF', 'already on');
   assert.strictEqual(overviewRowsWith('SLH', 'F', true), 'SLHF', 'a new row joins last');
   assert.strictEqual(overviewRowsWith('SLHAUF', 'S', false), 'LHAUF');
-  assert.strictEqual(overviewRowsWith('SLHAUF', 'Z', true), 'SLHAUF', 'unknown letter ignored');
+  assert.strictEqual(overviewRowsWith('SLHAUF', 'Z', true), 'SLHAUFZ', 'new letter joins');
+  assert.strictEqual(overviewRowsWith('SLHAUF', 'Q', true), 'SLHAUF', 'unknown letter ignored');
+  assert.strictEqual(overviewRowsWith('SLHAUFCZEW', 'D', true), 'SLHAUFCZEW', 'ten-row cap');
+  assert.strictEqual(overviewRowsWith('SLHAUF', 'Z', true, 6), 'SLHAUF', 'six-row cap');
   assert.strictEqual(overviewRowsWith('S', 'S', false), 'S', 'the last row stays on');
+
+  const classic = loadWith(overviewPrelude('aplite'), 'overviewLetters', 'overviewRowsWith');
+  assert.strictEqual(classic.overviewRowsWith('SLHAUF', 'Z', true, 6), 'SLHAUF',
+    'classic cannot add a row it cannot draw');
 
   assert.strictEqual(moveOverviewRow('SLHAUF', 'S', 1), 'LSHAUF');
   assert.strictEqual(moveOverviewRow('SLHAUF', 'S', -1), 'SLHAUF', 'the first row stays first');

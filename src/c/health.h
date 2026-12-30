@@ -18,7 +18,8 @@ void health_init(void);
 void health_open_messages(void);
 void health_deinit(void);
 
-// {Request:1} asks the phone for its last known summary; {Refresh:1} forces a fetch.
+// Opening asks for the phone's summary and refreshes it automatically once stale.
+// {Request:1} replays the last known summary; {Refresh:1} forces a fetch.
 void health_request(void);
 void health_refresh(void);
 void health_retry_save(void);

@@ -101,8 +101,8 @@ int32_t storage_day_index(time_t when) {
 
 /** Each of the count letters appears once in allowed; a repeat or a stranger is not a set. */
 static bool distinct_letters(const char *text, size_t count, const char *allowed) {
-  // Allowed sets have six letters (five pages on Aplite); eight slots leave room without a second table.
-  bool seen[8] = {false, false, false, false, false, false, false, false};
+  // The Overview catalogue has 19 letters; 24 slots leave room for the page sets too.
+  bool seen[24] = {false};
   for (size_t i = 0; i < count; i++) {
     const char *found = NULL;
     if (text[i]) {
@@ -133,7 +133,12 @@ bool storage_valid_page_order(const char *text) {
 bool storage_valid_overview_rows(const char *text) {
   if (!text) return false;
   size_t length = strlen(text);
-  return length >= 1 && length <= 6 && distinct_letters(text, length, "SLHAUF");
+#if defined(PBL_PLATFORM_APLITE)
+  const char *letters = "SLHAUF";
+#else
+  const char *letters = "SLHAUFCZEWDORTMVGYB";
+#endif
+  return length >= 1 && length <= OVERVIEW_ROWS_MAX && distinct_letters(text, length, letters);
 }
 
 static int32_t clamped(int32_t value, int32_t low, int32_t high) {
@@ -221,7 +226,7 @@ void storage_sanitize(Summary *record) {
   if (record->text_size > 4) record->text_size = 1;
   record->page_stats &= 0x0FFFu;
   if ((record->page_stats & 0x000Fu) > 6) record->page_stats &= (uint16_t)~0x000Fu;
-  if (((record->page_stats >> 4) & 0x0Fu) > 5) record->page_stats &= (uint16_t)~0x00F0u;
+  if (((record->page_stats >> 4) & 0x0Fu) > 6) record->page_stats &= (uint16_t)~0x00F0u;
   if (((record->page_stats >> 8) & 0x0Fu) > 4) record->page_stats &= (uint16_t)~0x0F00u;
   if (record->font > 2) record->font = 1;
   if (record->accent > 5) record->accent = 0;

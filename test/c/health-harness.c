@@ -316,8 +316,13 @@ int main(void) {
 #else
   CHECK(g_open_inbound == 1024 && g_open_outbound == 128);
 #endif
+  // No stored data yet: opening auto-refreshes instead of replaying an empty cache.
   health_request();
-  CHECK(g_written_key == MESSAGE_KEY_Request && g_written_size == 4 && g_written[0] == 1);
+  CHECK(g_written_key == MESSAGE_KEY_Refresh && g_written_size == 4 && g_written[0] == 1);
+  CHECK(health_is_updating());
+  CHECK(g_timer_callback != NULL);
+  if (g_timer_callback) g_timer_callback(g_timer_context);
+  CHECK(!health_is_updating());
   health_refresh();
   CHECK(g_written_key == MESSAGE_KEY_Refresh && health_is_updating());
   CHECK(g_timer_callback != NULL);
@@ -613,6 +618,10 @@ int main(void) {
   deliver();
   CHECK(strcmp(health_summary()->overview_rows, "SL") == 0);
   fm_reset();
+  fm_str(MESSAGE_KEY_OverviewRows, "SLHAUFCZEW");
+  deliver();
+  CHECK(strcmp(health_summary()->overview_rows, CAP_LOOK ? "SLHAUFCZEW" : "SL") == 0);
+  fm_reset();
   fm_str(MESSAGE_KEY_PageOrder, "OT");
   deliver();
   CHECK(strcmp(health_summary()->page_order, "OT") == 0);
@@ -747,17 +756,23 @@ int main(void) {
   CHECK(s_summary.heart_series[0] == 100 && s_summary.heart_series[23] == 123);
   CHECK(s_summary.series_day == day_before_series);
 
-  /* Stale by age, then fresh again. */
+  /* Stale by age, then fresh again. Opening auto-refreshes only when stale. */
   fm_reset();
   fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)(time(NULL) - 3600));
   fm_str(MESSAGE_KEY_Status, "ok");
   deliver();
   CHECK(health_status() == HEALTH_STALE);
+  health_request();
+  CHECK(g_written_key == MESSAGE_KEY_Refresh && health_is_updating());
+  if (g_timer_callback) g_timer_callback(g_timer_context);
+  CHECK(!health_is_updating());
   fm_reset();
   fm_int(MESSAGE_KEY_UpdatedAt, (int32_t)time(NULL));
   fm_str(MESSAGE_KEY_Status, "ok");
   deliver();
   CHECK(health_status() == HEALTH_OK);
+  health_request();
+  CHECK(g_written_key == MESSAGE_KEY_Request && g_written_size == 4 && g_written[0] == 1);
 
   /* Persistence: look/overview fields save through the snapshot compare. */
   fm_reset();

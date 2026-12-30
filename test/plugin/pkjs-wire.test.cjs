@@ -1441,8 +1441,10 @@ test('pkjs: OverviewRows is validated, deduped and defaults when unusable', () =
     ['SSHH', 'SH'],
     ['sh', 'SH'],
     ['SHX', 'SH'],
+    ['SLHAUFQ', 'SLHAUF'],
+    ['XYZ', 'YZ'],
+    ['SLHAUFCZEWD', 'SLHAUFCZEW'],
     ['', 'SLHAUF'],
-    ['XYZ', 'SLHAUF'],
     [undefined, 'SLHAUF'],
   ];
   for (const [value, expected] of cases) {
@@ -1450,6 +1452,18 @@ test('pkjs: OverviewRows is validated, deduped and defaults when unusable', () =
     h.store.set(SETTINGS_KEY, JSON.stringify(settings({ overviewRows: value })));
     h.start().data({ status: { shortText: { text: 'ok' } } });
     assert.strictEqual(h.lastSent().OverviewRows, expected, String(value));
+  }
+  for (const [value, expected] of [
+    ['SLHAUFCZ', 'SLHAUF'],
+    ['XYZ', 'SLHAUF'],
+    ['FUALHS', 'FUALHS'],
+    ['SLHAUFCZEWD', 'SLHAUF'],
+  ]) {
+    const h = harness({ watchPlatform: 'aplite' });
+    h.store.set(SETTINGS_KEY, JSON.stringify(settings({ overviewRows: value })));
+    h.start().data({ status: { shortText: { text: 'ok' } } });
+    const payload = h.sent.reduce((all, part) => Object.assign(all, part), {});
+    assert.strictEqual(payload.OverviewRows, expected, 'aplite ' + String(value));
   }
 });
 
@@ -1591,7 +1605,7 @@ test('pkjs-wire: C defaults agree with the JS literals', () => {
   assert.strictEqual(num('STORE_DEFAULT_FLAGS', storageH), 15);
   assert.strictEqual(str('STORE_DEFAULT_OVERVIEW', storageH), 'SLHAUF');
   assert.strictEqual(num('STORE_DEFAULT_ACTIVE_HOURS_GOAL', storageH), 9);
-  assert.strictEqual(num('STORE_VERSION', storageH), 18);
+  assert.strictEqual(num('STORE_VERSION', storageH), 19);
   assert.strictEqual(num('WORKOUT_MAX', storageH), 240);
   assert.strictEqual(num('WORKOUT_DAYS', storageH), 7);
   assert.strictEqual(num('WORKOUT_RECORD_BYTES', storageH), 10);
@@ -1839,11 +1853,20 @@ test('watch C maps page letters, row letters and battery words in the pinned ord
   const words = ui.match(/BATTERY_WORDS\[\] = \{([^}]*)\}/)[1];
   assert.deepStrictEqual(words.split(',').map((s) => s.trim()).filter(Boolean), ['""', '"High"', '"Medium"', '"Low"', '"Empty"', '"Reconnect"']);
   const rowCases = [...ui.matchAll(/case '([A-Z])': \{/g)].map((m) => m[1]);
-  assert.deepStrictEqual(rowCases, ['S', 'L', 'H', 'A', 'U']);
+  assert.deepStrictEqual(rowCases, [
+    'S', 'L', 'H', 'A', 'U', 'C', 'Z', 'E', 'W', 'D', 'O', 'R', 'T', 'M', 'V', 'G', 'Y', 'B',
+  ]);
   assert.match(ui, /static void tick_handler[\s\S]{0,120}health_retry_save\(\);[\s\S]{0,120}ui_redraw\(\)/);
   assert.match(ui, /tick_timer_service_subscribe\(MINUTE_UNIT, tick_handler\);/);
   // Row bodies: each case reads its own summary field, so swapping bodies fails here.
-  const rowFields = { S: 'summary->steps', L: 'summary->sleep_minutes', H: 'summary->latest_heart_rate', A: 'summary->active_minutes', U: 'summary->active_hours' };
+  const rowFields = {
+    S: 'summary->steps', L: 'summary->sleep_minutes', H: 'summary->latest_heart_rate',
+    A: 'summary->active_minutes', U: 'summary->active_hours', C: 'summary->calories',
+    Z: 'summary->active_zone_minutes', E: 'summary->exercise_days',
+    D: 'summary->distance_m', O: 'summary->spo2', R: 'summary->respiratory_rate',
+    T: 'summary->skin_temp_delta', M: 'summary->resting_heart_rate', V: 'summary->hrv',
+    G: 'summary->weight_g', Y: 'summary->vo2_max', B: 'summary->battery_level',
+  };
   for (const letter of Object.keys(rowFields)) {
     const at = ui.indexOf("case '" + letter + "': {");
     assert.ok(at >= 0 && ui.slice(at, at + 1600).includes(rowFields[letter]), 'row ' + letter + ' reads ' + rowFields[letter]);

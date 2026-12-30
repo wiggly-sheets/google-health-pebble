@@ -874,14 +874,132 @@ test('heart series: the series starts at local midnight with one-hour steps', ()
   });
 });
 
-test('queries: the heart series asks for today only, at list page size', () => {
+test('queries: the heart series asks for today only, at max list page size', () => {
   const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
   // Local midnight, whatever UTC moment that is in this time zone.
   const midnight = new Date(2026, 11, 8, 0, 0, 0).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const query = decodeURIComponent(health.heartSeriesQuery(now));
   assert.ok(query.indexOf('heart_rate.sample_time.physical_time >= "' + midnight + '"') > 0,
     'the window starts at local midnight: ' + query);
-  assert.match(query, /pageSize=1000/);
+  assert.match(query, /pageSize=10000/);
+});
+
+test('heart series: pagination backfills every hour of today', async () => {
+  global.localStorage = fakeStorage();
+  const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  const at = (hour) => new Date(2026, 11, 8, hour, 0, 0).toISOString();
+  const urls = [];
+  global.fetch = async (url) => {
+    const u = String(url);
+    urls.push(u);
+    if (u.includes('heart-rate/dataPoints') && u.includes('pageSize=10000')) {
+      if (u.includes('pageToken=older')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            dataPoints: [{ heartRate: { sampleTime: { physicalTime: at(2) }, beatsPerMinute: '60' } }],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          dataPoints: [{ heartRate: { sampleTime: { physicalTime: at(14) }, beatsPerMinute: '80' } }],
+          nextPageToken: 'older',
+        }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ dataPoints: [] }) };
+  };
+  try {
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}));
+    assert.strictEqual(summary.values.heartSeries[2], 60);
+    assert.strictEqual(summary.values.heartSeries[14], 80);
+    assert.strictEqual(urls.filter((u) => u.includes('pageSize=10000')).length, 2);
+    assert.ok(urls.some((u) => u.includes('pageToken=older')));
+  } finally {
+    clearApi();
+  }
+});
+
+test('heart series: pagination stops before the deadline and keeps pages already fetched', async () => {
+  global.localStorage = fakeStorage();
+  const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  const at = (hour) => new Date(2026, 11, 8, hour, 0, 0).toISOString();
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => now + skew;
+  const urls = [];
+  global.fetch = async (url) => {
+    const u = String(url);
+    urls.push(u);
+    if (u.includes('heart-rate/dataPoints') && u.includes('pageSize=10000')) {
+      if (u.includes('pageToken=older')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            dataPoints: [{ heartRate: { sampleTime: { physicalTime: at(2) }, beatsPerMinute: '60' } }],
+          }),
+        };
+      }
+      skew = 13000;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          dataPoints: [{ heartRate: { sampleTime: { physicalTime: at(14) }, beatsPerMinute: '80' } }],
+          nextPageToken: 'older',
+        }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ dataPoints: [] }) };
+  };
+  try {
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}),
+      undefined, now + 18000);
+    assert.strictEqual(summary.values.heartSeries[14], 80);
+    assert.strictEqual(urls.filter((u) => u.includes('pageSize=10000')).length, 1,
+      'no second page starts when there is not enough budget for it');
+  } finally {
+    Date.now = realNow;
+    clearApi();
+  }
+});
+
+test('heart series: a later page failure keeps the earlier pages', async () => {
+  global.localStorage = fakeStorage();
+  const now = new Date(2026, 11, 8, 15, 30, 0).getTime();
+  const at = (hour) => new Date(2026, 11, 8, hour, 0, 0).toISOString();
+  const urls = [];
+  global.fetch = async (url) => {
+    const u = String(url);
+    urls.push(u);
+    if (u.includes('heart-rate/dataPoints') && u.includes('pageSize=10000')) {
+      if (u.includes('pageToken=older')) {
+        return { ok: false, status: 500, json: async () => null };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          dataPoints: [{ heartRate: { sampleTime: { physicalTime: at(14) }, beatsPerMinute: '80' } }],
+          nextPageToken: 'older',
+        }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ dataPoints: [] }) };
+  };
+  try {
+    const summary = await health.loadSummary('token', now, health.normalizeSettings({}));
+    assert.strictEqual(summary.values.heartSeries[14], 80);
+    assert.strictEqual(urls.filter((u) => u.includes('pageSize=10000')).length, 2,
+      'the failed later page stops pagination');
+  } finally {
+    clearApi();
+  }
 });
 
 test('hourly activity: today only, one hour per 250+ steps bucket', () => {
@@ -1080,6 +1198,7 @@ test('watch blob: a failed exercise fetch still saves forecast rows and keeps ca
   const oldForecast = health.parseForecast([null, null, null], now);
   const prior = health.packWatchBlob([session], oldForecast, now);
   global.localStorage.setItem('gh.watchBlob', prior);
+  global.localStorage.setItem('gh.watchBlobDates', JSON.stringify(oldForecast.map((row) => row.date)));
   const date = { year: 2026, month: 12, day: 8 };
   const point = {
     civilStartTime: { date },
@@ -1107,6 +1226,34 @@ test('watch blob: a failed exercise fetch still saves forecast rows and keeps ca
     assert.strictEqual(after[at + 2], 25, 'today active minutes reach the blob');
     assert.strictEqual(after[at + 4], 61, 'today average heart rate reaches the blob');
     assert.notStrictEqual(global.localStorage.getItem('gh.watchBlob'), prior, 'forecast rows updated');
+  } finally {
+    clearApi();
+  }
+});
+
+test('watch blob: a failed exercise fetch rebases cached sessions to the new day and drops old ones', async () => {
+  global.localStorage = fakeStorage();
+  const priorNow = new Date(2026, 11, 8, 12, 0, 0).getTime();
+  const now = new Date(2026, 11, 9, 12, 0, 0).getTime();
+  const sessionOn = (day) => ({
+    type: 'RUNNING', start: Math.round(new Date(2026, 11, day, 8, 0, 0).getTime() / 1000),
+    durationMin: 30, distanceM: 5000, calories: 300, avgHr: 150,
+  });
+  const oldForecast = health.parseForecast([null, null, null], priorNow);
+  const prior = health.packWatchBlob([sessionOn(8), sessionOn(2)], oldForecast, priorNow);
+  global.localStorage.setItem('gh.watchBlob', prior);
+  global.localStorage.setItem('gh.watchBlobDates', JSON.stringify(oldForecast.map((row) => row.date)));
+  global.fetch = async (url) => {
+    if (String(url).includes('/exercise/dataPoints')) {
+      return { ok: false, status: 500, json: async () => null };
+    }
+    return { ok: true, status: 200, json: async () => ({ rollupDataPoints: [], dataPoints: [] }) };
+  };
+  try {
+    await health.loadSummary('token', now, health.normalizeSettings({}));
+    const after = Buffer.from(global.localStorage.getItem('gh.watchBlob'), 'hex');
+    assert.strictEqual(after[1], 1, 'a session older than the seven-day window is dropped');
+    assert.strictEqual(after[3], 1, 'the kept session day offset advances with the new day');
   } finally {
     clearApi();
   }
@@ -1799,7 +1946,7 @@ test('requests: a disabled optional metric is not requested once availability is
     assert.strictEqual(calls.filter((url) => url.includes('/sleep/')).length, 1);
     assert.strictEqual(calls.filter((url) => url.includes('daily_resting_heart_rate')).length, 0);
     assert.strictEqual(calls.filter((url) => url.includes('daily-oxygen-saturation')).length, 1);
-    assert.strictEqual(calls.filter((url) => url.includes('pageSize=1000')).length, 1);
+    assert.strictEqual(calls.filter((url) => url.includes('pageSize=10000')).length, 1);
     // The battery request is optional too, and is not gated by a metric.
     assert.strictEqual(calls.filter((url) => url.includes('/pairedDevices')).length, 1);
 
@@ -1882,7 +2029,7 @@ test('requests: every summary body reaches its own parser', async () => {
         }],
       };
     }
-    if (url.includes('heart-rate/dataPoints') && url.includes('pageSize=1000')) {
+    if (url.includes('heart-rate/dataPoints') && url.includes('pageSize=10000')) {
       return { dataPoints: [{ heartRate: { sampleTime: { physicalTime: at(9) }, beatsPerMinute: '71' } }] };
     }
     if (url.includes('heart-rate/dataPoints')) {

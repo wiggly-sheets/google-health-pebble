@@ -406,6 +406,14 @@ static void check_sanitize(void) {
   CHECK(record.theme == 2 && record.text_size == 4 && record.font == 2 && record.accent == 5);
   CHECK(record.page_stats == 0x456);
   record = base_record();
+  record.page_stats = 0x066;
+  storage_sanitize(&record);
+  CHECK(record.page_stats == 0x066);
+  record = base_record();
+  record.page_stats = 0x076;
+  storage_sanitize(&record);
+  CHECK(record.page_stats == 0x006);
+  record = base_record();
   record.theme = 9;
   record.text_size = 9;
   record.font = 9;
@@ -477,6 +485,15 @@ static void check_validators(void) {
   CHECK(!storage_valid_overview_rows(""));
   CHECK(!storage_valid_overview_rows(NULL));
   CHECK(!storage_valid_overview_rows("SLHAUFS"));
+#if CAP_LOOK
+  CHECK(storage_valid_overview_rows("SLHAUFCZEW"));
+  CHECK(storage_valid_overview_rows("CZEWDORTMV"));
+  CHECK(!storage_valid_overview_rows("SLHAUFCZEWD"));
+  CHECK(!storage_valid_overview_rows("SLHAUFCZEWS"));
+#else
+  CHECK(!storage_valid_overview_rows("SLHAUFZ"));
+  CHECK(!storage_valid_overview_rows("CZEWDO"));
+#endif
 
   CHECK(storage_day_index(0) == -1);
   CHECK(storage_day_index(1765000000) > 0);

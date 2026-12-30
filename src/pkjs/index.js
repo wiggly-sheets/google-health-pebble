@@ -18,7 +18,9 @@ var ACTION_TIMEOUT_MS = 25000;
 var PAGE_IDS = ['overview', 'today', 'sleep', 'heart', 'battery', 'workouts'];
 var PAGE_LETTER = { overview: 'O', today: 'T', sleep: 'S', heart: 'H', battery: 'B', workouts: 'W' };
 var LEGACY_PAGE_IDS = ['overview', 'today', 'sleep', 'heart'];
-var OVERVIEW_ROWS = 'SLHAUF';
+var OVERVIEW_DEFAULT = 'SLHAUF';
+var OVERVIEW_ROWS = 'SLHAUFCZEWDORTMVGYB';
+var OVERVIEW_MAX = 10;
 var THEMES = ['auto', 'dark', 'light'];
 var ACCENTS = ['auto', 'white', 'green', 'orange', 'blue', 'pink'];
 var SWIPES = ['horizontal', 'vertical', 'both'];
@@ -37,7 +39,7 @@ var METRIC_KEYS = [
 // Per-page headline stats; the watch stores packed nibble values.
 var PAGE_STATS = {
   today: ['steps', 'distance', 'floors', 'active_minutes', 'calories', 'active_zone_minutes', 'active_hours'],
-  sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp'],
+  sleep: ['sleep', 'efficiency', 'sleep_awake', 'respiratory_rate', 'spo2', 'skin_temp', 'skin_temp_delta'],
   heart: ['bpm', 'resting_heart_rate', 'hrv', 'weight', 'vo2_max'],
 };
 var PAGE_STAT_DEFAULTS = { today: 'steps', sleep: 'sleep', heart: 'bpm' };
@@ -216,14 +218,17 @@ function hiddenPageList(raw) {
 
 /** Unique Overview-row letters in the order given; unknown or empty input takes the default. */
 function overviewRowsText(raw) {
-  if (typeof raw !== 'string') return OVERVIEW_ROWS;
+  if (typeof raw !== 'string') return OVERVIEW_DEFAULT;
+  var classic = watchPlatform() === 'aplite';
+  var allowed = classic ? OVERVIEW_DEFAULT : OVERVIEW_ROWS;
+  var limit = classic ? 6 : OVERVIEW_MAX;
   var rows = '';
-  for (var i = 0; i < raw.length; i += 1) {
+  for (var i = 0; i < raw.length && rows.length < limit; i += 1) {
     var letter = raw.charAt(i).toUpperCase();
-    if (OVERVIEW_ROWS.indexOf(letter) < 0 || rows.indexOf(letter) >= 0) continue;
+    if (allowed.indexOf(letter) < 0 || rows.indexOf(letter) >= 0) continue;
     rows += letter;
   }
-  return rows || OVERVIEW_ROWS;
+  return rows || OVERVIEW_DEFAULT;
 }
 
 function readSettings() {
@@ -519,6 +524,7 @@ function detailFor(code) {
   if (code === 'SCOPE_INSUFFICIENT') return 'Reconnect to allow all Health data';
   if (code === 'SERVICE_DISABLED') return 'Google Health is unavailable';
   if (code === 'TIMEOUT') return 'Refresh timed out, try again';
+  if (code === 'SETTINGS_CHANGED') return 'Settings changed, try again';
   // The watch buffer is 40 bytes: cut by UTF-8 bytes without splitting a character.
   var bytes = 0;
   var end = 0;

@@ -6,6 +6,7 @@
 #include <stddef.h>
 
 #define STALE_SECONDS (15 * 60)
+#define AUTO_REFRESH_SECONDS (5 * 60)
 #define UPDATING_SECONDS 30
 #define TEXT_MAX 40
 
@@ -378,7 +379,8 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
 #endif
   if ((tuple = dict_find(iter, MESSAGE_KEY_OverviewRows)) && cstring_ok(tuple) &&
-      strlen(tuple->value->cstring) <= 7 && storage_valid_overview_rows(tuple->value->cstring)) {
+      strlen(tuple->value->cstring) <= OVERVIEW_ROWS_MAX &&
+      storage_valid_overview_rows(tuple->value->cstring)) {
     snprintf(s_summary.overview_rows, sizeof(s_summary.overview_rows), "%s",
              tuple->value->cstring);
   }
@@ -540,6 +542,12 @@ void health_deinit(void) {
 }
 
 void health_request(void) {
+  // Opening the app syncs by itself once the stored summary is old enough to be stale on the
+  // phone; a quick reopen still asks for the cached copy.
+  if (time(NULL) - s_summary.updated_at >= AUTO_REFRESH_SECONDS) {
+    health_refresh();
+    return;
+  }
   send_flag(MESSAGE_KEY_Request);
 }
 

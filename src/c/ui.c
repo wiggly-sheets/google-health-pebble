@@ -752,7 +752,9 @@ static void draw_header(GContext *ctx, Layout layout) {
 static void draw_footer(GContext *ctx, Layout layout, bool with_updated, const char *one_line) {
   GRect inner = layout.inner;
   int height = footer_line_h(layout);
+#if !CAP_LOOK
   GFont font = small_font(layout.big);
+#endif
   int status_top = inner.origin.y + inner.size.h - height;
   GRect status = GRect(inner.origin.x, status_top, inner.size.w, height);
 
@@ -910,7 +912,7 @@ static int today_stat_metric(int choice) {
 
 static int sleep_stat_metric(int choice) {
   static const int metrics[] = {-1, -1, METRIC_SLEEP_AWAKE, METRIC_RESPIRATORY_RATE,
-                                METRIC_SPO2, METRIC_SKIN_TEMP};
+                                METRIC_SPO2, METRIC_SKIN_TEMP, METRIC_SKIN_TEMP};
   return choice > 1 && choice < (int)(sizeof(metrics) / sizeof(metrics[0])) ? metrics[choice] : -1;
 }
 
@@ -927,7 +929,7 @@ static int today_headline(void) {
 }
 
 static int sleep_headline(void) {
-  int choice = page_stat_choice(4, 6);
+  int choice = page_stat_choice(4, 7);
   int bit = sleep_stat_metric(choice);
   if (choice > 1 && (bit < 0 || !metric_on(bit))) choice = 0;
   return choice;
@@ -1381,10 +1383,21 @@ static int today_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
 }
 
 /** Sleep's secondary metrics. The stages themselves are the bar, not a cell. */
-static int sleep_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
+static int sleep_cells(MetricCell *cells, bool big, bool awake_in_legend CELLS_SKIP_ARG) {
   const Summary *summary = health_summary();
   int count = 0;
-  if (metric_on(METRIC_SLEEP_AWAKE) && !CELLS_SKIP(METRIC_SLEEP_AWAKE)) {
+#if CAP_LOOK
+  bool skip_delta = skip == -2;
+#else
+  (void)awake_in_legend;
+  bool skip_delta = false;
+#endif
+#if CAP_LOOK
+  // Only suppress Awake when the stages legend actually drew it.
+  if (!awake_in_legend && metric_on(METRIC_SLEEP_AWAKE) && !CELLS_SKIP(METRIC_SLEEP_AWAKE)) {
+#else
+  if (metric_on(METRIC_SLEEP_AWAKE)) {
+#endif
     count = add_unit_cell(cells, count, "Awake", summary->sleep_awake, big ? " min" : "");
   }
   if (metric_on(METRIC_RESPIRATORY_RATE) && !CELLS_SKIP(METRIC_RESPIRATORY_RATE)) {
@@ -1407,8 +1420,10 @@ static int sleep_cells(MetricCell *cells, bool big CELLS_SKIP_ARG) {
     if (imperial_units()) {
       delta = delta >= 0 ? (delta * 9 + 2) / 5 : -((-delta * 9 + 2) / 5);
     }
-    count = add_tenths_cell(cells, count, "Diff", summary->skin_temp_delta != INT16_MIN, delta,
-                            suffix, true);
+    if (!skip_delta) {
+      count = add_tenths_cell(cells, count, "Diff", summary->skin_temp_delta != INT16_MIN, delta,
+                              suffix, true);
+    }
   }
   return count;
 }
@@ -1551,15 +1566,56 @@ static int overview_row(GContext *ctx, Layout layout, int x, int w, int y, const
   return y + row_h;
 }
 
-/** Overview letters that draw, in the configured order; A, U and F follow their metric bit. */
+#if CAP_LOOK
+/** Optional Overview rows only draw while their reading is enabled. */
+static bool overview_row_metric_on(char letter) {
+  switch (letter) {
+    case 'C': return metric_on(METRIC_CALORIES);
+    case 'Z': return metric_on(METRIC_ACTIVE_ZONE_MINUTES);
+    case 'E': return metric_on(METRIC_EXERCISE_DAYS);
+    case 'D': return metric_on(METRIC_DISTANCE);
+    case 'O': return metric_on(METRIC_SPO2);
+    case 'R': return metric_on(METRIC_RESPIRATORY_RATE);
+    case 'T': return metric_on(METRIC_SKIN_TEMP);
+    case 'M': return metric_on(METRIC_RESTING_HEART_RATE);
+    case 'V': return metric_on(METRIC_HRV);
+    case 'G': return metric_on(METRIC_WEIGHT);
+    case 'Y': return metric_on(METRIC_VO2_MAX);
+    default: return true;
+  }
+}
+
+static int overview_day_count(int mask) {
+  int days = 0;
+  for (int i = 0; i < 7; i++) {
+    if (mask & (1 << i)) days++;
+  }
+  return days;
+}
+
+static int overview_workout_minutes(void) {
+  int total = 0;
+  uint8_t count = workout_count();
+  for (uint8_t i = 0; i < count; i++) {
+    WorkoutSession session;
+    if (workout_decode_record(workout_record(i), &session)) total += session.durationMin;
+  }
+  return total;
+}
+#endif
+
+/** Overview letters that draw, in the configured order; optional rows follow their metric bit. */
 static int overview_rows_on(char *out) {
   const char *rows = health_summary()->overview_rows;
   int count = 0;
-  for (int i = 0; rows[i] && count < 6; i++) {
+  for (int i = 0; rows[i] && count < OVERVIEW_ROWS_MAX; i++) {
     bool on = rows[i] == 'A'   ? metric_on(METRIC_ACTIVE_MINUTES)
               : rows[i] == 'U' ? metric_on(METRIC_ACTIVE_HOURS)
               : rows[i] == 'F' ? metric_on(METRIC_FLOORS)
                                : true;
+#if CAP_LOOK
+    if (on) on = overview_row_metric_on(rows[i]);
+#endif
     if (on) out[count++] = rows[i];
   }
   // Steps is the page's own reading, so a set whose letters are all gated off still has a row.
@@ -1578,8 +1634,11 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
   if (show_dots()) w -= layout.big ? 14 : 10;
   UI_DRAW_BUF char value[32];
   UI_DRAW_BUF char compact[24];
+#if CAP_LOOK
+  UI_DRAW_BUF char number[16];
+#endif
 
-  UI_DRAW_BUF char rows[6];
+  UI_DRAW_BUF char rows[OVERVIEW_ROWS_MAX];
   int want = overview_rows_on(rows);
 #if CAP_LOOK
   if (s_text == 4 && want > 3) want = 3;
@@ -1713,7 +1772,7 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
       case 'A': {
         // Plain active minutes read without a glossary; the zone split lives on Today.
         cell_minutes(value, sizeof(value), summary->active_minutes, layout.big);
-        y = overview_row(ctx, layout, x, w, y, "Active", value, value, ROW_ICON_ACTIVE, row_h);
+        y = overview_row(ctx, layout, x, w, y, "Active min", value, value, ROW_ICON_ACTIVE, row_h);
         break;
       }
       case 'U': {
@@ -1733,6 +1792,136 @@ static PAGE_DRAW_NOINLINE void draw_overview(GContext *ctx, Layout layout) {
                          row_h);
         break;
       }
+#if CAP_LOOK
+      case 'C': {
+        UI_DRAW_BUF char cal[16];
+        if (summary->calories >= 0) {
+          format_number(cal, sizeof(cal), summary->calories, summary->calories >= 1000);
+          snprintf(value, sizeof(value), "%s kcal", cal);
+          snprintf(compact, sizeof(compact), "%s", cal);
+        } else {
+          snprintf(value, sizeof(value), "--");
+          snprintf(compact, sizeof(compact), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Calories", value, compact, ROW_ICON_ACTIVE, row_h);
+        break;
+      }
+      case 'Z': {
+        cell_minutes(value, sizeof(value), summary->active_zone_minutes, layout.big);
+        y = overview_row(ctx, layout, x, w, y, "Zone min", value, value, ROW_ICON_ACTIVE, row_h);
+        break;
+      }
+      case 'E': {
+        if (summary->exercise_days >= 0) {
+          snprintf(value, sizeof(value), "%d/7", overview_day_count(summary->exercise_days));
+        } else {
+          snprintf(value, sizeof(value), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Exercise", value, value, ROW_ICON_ACTIVE, row_h);
+        break;
+      }
+      case 'W': {
+        if (workout_count() == 0) {
+          snprintf(value, sizeof(value), "--");
+        } else {
+          cell_minutes(value, sizeof(value), overview_workout_minutes(), layout.big);
+        }
+        y = overview_row(ctx, layout, x, w, y, "Workouts", value, value, ROW_ICON_ACTIVE, row_h);
+        break;
+      }
+      case 'D': {
+        if (summary->distance_m >= 0) {
+          format_distance(value, sizeof(value), (int)summary->distance_m, true);
+        } else {
+          snprintf(value, sizeof(value), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Distance", value, value, ROW_ICON_STEPS, row_h);
+        break;
+      }
+      case 'O': {
+        if (summary->spo2 >= 0) {
+          format_tenths(number, sizeof(number), summary->spo2);
+          snprintf(value, sizeof(value), "%s%%", number);
+        } else {
+          snprintf(value, sizeof(value), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "O2", value, value, ROW_ICON_SLEEP, row_h);
+        break;
+      }
+      case 'R': {
+        if (summary->respiratory_rate >= 0) {
+          format_tenths(number, sizeof(number), summary->respiratory_rate);
+          snprintf(value, sizeof(value), "%s/m", number);
+        } else {
+          snprintf(value, sizeof(value), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Resp", value, value, ROW_ICON_SLEEP, row_h);
+        break;
+      }
+      case 'T': {
+        if (summary->skin_temp_delta != INT16_MIN) {
+          int delta = summary->skin_temp_delta;
+          bool imperial = imperial_units();
+          const char *suffix = imperial ? "\xC2\xB0" "F" : "\xC2\xB0" "C";
+          if (imperial) delta = delta >= 0 ? (delta * 9 + 2) / 5 : -((-delta * 9 + 2) / 5);
+          format_tenths(number, sizeof(number), delta);
+          snprintf(value, sizeof(value), "%s%s%s", delta > 0 ? "+" : "", number, suffix);
+        } else {
+          snprintf(value, sizeof(value), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Skin delta", value, value, ROW_ICON_SLEEP, row_h);
+        break;
+      }
+      case 'M': {
+        if (summary->resting_heart_rate > 0) {
+          snprintf(value, sizeof(value), "%d bpm", summary->resting_heart_rate);
+          snprintf(compact, sizeof(compact), "%d", summary->resting_heart_rate);
+        } else {
+          snprintf(value, sizeof(value), "--");
+          snprintf(compact, sizeof(compact), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Resting", value, compact, ROW_ICON_HEART, row_h);
+        break;
+      }
+      case 'V': {
+        if (summary->hrv >= 0) {
+          snprintf(value, sizeof(value), "%d ms", summary->hrv);
+          snprintf(compact, sizeof(compact), "%d", summary->hrv);
+        } else {
+          snprintf(value, sizeof(value), "--");
+          snprintf(compact, sizeof(compact), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "HRV", value, compact, ROW_ICON_HEART, row_h);
+        break;
+      }
+      case 'G': {
+        if (summary->weight_g >= 0) {
+          format_weight(value, sizeof(value), (int)summary->weight_g, true);
+        } else {
+          snprintf(value, sizeof(value), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Weight", value, value, ROW_ICON_NONE, row_h);
+        break;
+      }
+      case 'Y': {
+        if (summary->vo2_max >= 0) {
+          format_tenths(value, sizeof(value), summary->vo2_max);
+        } else {
+          snprintf(value, sizeof(value), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "VO2", value, value, ROW_ICON_HEART, row_h);
+        break;
+      }
+      case 'B': {
+        if (summary->battery_level >= 0) {
+          snprintf(value, sizeof(value), "%d%%", (int)summary->battery_level);
+        } else {
+          snprintf(value, sizeof(value), "--");
+        }
+        y = overview_row(ctx, layout, x, w, y, "Tracker", value, value, ROW_ICON_NONE, row_h);
+        break;
+      }
+#endif
       default: {
         // Floors uses the stairs glyph.
         UI_DRAW_BUF char floors[8];
@@ -1898,42 +2087,6 @@ static PAGE_DRAW_NOINLINE int draw_heart_graph(GContext *ctx, GRect box) {
   return plot.size.h + HR_LABEL_H;
 }
 
-/** Mon-Sun strip: filled dot for a day with exercise, a ring for today, hollow otherwise. */
-static void draw_exercise_strip(GContext *ctx, Layout layout, int x, int w, int y) {
-  static const char LETTERS[] = "MTWTFSS";
-  int mask = health_summary()->exercise_days;
-  time_t now = time(NULL);
-  struct tm *local = localtime(&now);
-  int today = local ? (local->tm_wday + 6) % 7 : -1;
-  // The strip keeps fixed sizes: text-size changes already move everything around it.
-  GFont font = fonts_get_system_font(layout.big ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_14);
-  int letter_h = layout.big ? 18 : 14;
-  int radius = layout.big ? 3 : 2;
-  int cell = w / 7;
-
-  for (int i = 0; i < 7; i++) {
-    char letter[2] = {LETTERS[i], 0};
-    GPoint dot = GPoint(x + cell * i + cell / 2, y + letter_h + radius + 1);
-    graphics_context_set_text_color(ctx, i == today ? s_ink : s_muted);
-    graphics_draw_text(ctx, letter, font, GRect(x + cell * i, y, cell, letter_h),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-    if (i > today) continue;
-    if (mask & (1 << i)) {
-      graphics_context_set_fill_color(ctx, s_ink);
-      graphics_fill_circle(ctx, dot, radius);
-    } else {
-      graphics_context_set_stroke_color(ctx, s_muted);
-      graphics_context_set_stroke_width(ctx, 1);
-      graphics_draw_circle(ctx, dot, radius);
-    }
-    if (i == today) {
-      graphics_context_set_stroke_color(ctx, accent_reading());
-      graphics_context_set_stroke_width(ctx, 1);
-      graphics_draw_circle(ctx, dot, radius + 2);
-    }
-  }
-}
-
 static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   const Summary *summary = health_summary();
   GRect inner = layout.inner;
@@ -1959,7 +2112,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
       snprintf(label, sizeof(label), "Active minutes");
       cell_minutes(value, sizeof(value), summary->active_minutes, true);
     } else if (choice == 4) {
-      snprintf(label, sizeof(label), "Calories");
+      snprintf(label, sizeof(label), "Total calories");
       if (summary->calories >= 0) snprintf(value, sizeof(value), "%d", summary->calories);
       else snprintf(value, sizeof(value), "--");
     } else if (choice == 5) {
@@ -1983,17 +2136,8 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
     int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
     MetricCell *branch_cells = s_cells();
     int branch_count = today_cells(branch_cells, layout.big CELLS_SKIP_CALL(skip));
-    int need_rows = grid_need_rows(branch_count);
     y = draw_labeled_hero(ctx, layout, x, y, w, label, value,
                           bottom - huge_grid_reserve(layout, branch_count));
-    const int row_min = (CAP_LOOK && s_text == 4) ? huge_grid_row(layout)
-                        : (CAP_LOOK && s_text == 3) ? 28 : 16;
-    int strip_h = layout.big ? 28 : 22;
-    if (s_text != 4 && metric_on(METRIC_EXERCISE_DAYS) && summary->exercise_days >= 0 &&
-        bottom - y - (strip_h + 2) >= need_rows * row_min) {
-      draw_exercise_strip(ctx, layout, x, w, bottom - strip_h);
-      bottom -= strip_h + 2;
-    }
     draw_grid(ctx, layout, x, w, y, bottom, branch_cells, branch_count);
     draw_footer(ctx, layout, true, footer_lines == 1 ? footer_probe : NULL);
     return;
@@ -2039,15 +2183,7 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
 #if CAP_LOOK
   if (summary->step_goal > 0 && summary->steps >= 0) {
     if (summary->steps >= summary->step_goal) {
-      int streak = 0;
-      if (summary->exercise_days >= 0) {
-        time_t now = time(NULL);
-        struct tm *local = localtime(&now);
-        int today = local ? (local->tm_wday + 6) % 7 : 6;
-        for (int i = today; i >= 0 && (summary->exercise_days & (1 << i)); i--) streak++;
-      }
-      if (streak > 1) snprintf(goal, sizeof(goal), "Goal hit \xC2\xB7 %d active days", streak);
-      else snprintf(goal, sizeof(goal), "Goal hit");
+      snprintf(goal, sizeof(goal), "Goal hit");
     } else {
       UI_DRAW_BUF char remaining[16];
       int left = summary->step_goal - summary->steps;
@@ -2087,27 +2223,12 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
 
   MetricCell *cells = s_cells();
   int count = today_cells(cells, layout.big CELLS_SKIP_CALL(-1));
-  int need_rows = grid_need_rows(count);
 
   // Status plus the Updated line stay reserved, so the grid never reaches them. The compact
   // footer normally collapses them onto one line, including on 180x180.
   UI_DRAW_BUF char footer_probe[64];
   int footer_lines = footer_line_text(layout, footer_probe, sizeof(footer_probe)) ? 1 : 2;
   int bottom = inner.origin.y + inner.size.h - footer_line_h(layout) * footer_lines;
-
-  // The week strip sits on the footer's shoulder, but only when the stats still fit above it.
-#if CAP_LOOK
-  const int row_min = s_text == 4 ? huge_grid_row(layout) : s_text == 3 ? 28 : 16;
-#else
-  const int row_min = 16;
-#endif
-  int strip_h = layout.big ? 28 : 22;
-  if (!(CAP_LOOK && s_text == 4) && metric_on(METRIC_EXERCISE_DAYS) &&
-      summary->exercise_days >= 0 &&
-      bottom - y - (strip_h + 2) >= need_rows * row_min + goal_h) {
-    draw_exercise_strip(ctx, layout, x, w, bottom - strip_h);
-    bottom -= strip_h + 2;
-  }
 
   // Prefer the week bars over the progress bar when space is tight, and drop the goal line
   // last, before letting the grid hide a stat behind +N.
@@ -2116,6 +2237,12 @@ static PAGE_DRAW_NOINLINE void draw_today(GContext *ctx, Layout layout) {
   show_bar = false;
 #endif
   int grid_top = y + goal_h + (show_bar ? bar_h + (layout.big ? 4 : 6) : 0);
+  int need_rows = grid_need_rows(count);
+#if CAP_LOOK
+  const int row_min = s_text == 4 ? huge_grid_row(layout) : s_text == 3 ? 28 : 16;
+#else
+  const int row_min = 16;
+#endif
 #if !defined(PBL_PLATFORM_APLITE)  // pebble-doctor: ignore
   int mini_h = layout.big ? 12 : 10;
   int mini_gap = 2;
@@ -2210,8 +2337,10 @@ static void fill_hatch(GContext *ctx, GRect box) {
 #endif
 
 /** Proportional stage bar and its legend; returns the y it used up. */
-static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, int bottom) {
+static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, int bottom,
+                             bool *awake_legended) {
 #if defined(PBL_PLATFORM_APLITE)
+  (void)awake_legended;
   const Summary *summary = health_summary();
   int stages[4];
   stages[0] = summary->sleep_light >= 0 ? summary->sleep_light : 0;
@@ -2266,7 +2395,7 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
   const int stage_values[4] = {summary->sleep_light, summary->sleep_deep,
                                    summary->sleep_rem, summary->sleep_awake};
   const char stage_letters[4] = {'L', 'D', 'R', 'A'};
-  for (int i = 0; i < 4 && at < (int)sizeof(legend); i++) {
+  for (int i = 0; i < 3 && at < (int)sizeof(legend); i++) {
     if (stage_values[i] >= 0) {
       char duration[16];
       format_duration(duration, sizeof(duration), stage_values[i]);
@@ -2280,6 +2409,7 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
   return y + layout.line_small;
 #else
   const Summary *summary = health_summary();
+  *awake_legended = false;
   int stages[4] = {
       summary->sleep_light >= 0 ? summary->sleep_light : 0,
       summary->sleep_deep >= 0 ? summary->sleep_deep : 0,
@@ -2386,6 +2516,7 @@ static int draw_sleep_stages(GContext *ctx, Layout layout, int x, int w, int y, 
     graphics_draw_text(ctx, item, legend_font,
                        GRect(item_x + dot + 3, y, tw + 4, layout.line_small),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    if (i == 3) *awake_legended = true;
     item_x += item_w + gap;
   }
   return y + layout.line_small;
@@ -2407,6 +2538,7 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
   int choice = sleep_headline();
   if (choice != 0) {
     int skip = choice >= 2 ? sleep_stat_metric(choice) : -1;
+    if (choice == 6) skip = -2;  // Skip the delta cell instead of absolute skin temperature.
     if (summary->sleep_minutes >= 0) format_duration(dur_buf, sizeof(dur_buf), summary->sleep_minutes);
     else snprintf(dur_buf, sizeof(dur_buf), "--");
     if (choice == 1) {
@@ -2427,7 +2559,7 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
         format_tenths(number, sizeof(number), summary->spo2);
         snprintf(value, sizeof(value), "%s%%", number);
       } else snprintf(value, sizeof(value), "--");
-    } else {
+    } else if (choice == 5) {
       snprintf(label, sizeof(label), "Skin temperature");
       if (summary->skin_temp != -1) {
         int temp = summary->skin_temp;
@@ -2437,10 +2569,24 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
         format_tenths(number, sizeof(number), temp);
         snprintf(value, sizeof(value), "%s%s", number, suffix);
       } else snprintf(value, sizeof(value), "--");
+    } else {
+      snprintf(label, sizeof(label), "Skin temp delta");
+      if (summary->skin_temp_delta != INT16_MIN) {
+        int delta = summary->skin_temp_delta;
+        bool imperial = imperial_units();
+        const char *suffix = imperial ? "\xC2\xB0" "F" : "\xC2\xB0" "C";
+        if (imperial) delta = delta >= 0 ? (delta * 9 + 2) / 5 : -((-delta * 9 + 2) / 5);
+        format_tenths(number, sizeof(number), delta);
+        snprintf(value, sizeof(value), "%s%s%s", delta > 0 ? "+" : "", number, suffix);
+      } else snprintf(value, sizeof(value), "--");
     }
     MetricCell *branch_cells = s_cells();
-    int branch_count = sleep_cells(branch_cells, layout.big CELLS_SKIP_CALL(skip));
-    int row_reserve = huge_grid_reserve(layout, branch_count);
+    int branch_count = 0;
+    int row_reserve = 0;
+    if (s_text == 4) {
+      branch_count = sleep_cells(branch_cells, layout.big, false CELLS_SKIP_CALL(skip));
+      row_reserve = huge_grid_reserve(layout, branch_count);
+    }
     int hero_y =
         draw_labeled_hero(ctx, layout, x, y, w, label, value,
                           bottom - row_reserve - layout.line_small);
@@ -2467,8 +2613,12 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
       text_box(ctx, sub, sub_font, GRect(x, y, w, layout.line_small), s_muted);
       y += layout.line_small;
     }
-    if (metric_on(METRIC_SLEEP_STAGES) && !(CAP_LOOK && s_text == 4)) {
-      y = draw_sleep_stages(ctx, layout, x, w, y, bottom);
+    bool awake_legended = false;
+    if (metric_on(METRIC_SLEEP_STAGES) && s_text != 4) {
+      y = draw_sleep_stages(ctx, layout, x, w, y, bottom, &awake_legended);
+    }
+    if (s_text != 4) {
+      branch_count = sleep_cells(branch_cells, layout.big, awake_legended CELLS_SKIP_CALL(skip));
     }
     draw_grid(ctx, layout, x, w, y, bottom, branch_cells, branch_count);
     draw_footer(ctx, layout, false, NULL);
@@ -2495,7 +2645,8 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
 
 #if CAP_LOOK
   MetricCell *cells = s_cells();
-  int count = sleep_cells(cells, layout.big CELLS_SKIP_CALL(-1));
+  int count = 0;
+  if (s_text == 4) count = sleep_cells(cells, layout.big, false CELLS_SKIP_CALL(-1));
   int reserve = huge_grid_reserve(layout, count);
   int line_h = (s_text == 4 && layout.tight) ? 28 : layout.line_body;
   if (!reserve || y + line_h + reserve <= bottom) {
@@ -2509,8 +2660,12 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
     y += line_h;
   }
 
+  bool awake_legended = false;
   if (metric_on(METRIC_SLEEP_STAGES) && s_text != 4) {
-    y = draw_sleep_stages(ctx, layout, x, w, y, bottom);
+    y = draw_sleep_stages(ctx, layout, x, w, y, bottom, &awake_legended);
+  }
+  if (s_text != 4) {
+    count = sleep_cells(cells, layout.big, awake_legended CELLS_SKIP_CALL(-1));
   }
 
   draw_grid(ctx, layout, x, w, y, bottom, cells, count);
@@ -2523,12 +2678,13 @@ static PAGE_DRAW_NOINLINE void draw_sleep(GContext *ctx, Layout layout) {
   text_box(ctx, text, body_font(layout.big, layout.tight), GRect(x, y, w, layout.line_body), s_ink);
   y += layout.line_body;
 
+  bool awake_legended = false;
   if (metric_on(METRIC_SLEEP_STAGES)) {
-    y = draw_sleep_stages(ctx, layout, x, w, y, bottom);
+    y = draw_sleep_stages(ctx, layout, x, w, y, bottom, &awake_legended);
   }
 
   MetricCell *cells = s_cells();
-  int count = sleep_cells(cells, layout.big CELLS_SKIP_CALL(-1));
+  int count = sleep_cells(cells, layout.big, false CELLS_SKIP_CALL(-1));
   draw_grid(ctx, layout, x, w, y, bottom, cells, count);
 #endif
 
@@ -2791,9 +2947,9 @@ static PAGE_DRAW_NOINLINE int draw_heart_custom(GContext *ctx, Layout layout, in
     const char *stamp = updated;
     char *tagged = s_heart_line;
     if (health_status() == HEALTH_STALE) {
-      snprintf(tagged, sizeof s_heart_line, "%s Â· Stale", updated);
+      snprintf(tagged, sizeof s_heart_line, "%s \xC2\xB7 Stale", updated);
       if (measure_text(tagged, line_font, layout.line_small).w > text_w) {
-        snprintf(tagged, sizeof s_heart_line, "%s Â· Stale", updated + 8);
+        snprintf(tagged, sizeof s_heart_line, "%s \xC2\xB7 Stale", updated + 8);
       }
       stamp = tagged;
     }
