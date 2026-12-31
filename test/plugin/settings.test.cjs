@@ -4052,12 +4052,19 @@ test('settings: custom connect separates transient failures from rejected creden
     assert.strictEqual(health.readSettings().connection, 'custom', 'failed custom attempt keeps its mode');
     assert.deepStrictEqual(cacheKeys(), ['gh.summary:2026-12-28'], 'failed attempt keeps the cache');
 
+    global.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) });
+    await handlers.config(
+      { type: 'connectCustom', clientId: 'cid', clientSecret: 'secret', refreshToken: 'refresh-token' },
+      (value) => { reply = value; });
+    assert.strictEqual(reply.connected, false);
+    assert.match(reply.error, /Google rejected these credentials \(INVALID_GRANT\)\./);
+
     global.fetch = async () => ({ ok: false, status: 400, json: async () => ({}) });
     await handlers.config(
       { type: 'connectCustom', clientId: 'cid', clientSecret: 'secret', refreshToken: 'refresh-token' },
       (value) => { reply = value; });
     assert.strictEqual(reply.connected, false);
-    assert.match(reply.error, /Google rejected these credentials/);
+    assert.strictEqual(reply.error, 'Google rejected these credentials.');
   } finally {
     global.fetch = realFetch;
     delete global.Pebble;

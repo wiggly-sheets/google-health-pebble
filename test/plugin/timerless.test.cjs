@@ -93,10 +93,21 @@ test('timerless plugin engine: connect completes after authorize instead of fail
   await config({ type: 'connect' }, (value) => { reply = value; });
   assert.deepStrictEqual(calls.authorize, ['google-health']);
   assert.strictEqual(reply && reply.connected, true);
+  assert.strictEqual(reply && reply.refreshable, true);
   assert.strictEqual(reply && reply.error, undefined);
   const stored = JSON.parse(items.get('gh.tokens.v1.' + health.accountEpoch()));
   assert.strictEqual(stored.accessToken, 'new-token');
   assert.strictEqual(stored.brokerRefresh, 'new-broker');
+});
+
+test('timerless plugin engine: connect reports an access-only sign-in as not refreshable', async () => {
+  const { config } = loadTimerlessPlugin({
+    authorize: async () => ({ access_token: 'only-token', expires_in: 3600 }),
+  });
+  let reply = null;
+  await config({ type: 'connect' }, (value) => { reply = value; });
+  assert.strictEqual(reply && reply.connected, true);
+  assert.strictEqual(reply && reply.refreshable, false);
 });
 
 test('timerless plugin engine: a contended lock still returns the refreshed token', async () => {

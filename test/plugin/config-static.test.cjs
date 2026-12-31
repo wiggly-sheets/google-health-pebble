@@ -623,6 +623,24 @@ test('config: the connected state names the signed-in account', () => {
   assert.match(SCRIPT, /'Signed in as ' \+ account/);
 });
 
+test('config: a connected session with no refresh credential warns at once', () => {
+  assert.match(SCRIPT, /var warning = connectionWarning\(data, Date\.now\(\)\);/);
+  assert.match(SCRIPT, /label = "Connected \(won't renew\)";/);
+  assert.match(SCRIPT, /Remove access at myaccount\.google\.com\/connections, then connect again\./);
+  assert.match(PAGE, /href="https:\/\/myaccount\.google\.com\/connections"/);
+});
+
+test('config: the connection warning ignores a status without a refreshable flag', () => {
+  const { connectionWarning } = loadHelpers('connectionWarning');
+  const now = 10000;
+  assert.strictEqual(connectionWarning({ connected: true }, now), '', 'missing flag is not a warning');
+  assert.strictEqual(connectionWarning({ connected: true, refreshable: true }, now), '');
+  assert.strictEqual(connectionWarning({ connected: true, refreshable: false, expiresAt: now + 1000 }, now), 'noRenew');
+  assert.strictEqual(connectionWarning({ connected: true, refreshable: false, expiresAt: now }, now), 'expired');
+  assert.strictEqual(connectionWarning({ connected: true, refreshable: false }, now), 'noRenew');
+  assert.strictEqual(connectionWarning({ connected: false, refreshable: false }, now), '');
+});
+
 test('config: a failed connect error survives the status push that follows it', () => {
   // The plugin pushes a bare status right after the error reply; render must keep showing
   // the reason (for example, no Google Health account linked yet) instead of Not connected.
@@ -639,8 +657,8 @@ test('config: a failed connect error survives the status push that follows it', 
   assert.match(SCRIPT, /if \(wasPending\) \{ connectTimedOut = true; connectError = 'Sign-in failed\. ' \+ reason\(error\);/);
   assert.match(SCRIPT, /if \(wasPendingCustom\) \{ connectTimedOut = true; connectError = 'Custom connect failed\. ' \+ reason\(error\);/);
   // Only an expired session with no refresh credential is called expired.
-  assert.match(SCRIPT, /var refreshable = data\.refreshable === true;/);
-  assert.match(SCRIPT, /var expired = connected && !refreshable && expiresAt > 0 && expiresAt <= Date\.now\(\);/);
+  assert.match(SCRIPT, /var warning = connectionWarning\(data, Date\.now\(\)\);/);
+  assert.match(SCRIPT, /var expired = warning === 'expired';/);
   // The sticky reason outranks Connected while a prior account stays signed in.
   assert.match(SCRIPT, /if \(connectError\) \{\n\s*label = expired \? 'Sign-in expired' : 'Error';/);
   assert.match(SCRIPT, /if \(connectOk \|\| connectTimedOut\) \{ connectError = ''; connectOk = false; connectTimedOut = false; \}/);

@@ -895,7 +895,15 @@ async function refreshCustomToken(bundle) {
     }
     return {};
   }
-  if (response.status === 400 || response.status === 401) return { revoked: true };
+  if (response.status === 400 || response.status === 401) {
+    // Google puts the machine code (for example invalid_grant) in the JSON body.
+    var oauthCode = '';
+    try {
+      var body = await withTimeout(response.json(), ERROR_BODY_TIMEOUT_MS);
+      if (body && typeof body.error === 'string') oauthCode = body.error.trim();
+    } catch (e) {}
+    return oauthCode ? { revoked: true, code: oauthCode } : { revoked: true };
+  }
   if (!response.ok) return {};
   var json;
   try { json = await response.json(); } catch (e) { return {}; }
@@ -2956,7 +2964,9 @@ function customFailureMessage(error) {
   if (code === 'SERVICE_DISABLED') return 'Google Health API is not enabled for this app. Try again later.';
   if (code === 'TIMEOUT' || code === 'REFRESH_TIMEOUT') return 'Sign-in timed out. Try again.';
   if (code === 'PERMISSION_DENIED') return 'Google sign-in was refused. Check the Pebble app Internet permission and try again.';
-  return 'Google rejected these credentials.';
+  if (code === 'CUSTOM_DENIED') return 'Google rejected these credentials.';
+  var label = code && /^[A-Za-z0-9_]{1,24}$/.test(code) ? ' (' + code.toUpperCase() + ')' : '';
+  return 'Google rejected these credentials' + label + '.';
 }
 
 /**
@@ -3498,7 +3508,7 @@ if (typeof Pebble !== 'undefined') {
           return;
         }
         Pebble.refreshSources([SOURCE]);
-        respond({ connected: true, stepGoal: stepGoal() });
+        respond({ connected: true, refreshable: hasRefreshCredential(nextBundle), stepGoal: stepGoal() });
         pushStatus();
         return;
       }
@@ -3533,7 +3543,7 @@ if (typeof Pebble !== 'undefined') {
           var exchanged = await withTimeout(refreshCustomToken(custom), REFRESH_TIMEOUT_MS);
           if (!exchanged.bundle) {
             throw { code: exchanged.permissionDenied ? 'PERMISSION_DENIED' :
-              (exchanged.revoked ? 'CUSTOM_DENIED' : 'CUSTOM_UNAVAILABLE') };
+              (exchanged.revoked ? (exchanged.code || 'CUSTOM_DENIED') : 'CUSTOM_UNAVAILABLE') };
           }
           if (Date.now() - customStart > CUSTOM_CONNECT_TOTAL_TIMEOUT_MS) throw { code: 'TIMEOUT' };
           custom = exchanged.bundle;
@@ -3656,7 +3666,7 @@ if (typeof Pebble !== 'undefined') {
           return;
         }
         Pebble.refreshSources([SOURCE]);
-        respond({ connected: true, connection: 'custom', stepGoal: stepGoal() });
+        respond({ connected: true, connection: 'custom', refreshable: hasRefreshCredential(custom), stepGoal: stepGoal() });
         pushStatus();
         return;
       }

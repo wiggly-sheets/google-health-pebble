@@ -303,7 +303,7 @@
   <section class="card" aria-labelledby="privacyTitle">
     <h2 id="privacyTitle">Privacy</h2>
     <p class="detail">Google Health is asked for read-only access to activity and fitness, sleep, health metrics and measurements (including blood oxygen, skin temperature, weight, VO2 max, respiratory rate, and HRV), and paired-device settings. In managed mode the Pebble OAuth broker at appstore-api.repebble.com exchanges sign-in tokens with Google; readings go directly to health.googleapis.com. Tokens stay in the Pebble app secure storage until you disconnect. No health data is sent anywhere else.</p>
-    <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Manage Google access</a>
+    <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener">Manage Google access</a>
     <p id="accessHint" class="hint" hidden></p>
   </section>
 
@@ -316,7 +316,7 @@
 
   // Not injected by the build: bump this with package.json on every release (test/plugin/
   // config-static.test.cjs fails when the two disagree).
-  var VERSION = '1.4.0';
+  var VERSION = '1.4.1';
   var DEFAULT_GOAL = 10000;
   var MIN_GOAL = 1000;
   var MAX_GOAL = 100000;
@@ -1486,6 +1486,14 @@
     return !!data && !!data.settings && typeof data.settings === 'object' && !dirty && !timer;
   }
 
+  /** 'expired' past the token's hour, 'noRenew' for a connected session with no refresh credential. */
+  function connectionWarning(data, now) {
+    if (!data || data.connected !== true || data.refreshable === true) return '';
+    var expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : 0;
+    if (expiresAt > 0 && expiresAt <= now) return 'expired';
+    return data.refreshable === false ? 'noRenew' : '';
+  }
+
   /** Only a reply with settings can fill the form; a device list alone changes nothing. */
   function replyIsReady(data) {
     return !!data && !!data.settings && typeof data.settings === 'object';
@@ -1497,9 +1505,9 @@
     replied = true;
 
     var connected = data.connected === true;
-    var expiresAt = typeof data.expiresAt === 'number' ? data.expiresAt : 0;
-    var refreshable = data.refreshable === true;
-    var expired = connected && !refreshable && expiresAt > 0 && expiresAt <= Date.now();
+    var warning = connectionWarning(data, Date.now());
+    var expired = warning === 'expired';
+    var noRenew = warning === 'noRenew';
     var detail = short(data.detail || '');
     var account = typeof data.account === 'string' ? data.account : '';
     var error = short(data.error || '');
@@ -1512,10 +1520,15 @@
       if (connectError) {
         label = expired ? 'Sign-in expired' : 'Error';
         setState(label, connectError);
+      } else if (expired) {
+        label = 'Sign-in expired';
+        setState(label, 'Reconnect to keep your data up to date.');
+      } else if (noRenew) {
+        label = "Connected (won't renew)";
+        setState(label, 'Google did not issue a refresh token. Remove access at myaccount.google.com/connections, then connect again.');
       } else {
-        label = expired ? 'Sign-in expired' : 'Connected';
-        setState(label, expired ? 'Reconnect to keep your data up to date.' :
-          (account ? 'Signed in as ' + account : detail));
+        label = 'Connected';
+        setState(label, account ? 'Signed in as ' + account : detail);
       }
     } else if (error || connectError) {
       if (error) connectError = error;

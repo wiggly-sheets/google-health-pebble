@@ -252,15 +252,18 @@ endpoint clears the bundle. When a response omits `expires_in`, the bundle gets 
 default TTL instead of expiring immediately. A partial stored bundle may fill one missing half
 from the legacy keys even after legacy retirement, but only when the stored half matches the
 matching legacy credential. Custom connect separates rejected credentials from transient
-network/5xx failures, restores the prior connection mode and state when a later step fails, and
-does not clear account state before a new bundle was written. When a summary request still fails
+network/5xx failures, shows Google's OAuth error code (for example `INVALID_GRANT`) in the
+credential rejection message, restores the prior connection mode and state when a later step
+fails, and does not clear account state before a new bundle was written. When a summary request still fails
 on a rejected access token, `loadSummaryWithRefresh()` forces one refresh and retries; it
 reports `OFFLINE` while usable credentials remain, so a temporary fault never asks the user to
 sign in again. `statusReply()` refreshes an expiring refreshable session and reports `connected`
 when the bundle holds an access token, broker refresh token, or custom refresh token, and returns
 a `refreshable` flag. Settings shows `Connected` for a refreshable session until the credentials
 are actually gone or revoked, not when the one-hour access token expires. An access-only session
-with no refresh credential still shows `Sign-in expired` after its access token expires.
+with no refresh credential shows `Connected (won't renew)` right after connect, then
+`Sign-in expired` after its access token expires, and suggests removing access at
+`myaccount.google.com/connections` before connecting again.
 
 In `loadSummary()`, five requests form the core summary: steps, active-zone minutes, sleep,
 heart rate, and resting heart rate. Active-zone minutes and resting heart rate are skipped when

@@ -148,7 +148,7 @@ endpoints and prints only field paths and status codes, so its output is safe to
 npm test
 ```
 
-428 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, token-expiry decisions, and sign-in error handling against recorded fixtures. They never call the live API.
+431 unit tests cover the plugin's pure parsing, settings validation and encoding, device filtering, cache keys, overview rows, page order, battery parsing, workout and forecast parsing, the watch blob layout, token-expiry decisions, and sign-in error handling against recorded fixtures. They never call the live API.
 
 ## Status
 
