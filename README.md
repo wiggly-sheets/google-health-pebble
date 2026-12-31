@@ -152,7 +152,7 @@ npm test
 
 ## Status
 
-Version 1.4.0 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
+Version 1.4.1 is published on the RePebble store listing (app ID febd31ab5138472c91c3f186). The build is green.
 
 Known limits:
 
